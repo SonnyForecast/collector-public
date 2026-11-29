@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""ENTSO-E fundamentals for the wider European market (beyond CH and its four neighbours), hourly.
+
+Why (29 Nov 2026, scarcity chat): scarcity days are regional; the Swiss price follows a continental balance (wind and
+solar droughts, nuclear and thermal availability, hydro, demand) that our CH/DE/FR/IT/AT data only partly show.
+
+ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the script skips):
+  A75 / A16  actual generation per production type  -> data/entsoe/europe/gen_<zone>_<year>.csv   (MW, one column per
+             type; consumption series such as pumped-storage pumping get the suffix "_cons")
+  A65 / A16  actual total load                      -> data/entsoe/europe/load_<zone>_<year>.csv  (actual_mw)
+  A44        day-ahead prices                       -> data/entsoe/europe/price_<zone>_<year>.csv (eur_mwh)
+  A68 / A33  installed capacity per type (yearly)   -> data/entsoe/europe/installed_<zone>.csv
+Past years are fetched once; the current and previous year are refreshed every run (realised data get revised for a
+few weeks; for point-in-time model inputs use only values of D-2 and older).
+
+    python collect_europe_fundamentals.py                    # 2021 .. current year, all zones, all parts
+    python collect_europe_fundamentals.py --years 2025 2026 --zones NL BE --parts gen load
+"""
+import argparse
+import os
+import time
+import xml.etree.ElementTree as ET
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+
+import entsoe_api
+
+DATA_HOME = Path(os.environ.get("DATA_ROOT", Path(__file__).resolve().parent))
+OUT = DATA_HOME / "data" / "entsoe" / "europe"
+FIRST_YEAR = 2021
+ZONES = {
+    "DE_LU": "10Y1001A1001A82H", "FR": "10YFR-RTE------C", "IT_NORTH": "10Y1001A1001A73I", "AT": "10YAT-APG------L",
+    "CH": "10YCH-SWISSGRIDZ", "NL": "10YNL----------L", "BE": "10YBE----------2", "PL": "10YPL-AREA-----S",
+    "CZ": "10YCZ-CEPS-----N", "SK": "10YSK-SEPS-----K", "HU": "10YHU-MAVIR----U", "SI": "10YSI-ELES-----O",
+    "ES": "10YES-REE------0", "DK_1": "10YDK-1--------W", "SE_3": "10Y1001A1001A46L", "NO_2": "10YNO-2--------T",
+}
+PSR = {"B01": "biomass", "B02": "lignite", "B03": "coal_gas", "B04": "gas", "B05": "hard_coal", "B06": "oil",
+       "B07": "oil_shale", "B08": "peat", "B09": "geothermal", "B10": "hydro_pumped", "B11": "hydro_ror",
+       "B12": "hydro_reservoir", "B13": "marine", "B14": "nuclear", "B15": "other_renewable", "B16": "solar",
+       "B17": "waste", "B18": "wind_offshore", "B19": "wind_onshore", "B20": "other", "B25": "energy_storage"}
+
+
+def ymdhm(t):
+    return t.strftime("%Y%m%d%H%M")
+
+
+def parse_by_type(xml_bytes) -> pd.DataFrame:
+    """A75 / A68 documents: one column per production type (suffix _cons for consumption series)."""
+    if not xml_bytes:
+        return pd.DataFrame()
+    root = ET.fromstring(xml_bytes)
+    cols = {}
+    for ts in entsoe_api.children(root, "TimeSeries"):
+        psr = entsoe_api.find(ts, "psrType")
+        name = PSR.get(psr.text, psr.text) if psr is not None else "total"
+        if entsoe_api.find(ts, "outBiddingZone_Domain.mRID") is not None:
+            name += "_cons"
+        vals = {}
+        for per in entsoe_api.children(ts, "Period"):
+            start = pd.Timestamp(entsoe_api.find(per, "start").text)
+            res = entsoe_api.find(per, "resolution").text
+            step = pd.Timedelta(days=365) if res == "P1Y" else pd.Timedelta(minutes=int(res[2:-1]))
+            for p in entsoe_api.children(per, "Point"):
+                t = start + (int(entsoe_api.find(p, "position").text) - 1) * step
+                vals[t] = float(entsoe_api.find(p, "quantity").text)
+        s = pd.Series(vals, dtype=float)
+        cols[name] = s if name not in cols else pd.concat([cols[name], s])
+    df = pd.DataFrame({k: v[~v.index.duplicated(keep="last")] for k, v in cols.items()}).sort_index()
+    return df
+
+
+def parse_price(xml_bytes) -> pd.Series:
+    """A44: price.amount per point (entsoe_api.parse_series reads 'quantity')."""
+    if not xml_bytes:
+        return pd.Series(dtype=float)
+    root = ET.fromstring(xml_bytes)
+    vals = {}
+    for ts in entsoe_api.children(root, "TimeSeries"):
+        for per in entsoe_api.children(ts, "Period"):
+            start = pd.Timestamp(entsoe_api.find(per, "start").text)
+            step = pd.Timedelta(minutes=int(entsoe_api.find(per, "resolution").text[2:-1]))
+            for p in entsoe_api.children(per, "Point"):
+                vals[start + (int(entsoe_api.find(p, "position").text) - 1) * step] = \
+                    float(entsoe_api.find(p, "price.amount").text)
+    s = pd.Series(vals, dtype=float).sort_index()
+    return s.resample("1h").mean() if len(s) else s       # positions with no point (same price) are carried by mean
+
+
+def quarters(y):
+    end = min(datetime(y + 1, 1, 1, tzinfo=timezone.utc),
+              datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) + timedelta(days=1))
+    for m in (1, 4, 7, 10):
+        q0 = datetime(y, m, 1, tzinfo=timezone.utc)
+        q1 = min(end, datetime(y + (m == 10), 1 if m == 10 else m + 3, 1, tzinfo=timezone.utc))
+        if q0 < q1:
+            yield q0, q1
+
+
+def collect(token, part, zone, eic, y):
+    frames = []
+    for q0, q1 in quarters(y):
+        if part == "gen":
+            params = {"documentType": "A75", "processType": "A16", "in_Domain": eic}
+        elif part == "load":
+            params = {"documentType": "A65", "processType": "A16", "outBiddingZone_Domain": eic}
+        else:
+            params = {"documentType": "A44", "in_Domain": eic, "out_Domain": eic}
+        params.update(periodStart=ymdhm(q0), periodEnd=ymdhm(q1))
+        try:
+            raw = entsoe_api.fetch(token, params)
+            if part == "gen":
+                df = parse_by_type(raw)
+                df = df.resample("1h").mean() if len(df) else df
+            elif part == "load":
+                s = entsoe_api.parse_series(raw); df = s.to_frame("actual_mw") if len(s) else pd.DataFrame()
+            else:
+                s = parse_price(raw); df = s.to_frame("eur_mwh") if len(s) else pd.DataFrame()
+            if len(df):
+                frames.append(df)
+        except Exception as e:     # keep the other quarters; the merge below keeps older values
+            print("  FAILED", part, zone, y, q0.date(), str(e)[:200])
+        time.sleep(1)
+    if not frames:
+        return pd.DataFrame()
+    df = pd.concat(frames).sort_index()
+    df = df[~df.index.duplicated(keep="last")]
+    df.index = pd.DatetimeIndex(df.index).tz_convert("UTC")
+    df = df[(df.index >= pd.Timestamp(f"{y}-01-01", tz="UTC")) & (df.index < pd.Timestamp(f"{y + 1}-01-01", tz="UTC"))]
+    df.index.name = "ts_utc"
+    return df.round(1)
+
+
+def installed(token, zone, eic, years):
+    rows = []
+    for y in years:
+        p = {"documentType": "A68", "processType": "A33", "in_Domain": eic,
+             "periodStart": f"{y}01010000", "periodEnd": f"{y}12310000"}
+        try:
+            df = parse_by_type(entsoe_api.fetch(token, p))
+            if len(df):
+                rows.append(df.iloc[[0]].assign(year=y))
+        except Exception as e:
+            print("  FAILED installed", zone, y, str(e)[:200])
+        time.sleep(1)
+    return pd.concat(rows).set_index("year") if rows else pd.DataFrame()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--years", nargs="*", type=int)
+    ap.add_argument("--zones", nargs="*")
+    ap.add_argument("--parts", nargs="*", default=["gen", "load", "price", "installed"])
+    a = ap.parse_args()
+    token = os.environ.get("ENTSOE_TOKEN")
+    if not token:
+        print("SKIPPED: set the ENTSOE_TOKEN secret"); return 0
+    OUT.mkdir(parents=True, exist_ok=True)
+    this = date.today().year
+    years = a.years or list(range(FIRST_YEAR, this + 1))
+    zones = {z: ZONES[z] for z in (a.zones or ZONES)}
+    for zone, eic in zones.items():
+        for part in [p for p in a.parts if p != "installed"]:
+            for y in years:
+                f = OUT / f"{part}_{zone}_{y}.csv"
+                if f.exists() and y < this - 1:
+                    continue
+                df = collect(token, part, zone, eic, y)
+                if f.exists():
+                    prev = pd.read_csv(f, index_col="ts_utc", parse_dates=["ts_utc"])
+                    df = df.combine_first(prev) if len(df) else prev
+                    df.index.name = "ts_utc"
+                if len(df):
+                    df.to_csv(f)
+                print(part, zone, y, len(df), "hours,", df.shape[1], "columns")
+        if "installed" in a.parts:
+            df = installed(token, zone, eic, years)
+            if len(df):
+                df.to_csv(OUT / f"installed_{zone}.csv")
+            print("installed", zone, len(df), "years")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

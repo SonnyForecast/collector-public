@@ -1,0 +1,74 @@
+name: Rivers and European fundamentals
+
+# Added 29 Nov 2026 (scarcity chat). Two parts, each committed when done:
+#   rivers  — GloFAS discharge (Open-Meteo Flood API) at hydro / cooling / shipping points + daily forecast archive,
+#             Pegelonline Rhine water levels (only ~31 days served, so the archive starts now). Daily 06:53 UTC.
+#   europe  — ENTSO-E actual generation per type, actual load, day-ahead prices and installed capacity for 16 European
+#             zones (collect_europe_fundamentals.py). Saturdays; workflow_dispatch with years for the backfill.
+# Data are written into the private data repo; logs show counts and dates only.
+on:
+  schedule:
+    - cron: "53 6 * * *"
+  workflow_dispatch:
+    inputs:
+      parts: {description: "rivers europe (empty = schedule default)", required: false, default: ""}
+      rivers_history: {description: "1 = GloFAS from 2015", required: false, default: "0"}
+      years: {description: "europe: years, e.g. '2021 2022' (empty = default)", required: false, default: ""}
+      zones: {description: "europe: zones (empty = all)", required: false, default: ""}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rivers_europe
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          commit() {
+            git add "$2" 2>/dev/null || true
+            if git diff --cached --quiet; then echo "nothing new ($1)"; return 0; fi
+            git commit -q -m "$1 $(date -u +%Y-%m-%d) (collector-public)"
+            for i in 1 2 3 4 5; do
+              if git pull -q --rebase && git push -q; then echo "pushed $1"; return 0; fi
+              sleep 15
+            done
+            echo "::error::could not push $1"; return 1
+          }
+          PARTS="${{ github.event.inputs.parts }}"
+          if [ -z "$PARTS" ]; then
+            PARTS="rivers"; [ "$(date -u +%u)" = "6" ] && PARTS="rivers europe"
+          fi
+          rc=0
+          if echo "$PARTS" | grep -qw rivers; then
+            H=""; [ "${{ github.event.inputs.rivers_history }}" = "1" ] && H="--history"
+            python $GITHUB_WORKSPACE/collectors/collect_rivers.py $H || rc=1
+            commit "rivers" data/rivers || rc=1
+          fi
+          if echo "$PARTS" | grep -qw europe; then
+            Y="${{ github.event.inputs.years }}"; Z="${{ github.event.inputs.zones }}"
+            python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py ${Y:+--years $Y} ${Z:+--zones $Z} || rc=1
+            commit "europe fundamentals" data/entsoe/europe || rc=1
+          fi
+          exit $rc
