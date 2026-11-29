@@ -51,25 +51,35 @@ POINTS = {   # name: (lat, lon) — why it matters
 GAUGES = ["KAUB", "MAXAU", "KÖLN", "DUISBURG-RUHRORT", "MANNHEIM", "BINGEN"]
 
 
-def glofas(start, end, forecast_days=0):
-    names = list(POINTS)
-    p = {"latitude": ",".join(str(POINTS[n][0]) for n in names), "longitude": ",".join(str(POINTS[n][1]) for n in names),
-         "daily": "river_discharge"}
-    if forecast_days:
-        p.update(past_days=0, forecast_days=forecast_days)
-    else:
-        p.update(start_date=start.isoformat(), end_date=end.isoformat())
-    for i in range(5):
-        r = requests.get(FLOOD, params=p, timeout=120)
-        if r.status_code == 200:
-            break
+def _get(params, tries=6):
+    last = ""
+    for i in range(tries):
+        try:
+            r = requests.get(FLOOD, params=params, timeout=240)
+            if r.status_code == 200:
+                return r.json()
+            last = str(r.status_code)
+        except requests.RequestException as e:
+            last = type(e).__name__
         time.sleep(20 * (i + 1))
-    r.raise_for_status()
-    js = r.json()
-    js = js if isinstance(js, list) else [js]
+    raise RuntimeError(f"Open-Meteo flood API: gave up ({last})")
+
+
+def glofas(start, end, forecast_days=0):
+    """One request per point (all points at once times out on long periods)."""
     cols = {}
-    for n, j in zip(names, js):
+    for n, (lat, lon) in POINTS.items():
+        p = {"latitude": lat, "longitude": lon, "daily": "river_discharge"}
+        if forecast_days:
+            p.update(past_days=0, forecast_days=forecast_days)
+        else:
+            p.update(start_date=start.isoformat(), end_date=end.isoformat())
+        try:
+            j = _get(p)
+        except Exception as e:
+            print("  FAILED glofas", n, e); continue
         cols[n] = pd.Series(j["daily"]["river_discharge"], index=pd.to_datetime(j["daily"]["time"]), dtype=float)
+        time.sleep(1)
     df = pd.DataFrame(cols); df.index.name = "date"
     return df
 
@@ -104,7 +114,7 @@ def main():
     parts = []
     s = start
     while s <= today:                       # chunks of ~2 years keep each answer small
-        e = min(today, date(s.year + 1, 12, 31)); parts.append(glofas(s, e)); s = e + timedelta(days=1); time.sleep(2)
+        e = min(today, date(s.year + 2, 12, 31)); parts.append(glofas(s, e)); s = e + timedelta(days=1); time.sleep(2)
     df = pd.concat(parts)
     if f.exists():
         prev = pd.read_csv(f, index_col="date", parse_dates=["date"])
