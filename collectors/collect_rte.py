@@ -157,7 +157,7 @@ def read_eco2mix(b, src):
     for n in z.namelist():
         txt = z.read(n).decode("latin-1", "replace")
         lines = [l for l in txt.splitlines() if l.count("\t") > 5]
-        df = pd.read_csv(io.StringIO("\n".join(lines)), sep="\t", dtype=str)
+        df = pd.read_csv(io.StringIO("\n".join(lines)), sep="\t", dtype=str, index_col=False)
         cols = {c: c.strip() for c in df.columns}
         df = df.rename(columns=cols)
         need = ["Date", "Heures", "Consommation", "Prévision J-1", "Prévision J"]
@@ -165,7 +165,10 @@ def read_eco2mix(b, src):
             print(f"   {n}: columns missing"); continue
         d = df[need].copy()
         d.columns = ["date", "hour", "consumption", "fc_d1", "fc_d"]
-        d = d[d.date.str.match(r"\d{4}-\d{2}-\d{2}", na=False)]
+        ok = d.date.str.match(r"\d{4}-\d{2}-\d{2}", na=False)
+        if not ok.any():
+            print(f"   {n}: no ISO dates (date column looks like {str(d.date.iloc[0])[:3]}..)"); continue
+        d = d[ok]
         d["ts_local"] = d.date + " " + d.hour.str.slice(0, 5)
         for c in ("consumption", "fc_d1", "fc_d"):
             d[c] = pd.to_numeric(d[c], errors="coerce")
