@@ -1,0 +1,19 @@
+name: RTE probe (manual)
+# Research probe (30 Nov 2026, Sheet task 56): which RTE / French peak-day sources answer from Actions, and what they
+# hold (status, columns, row counts only).
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests
+      - run: python probes/rte_probe.py
+        env:
+          RTE_CLIENT_B64: ${{ secrets.RTE_CLIENT_B64 }}
