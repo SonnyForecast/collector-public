@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: "load flows ntc outages exaa sdac fundamentals eua (space separated)"
+        description: "load flows ntc outages exaa sdac fundamentals eua prices load_de outages_de_it (space separated)"
         default: "load flows ntc exaa sdac fundamentals eua"
       first_year:
         description: "first year to fetch"
@@ -71,6 +71,22 @@ jobs:
           if has fundamentals; then
             python $C/collect_fundamentals.py --first-year $FIRST --out $RUNNER_TEMP/fundamentals --csv-dir data/energy_charts/fundamentals || rc=1
             commit "energy-charts fundamentals" || rc=1
+          fi
+          if has prices; then             # CH/DE-LU/FR/IT-North/AT day-ahead 2015-2018 (DE-AT-LU before Oct 2018)
+            python $C/collect_spot_history.py $(seq $FIRST 2018) || rc=1; commit "entsoe spot prices" || rc=1
+          fi
+          if has load_de; then            # DE_LU load before the zone split = Germany + Luxembourg
+            python $C/collect_entsoe_load.py --de-pre-split $(seq $FIRST 2018) || rc=1; commit "entsoe load DE pre-split" || rc=1
+          fi
+          if has outages_de_it; then      # one year at a time, resumable; rerun until every year is stored
+            T0=$(date +%s)
+            for z in DE_LU IT_NORTH; do
+              for y in $(seq $FIRST $(date -u +%Y)); do
+                [ $(( ($(date +%s) - T0) / 60 )) -gt 280 ] && { echo "time budget used, rerun to continue"; break 2; }
+                python $C/collect_entsoe_market.py outages --by-year --zone $z --backfill-from $y --to-year $y || rc=1
+                commit "entsoe outages $z $y" || rc=1
+              done
+            done
           fi
           if has eua; then EUA_FIRST_YEAR=$FIRST python $C/collect_fuels.py || rc=1; commit "eua auctions" || rc=1; fi
           exit $rc

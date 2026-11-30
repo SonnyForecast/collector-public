@@ -21,7 +21,10 @@ The raw export (several GB) stays on the runner; only the aggregate is written:
                      were not known earlier)
     data/mastr/solar_meta.json   export date, columns found, row counts
 
-    python collect_mastr_solar.py            # monthly 2019-01 .. current month
+    python collect_mastr_solar.py            # monthly 2015-01 .. current month (env MASTR_FIRST)
+
+Before 2019 (the MaStR started 31 Jan 2019) mw_known is near zero: units were registered later. Use mw (by
+commissioning date) for training years before 2019; units decommissioned before registration are missing there.
 """
 import json
 import os
@@ -33,7 +36,7 @@ import pandas as pd
 
 DATA_HOME = Path(os.environ.get("DATA_ROOT", Path(__file__).resolve().parent))
 OUT = DATA_HOME / "data" / "mastr"
-FIRST = "2019-01"
+FIRST = os.environ.get("MASTR_FIRST", "2015-01")        # was 2019-01 until 30 Nov 2026 (history to 2015)
 
 
 def load_units():

@@ -26,6 +26,7 @@ Past years are fetched once; the current year (outages: last 120 days and the ye
     python collect_entsoe_market.py outages flows      # some parts
     python collect_entsoe_market.py --first-year 2024
     python collect_entsoe_market.py outages --zone FR --backfill-from 2015   # history before the archive
+    python collect_entsoe_market.py outages --by-year --zone DE_LU --backfill-from 2015 [--to-year 2026] [--max-min 330]
     python collect_entsoe_market.py outages --zone FR   # one zone
 """
 import os
@@ -96,10 +97,10 @@ def resource_fields(ts):
     return out
 
 
-def outage_window(token, zone, doc, t0, t1, depth=0):
+def outage_window(token, zone, doc, t0, t1, depth=0, eic=None, max_depth=3):
     rows, offset = [], 0
     while True:
-        params = {"documentType": doc, "BiddingZone_Domain": EIC[zone], "periodStart": ymdhm(t0),
+        params = {"documentType": doc, "BiddingZone_Domain": eic or EIC[zone], "periodStart": ymdhm(t0),
                   "periodEnd": ymdhm(t1), "offset": offset}
         docs = entsoe_api.fetch(token, params)
         if not docs:
@@ -115,11 +116,12 @@ def outage_window(token, zone, doc, t0, t1, depth=0):
         if offset % 1000 == 0:
             print(f"    {zone} {doc} {t0:%Y-%m-%d}: {offset} documents so far", flush=True)
         if offset > 4800:                     # too many documents: split the window
-            if depth > 3 or t1 - t0 < timedelta(days=4):
+            if depth > max_depth or t1 - t0 < timedelta(days=2):
                 print(f"  WARNING {zone} {doc} {t0:%Y-%m-%d}: more than 5000 documents, some missing", flush=True)
                 break
             mid = t0 + (t1 - t0) / 2
-            return outage_window(token, zone, doc, t0, mid, depth + 1) + outage_window(token, zone, doc, mid, t1, depth + 1)
+            return (outage_window(token, zone, doc, t0, mid, depth + 1, eic, max_depth)
+                    + outage_window(token, zone, doc, mid, t1, depth + 1, eic, max_depth))
         time.sleep(0.5)
     return rows
 
@@ -179,6 +181,58 @@ def outages(token, first_year, full=False, zones=None, backfill_from=None):
         print(f"outages {zone}: {len(df)} rows, {df.mrid.nunique()} outages, {multi} with >1 revision kept, "
               f"nuclear rows {int((df.psr == 'B14').sum())}, created {df.created_utc.min()} .. {df.created_utc.max()}",
               flush=True)
+
+
+DE_AT_LU = "10Y1001A1001A63L"
+SPLIT = datetime(2018, 9, 30, 22, tzinfo=UTC)          # DE-LU / AT split, delivery 1 Oct 2018 00:00 CET
+
+
+def outages_by_year(token, zone, y0, y1, max_min=330):
+    """History backfill for zones with many documents (DE_LU, IT_NORTH): one year at a time, written after each year
+    (resumable: years listed in outages_<zone>.years.json are skipped), windows split down to ~6 days. Latest revision
+    of each outage only. DE_LU before the split (Oct 2018) = the joint DE-AT-LU zone (Austrian units included;
+    `zone` column 'DE_AT_LU'). Not part of the daily archive (OUTAGE_ZONES)."""
+    import json
+    t_start = time.time()
+    f = OUT / f"outages_{zone}.csv.gz"
+    done_f = OUT / f"outages_{zone}.years.json"
+    done = set(json.loads(done_f.read_text())) if done_f.exists() else set()
+    now = datetime.now(UTC)
+    for y in range(y0, y1 + 1):
+        if y in done:
+            print(f"outages {zone} {y}: stored, skipped", flush=True); continue
+        if (time.time() - t_start) / 60 > max_min:
+            print("time budget reached before", y, flush=True); break
+        a, b = datetime(y, 1, 1, tzinfo=UTC), min(datetime(y + 1, 1, 1, tzinfo=UTC), now)
+        spans = [(zone, None, a, b)]
+        if zone == "DE_LU" and a < SPLIT:
+            spans = [("DE_AT_LU", DE_AT_LU, a, min(b, SPLIT))] + ([(zone, None, SPLIT, b)] if b > SPLIT else [])
+        rows, ok = [], True
+        for zname, eic, t0, t1 in spans:
+            for doc in OUTAGE_DOCS:
+                try:
+                    tw = time.time(); n0 = len(rows)
+                    r = outage_window(token, zone, doc, t0, t1, eic=eic, max_depth=6)
+                    for x in r:
+                        x["zone"] = zname
+                    rows += r
+                    print(f"  {zname} {doc} {t0:%Y-%m-%d}..{t1:%Y-%m-%d}: {len(rows) - n0} rows, {time.time() - tw:.0f} s",
+                          flush=True)
+                except Exception as e:
+                    ok = False
+                    print("  FAILED outages", zname, doc, t0.date(), e, flush=True)
+        new = pd.DataFrame(rows)
+        if len(new):
+            new["start_utc"] = pd.to_datetime(new.start_utc, utc=True).dt.strftime("%Y-%m-%d %H:%M")
+            new["end_utc"] = pd.to_datetime(new.end_utc, utc=True).dt.strftime("%Y-%m-%d %H:%M")
+            old = pd.read_csv(f) if f.exists() else None
+            df = new if old is None else pd.concat([old, new], ignore_index=True)
+            df = df.drop_duplicates(KEY, keep="last").sort_values(["created_utc", "mrid", "revision", "start_utc"])
+            df.to_csv(f, index=False, compression={"method": "gzip", "compresslevel": 9, "mtime": 0})
+        if ok and b.year > y:                      # complete past year
+            done.add(y); done_f.write_text(json.dumps(sorted(done)))
+        print(f"outages {zone} {y}: {len(new)} rows, {new.mrid.nunique() if len(new) else 0} outages, "
+              f"{'complete' if ok else 'with failures, will be retried'}", flush=True)
 
 
 def revisions(token, zones=None, max_min=None):
@@ -293,7 +347,13 @@ def main(argv):
         zones = argv[argv.index("--zone") + 1].split(",") if "--zone" in argv else None
         if p == "outages":
             bf = int(argv[argv.index("--backfill-from") + 1]) if "--backfill-from" in argv else None
-            outages(token, first, "--full" in argv, zones, bf)
+            if "--by-year" in argv:            # DE_LU, IT_NORTH history (see outages_by_year)
+                mm = float(argv[argv.index("--max-min") + 1]) if "--max-min" in argv else 330
+                y1 = int(argv[argv.index("--to-year") + 1]) if "--to-year" in argv else datetime.now(UTC).year
+                for z in zones or ["DE_LU", "IT_NORTH"]:
+                    outages_by_year(token, z, bf or 2015, y1, mm)
+            else:
+                outages(token, first, "--full" in argv, zones, bf)
         elif p == "revisions":
             revisions(token, zones)
         else:

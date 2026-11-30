@@ -12,6 +12,10 @@ check confirms it; actual load of D−2 and earlier hours of D−1 is published 
 
     python collect_entsoe_load.py                 # 2023 .. current year
     python collect_entsoe_load.py 2024 2025       # given years
+    python collect_entsoe_load.py --de-pre-split 2015 2016 2017 2018
+        DE_LU before the bidding-zone split (delivery before 1 Oct 2018 00:00 CET): Germany + Luxembourg (country
+        areas, summed; Luxembourg gaps interpolated up to a day) into load_DE_LU_<year>.csv. Hours from the split on
+        are kept as stored (DE_LU zone).
 """
 import os
 import sys
@@ -33,6 +37,8 @@ FIRST_YEAR = 2023
 ZONES = {"CH": "10YCH-SWISSGRIDZ", "DE_LU": "10Y1001A1001A82H", "FR": "10YFR-RTE------C",
          "IT_NORTH": "10Y1001A1001A73I"}
 PROCESS = {"forecast_mw": "A01", "actual_mw": "A16"}
+PRE_SPLIT = ["10Y1001A1001A83F", "10YLU-CEGEDEL-NQ"]        # Germany, Luxembourg (country areas)
+SPLIT = pd.Timestamp("2018-10-01 00:00", tz="Europe/Berlin").tz_convert("UTC")
 
 
 def fetch(token, eic, process, start, end):
@@ -74,6 +80,27 @@ def year(token, zone, eic, y):
     return df.round(1)
 
 
+def de_pre_split(token, years):
+    """DE_LU load before the split = Germany + Luxembourg."""
+    for y in [y for y in years if y <= 2018]:
+        f = OUT / f"load_DE_LU_{y}.csv"
+        de = year(token, "DE", PRE_SPLIT[0], y)
+        lu = year(token, "LU", PRE_SPLIT[1], y)
+        if de.empty:
+            print("load DE pre-split", y, "nothing returned"); continue
+        lu = lu.reindex(de.index).interpolate(limit=24, limit_area="inside") if len(lu) else lu
+        df = de.add(lu) if len(lu) else de          # no Luxembourg series: Germany alone (warned below)
+        df = df[df.index < SPLIT].round(1)
+        if f.exists():                         # keep the stored DE_LU hours (from the split on)
+            prev = pd.read_csv(f, index_col="ts_utc", parse_dates=["ts_utc"])
+            df = prev.combine_first(df)
+        df.index.name = "ts_utc"
+        df.sort_index().to_csv(f)
+        print("load DE_LU (DE+LU before the split)", y, len(df), "hours,", df.notna().sum().to_dict(),
+              "LU hours", int(lu.notna().all(axis=1).sum()) if len(lu) else 0)
+    return 0
+
+
 def main(years):
     token = os.environ.get("ENTSOE_TOKEN")
     if not token:
@@ -98,5 +125,8 @@ def main(years):
 
 
 if __name__ == "__main__":
-    args = [int(a) for a in sys.argv[1:]]
+    args = [int(a) for a in sys.argv[1:] if a.isdigit()]
+    if "--de-pre-split" in sys.argv:
+        tok = os.environ.get("ENTSOE_TOKEN")
+        sys.exit(de_pre_split(tok, args or [2015, 2016, 2017, 2018]) if tok else print("SKIPPED: no ENTSOE_TOKEN"))
     sys.exit(main(args or list(range(FIRST_YEAR, date.today().year + 1))))
