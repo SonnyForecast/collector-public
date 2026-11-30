@@ -1,0 +1,61 @@
+name: Outage history DE_LU / IT_NORTH (one job per zone and year)
+# One-off history backfill (spot-ensemble task 12): ENTSO-E unavailability of generation / production units, latest
+# revision, one file per zone and year in HPFC-data data/entsoe/outages_<zone>_<year>.csv.gz. Germany has ~30k rows a
+# year and ENTSO-E answers slowly (~1-2 h per year), so years run in parallel. Stored past years are skipped: rerun
+# until every job reports "stored".
+on:
+  workflow_dispatch:
+    inputs:
+      zones:
+        description: "JSON list of zones"
+        default: '["DE_LU", "IT_NORTH"]'
+      years:
+        description: "JSON list of years"
+        default: '[2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026]'
+      parallel:
+        description: "max parallel jobs"
+        default: "8"
+permissions:
+  contents: read
+jobs:
+  year:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(github.event.inputs.parallel) }}
+      matrix:
+        zone: ${{ fromJSON(github.event.inputs.zones) }}
+        year: ${{ fromJSON(github.event.inputs.years) }}
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: data/entsoe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Fetch ${{ matrix.zone }} ${{ matrix.year }} and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python $GITHUB_WORKSPACE/collectors/collect_entsoe_market.py outages --by-year --zone ${{ matrix.zone }} \
+            --backfill-from ${{ matrix.year }} --to-year ${{ matrix.year }} --max-min 330 | tee log.txt
+          grep -q ": .* stored$\|stored, skipped" log.txt || { echo "::error::${{ matrix.zone }} ${{ matrix.year }} not stored"; exit 1; }
+          git add data/entsoe/outages_${{ matrix.zone }}_${{ matrix.year }}.csv.gz
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -q -m "entsoe outages ${{ matrix.zone }} ${{ matrix.year }} backfill $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5 6 7 8; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit 0; fi
+            sleep $((10 + RANDOM % 30))
+          done
+          echo "::error::could not push"; exit 1

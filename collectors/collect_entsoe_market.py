@@ -188,18 +188,17 @@ SPLIT = datetime(2018, 9, 30, 22, tzinfo=UTC)          # DE-LU / AT split, deliv
 
 
 def outages_by_year(token, zone, y0, y1, max_min=330):
-    """History backfill for zones with many documents (DE_LU, IT_NORTH): one year at a time, written after each year
-    (resumable: years listed in outages_<zone>.years.json are skipped), windows split down to ~6 days. Latest revision
-    of each outage only. DE_LU before the split (Oct 2018) = the joint DE-AT-LU zone (Austrian units included;
-    `zone` column 'DE_AT_LU'). Not part of the daily archive (OUTAGE_ZONES)."""
-    import json
+    """History backfill for zones with many documents (DE_LU, IT_NORTH): one file per year,
+    outages_<zone>_<year>.csv.gz = every outage overlapping that calendar year (UTC), latest revision only. An outage
+    spanning two years appears in both files: deduplicate on (mrid, revision, start_utc) when reading. A past year is
+    stored only when every request succeeded, so a stored year is skipped on reruns; the current year is rewritten.
+    DE_LU before the split (Oct 2018) = the joint DE-AT-LU zone (Austrian units included; `zone` 'DE_AT_LU').
+    Not part of the daily archive (OUTAGE_ZONES). Workflow outages_history.yml runs one job per zone and year."""
     t_start = time.time()
-    f = OUT / f"outages_{zone}.csv.gz"
-    done_f = OUT / f"outages_{zone}.years.json"
-    done = set(json.loads(done_f.read_text())) if done_f.exists() else set()
     now = datetime.now(UTC)
     for y in range(y0, y1 + 1):
-        if y in done:
+        f = OUT / f"outages_{zone}_{y}.csv.gz"
+        if f.exists() and y < now.year:
             print(f"outages {zone} {y}: stored, skipped", flush=True); continue
         if (time.time() - t_start) / 60 > max_min:
             print("time budget reached before", y, flush=True); break
@@ -222,17 +221,13 @@ def outages_by_year(token, zone, y0, y1, max_min=330):
                     ok = False
                     print("  FAILED outages", zname, doc, t0.date(), e, flush=True)
         new = pd.DataFrame(rows)
-        if len(new):
+        if ok and len(new):
             new["start_utc"] = pd.to_datetime(new.start_utc, utc=True).dt.strftime("%Y-%m-%d %H:%M")
             new["end_utc"] = pd.to_datetime(new.end_utc, utc=True).dt.strftime("%Y-%m-%d %H:%M")
-            old = pd.read_csv(f) if f.exists() else None
-            df = new if old is None else pd.concat([old, new], ignore_index=True)
-            df = df.drop_duplicates(KEY, keep="last").sort_values(["created_utc", "mrid", "revision", "start_utc"])
-            df.to_csv(f, index=False, compression={"method": "gzip", "compresslevel": 9, "mtime": 0})
-        if ok and b.year > y:                      # complete past year
-            done.add(y); done_f.write_text(json.dumps(sorted(done)))
+            new = new.drop_duplicates(KEY, keep="last").sort_values(["created_utc", "mrid", "revision", "start_utc"])
+            new.to_csv(f, index=False, compression={"method": "gzip", "compresslevel": 9, "mtime": 0})
         print(f"outages {zone} {y}: {len(new)} rows, {new.mrid.nunique() if len(new) else 0} outages, "
-              f"{'complete' if ok else 'with failures, will be retried'}", flush=True)
+              f"{'stored' if ok and len(new) else 'NOT stored (failures or no rows), rerun'}", flush=True)
 
 
 def revisions(token, zones=None, max_min=None):
