@@ -1,0 +1,55 @@
+name: RTE peak days, Tempo, consumption forecasts
+# Sheet task 56 (30 Nov 2026): French peak-day (PP1/PP2/PP) and Tempo signals + RTE consumption forecasts ->
+# HPFC-data data/rte/. Hourly snapshots build a first-seen log of the day-ahead signals (GitHub cron starts late:
+# fetched_utc is an upper bound); Saturdays and manual runs refresh the history files.
+on:
+  schedule:
+    - cron: "17 5-20 * * *"
+    - cron: "41 4 * * 6"
+  workflow_dispatch:
+    inputs:
+      mode: {description: "snapshot | history", required: false, default: "history"}
+      api_start: {description: "first day for the RTE data-portal API (needs secret RTE_CLIENT_B64)", required: false, default: "2017-01-01"}
+permissions:
+  contents: read
+concurrency:
+  group: rte
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Fetch and push
+        working-directory: data-repo
+        env:
+          RTE_CLIENT_B64: ${{ secrets.RTE_CLIENT_B64 }}
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          if [ -z "$MODE" ]; then
+            if [ "${{ github.event.schedule }}" = "41 4 * * 6" ]; then MODE=history; else MODE=snapshot; fi
+          fi
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cd $GITHUB_WORKSPACE/collectors && python collect_rte.py "$MODE" --api-start "${{ github.event.inputs.api_start || '2017-01-01' }}"
+          cd $DATA_ROOT
+          git add data/rte
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -q -m "RTE peak days / Tempo / consumption forecasts ($MODE, collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo pushed; exit 0; fi
+            sleep 15
+          done
+          echo "::error::could not push"; exit 1
