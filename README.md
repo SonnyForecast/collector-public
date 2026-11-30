@@ -11,6 +11,8 @@ This repository holds **code only**: no data is stored here, and the forecasting
 | `entsoe_market.yml` | ENTSO-E Transparency Platform: outages with revisions, cross-border physical flows | daily 05:41 |
 | `weather_gfs.yml` | NOAA GFS archived forecasts (dynamical.org, CC BY 4.0), 00 UTC runs from May 2021 | daily 03:37 |
 | `rte.yml` | RTE (France): capacity-mechanism peak days (via Jour Tempo's compilation), Tempo colours (RTE services portal), eCO2mix consumption + RTE D−1 forecast; first-seen log of the day-ahead signals; RTE data-portal API with secret `RTE_CLIENT_B64` | hourly 05–20 (snapshot), Saturday 04:41 (history) |
+| `backfill_history.yml` | One-off history to 2015 (parts): ENTSO-E load, flows, NTC, outages, EXAA, SDAC, Energy-Charts generation, EUA auctions; `prices` day-ahead CH/DE-LU/FR/IT-North/AT 2015–2018 into the Energy-Charts year files (joint DE-AT-LU price before Oct 2018); `load_de` German load before the zone split (DE + LU); `outages_de_it` DE_LU / IT_NORTH outages one year at a time (rerun until complete) | manual |
+| `gefs_reforecast.yml`, `gefs_operational.yml` | NOAA GEFS (AWS open data): v12 reforecast 2015–2019; operational 2020–2021 (v11 to 22 Sep 2020 at 1°, 6-hourly; v12 after at 0.5°), control run, leads 45–96 h | manual |
 | `rivers_europe.yml` | River discharge (GloFAS via Open-Meteo Flood API) and Rhine water levels (Pegelonline, WSV); ENTSO-E generation per type, load, day-ahead prices, installed capacity for 16 European zones | rivers daily 06:53, Europe Saturdays |
 
 Collected files are written to a private data repository (`DATA_ROOT`), not to this one, and the logs show only
