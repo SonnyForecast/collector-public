@@ -99,12 +99,31 @@ def snapshot():
                 for k, v in f.items():
                     if k != "date":
                         rows.append((f"jourtempo/{name}", day, f"{blk}.{k}", v))
+        cal = j.get("calendrier")
+        if isinstance(cal, dict):
+            cal = [{"date": k, **(v if isinstance(v, dict) else {"value": v})} for k, v in cal.items()]
+        if isinstance(cal, list) and name == "pp.json":
+            for it in cal:
+                if isinstance(it, dict) and "date" in it:
+                    f = {}
+                    flat("", it, f)
+                    for k, v in f.items():
+                        if k != "date":
+                            rows.append((f"jourtempo/{name}", str(it["date"])[:10], f"calendrier.{k}", v))
         for k in ("maj_rte", "collecte_le", "dernier_pp"):
             if k in j:
                 f = {}
                 flat(k, j[k], f)
                 for kk, v in f.items():
                     rows.append((f"jourtempo/{name}", today.isoformat(), kk, v))
+    # eCO2mix real-time file: last day that already has RTE's D-1 forecast ("Prévision J-1") -> its first-seen time
+    r = get(ECO + "eCO2mix_RTE_En-cours-TR.zip")
+    if r is not None and r.status_code == 200 and r.content[:2] == b"PK":
+        try:
+            d = read_eco2mix(r.content, "realtime").dropna(subset=["fc_d1"])
+            rows.append(("eco2mix-tr", d.ts_local.max()[:10], "fc_d1_published", "yes"))
+        except Exception as e:  # noqa: BLE001
+            print("eco2mix TR snapshot failed:", type(e).__name__)
     new = pd.DataFrame(rows, columns=["source", "target_day", "field", "value"])
     new.insert(0, "fetched_utc", t)
     p = OUT / "signal_log.csv"
