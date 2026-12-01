@@ -10,12 +10,19 @@ ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the scri
   A65 / A16  actual total load                      -> data/entsoe/europe/load_<zone>_<year>.csv  (actual_mw)
   A44        day-ahead prices                       -> data/entsoe/europe/price_<zone>_<year>.csv (eur_mwh)
   A68 / A33  installed capacity per type (yearly)   -> data/entsoe/europe/installed_<zone>.csv
+  A71 / A33  installed capacity per production unit -> data/entsoe/europe/units_<zone>.csv (part "units", added 1 Dec
+             2026 for the supply-margin input, task 77): one row per (year, unit), units >= 100 MW, columns year,
+             unit_eic, unit_name, psr, type, voltage_kv, installed_mw, first_seen_utc. ENTSO-E publishes the list
+             for year Y about a week before Y starts, so the current and the next year are refreshed every run.
+             first_seen_utc = first run that saw the row (for years backfilled on 1 Dec 2026 that is the backfill
+             date, not the publication date). Rows dropped by ENTSO-E later are kept.
 Past years are fetched once; the current and previous year are refreshed every run (realised data get revised for a
 few weeks; for point-in-time model inputs use only values of D-2 and older).
 
     python collect_europe_fundamentals.py                    # 2021 .. current year, all zones, all parts
     python collect_europe_fundamentals.py --years 2025 2026 --zones NL BE --parts gen load
     python collect_europe_fundamentals.py --years 2023 --zones SI --parts gen --force   # repair a gap in a past year
+    python collect_europe_fundamentals.py --parts units --years 2021 2022 2023 2024 2025 2026 2027   # unit backfill
 """
 import argparse
 import os
@@ -148,11 +155,72 @@ def installed(token, zone, eic, years):
     return pd.concat(rows).set_index("year") if rows else pd.DataFrame()
 
 
+def parse_units(xml_bytes) -> pd.DataFrame:
+    """A71 document: one TimeSeries per production unit (MktPSRType/psrType, PowerSystemResources mRID and name,
+    voltage limit) with one yearly point (installed MW)."""
+    if not xml_bytes:
+        return pd.DataFrame()
+    root = ET.fromstring(xml_bytes)
+    rows = []
+    for ts in entsoe_api.children(root, "TimeSeries"):
+        psr = entsoe_api.find(ts, "psrType")
+        res = entsoe_api.find(ts, "PowerSystemResources")
+        eic = entsoe_api.find(res, "mRID") if res is not None else None
+        name = entsoe_api.find(res, "name") if res is not None else None
+        volt = next((x for x in ts.iter() if entsoe_api.local(x.tag).endswith("highVoltageLimit")), None)
+        qs = [float(q.text) for q in ts.iter() if entsoe_api.local(q.tag) == "quantity" and q.text]
+        if eic is None or not qs:
+            continue
+        rows.append(dict(unit_eic=eic.text, unit_name=name.text if name is not None else None,
+                         psr=psr.text if psr is not None else None,
+                         type=PSR.get(psr.text, psr.text) if psr is not None else None,
+                         voltage_kv=float(volt.text) if volt is not None and volt.text else None,
+                         installed_mw=qs[-1]))
+    return pd.DataFrame(rows)
+
+
+def units(token, zone, eic, years):
+    """Per-unit list, one request per year."""
+    frames, ok = [], []
+    for y in years:
+        p = {"documentType": "A71", "processType": "A33", "in_Domain": eic,
+             "periodStart": f"{y}01010000", "periodEnd": f"{y}12310000"}
+        try:
+            df = parse_units(entsoe_api.fetch(token, p))
+            ok.append(y)
+            if len(df):
+                frames.append(df.assign(year=y))
+        except Exception as e:
+            print("  FAILED units", zone, y, str(e)[:200])
+        time.sleep(1)
+    cols = ["year", "unit_eic", "unit_name", "psr", "type", "voltage_kv", "installed_mw"]
+    return (pd.concat(frames)[cols] if frames else pd.DataFrame(columns=cols)), ok
+
+
+def store_units(zone, df):
+    """Merge into units_<zone>.csv: newest values win, first_seen_utc kept from the first run that saw the row."""
+    f = OUT / f"units_{zone}.csv"
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    df = df.assign(first_seen_utc=today)
+    if f.exists():
+        prev = pd.read_csv(f)
+        seen = prev.set_index(["year", "unit_eic"]).first_seen_utc
+        df = df.set_index(["year", "unit_eic"])
+        df["first_seen_utc"] = seen.reindex(df.index).fillna(df.first_seen_utc).values
+        df = pd.concat([prev.set_index(["year", "unit_eic"]), df])
+        df = df[~df.index.duplicated(keep="last")].reset_index()
+    df = df.drop_duplicates(["year", "unit_eic"], keep="last").sort_values(["year", "type", "unit_eic"])
+    df = df[["year", "unit_eic", "unit_name", "psr", "type", "voltage_kv", "installed_mw", "first_seen_utc"]]
+    if len(df):
+        df.to_csv(f, index=False)
+    return df
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--years", nargs="*", type=int)
     ap.add_argument("--zones", nargs="*")
-    ap.add_argument("--parts", nargs="*", default=["gen", "load", "price", "installed"])
+    ap.add_argument("--parts", nargs="*", default=["gen", "load", "price", "installed", "units"])
     ap.add_argument("--force", action="store_true", help="re-fetch past years that are already stored (gap repair)")
     a = ap.parse_args()
     token = os.environ.get("ENTSOE_TOKEN")
@@ -163,7 +231,7 @@ def main():
     years = a.years or list(range(FIRST_YEAR, this + 1))
     zones = {z: ZONES[z] for z in (a.zones or ZONES)}
     for zone, eic in zones.items():
-        for part in [p for p in a.parts if p != "installed"]:
+        for part in [p for p in a.parts if p not in YEARLY]:
             for y in years:
                 f = OUT / f"{part}_{zone}_{y}.csv"
                 if f.exists() and y < this - 1 and not a.force:
@@ -181,9 +249,18 @@ def main():
             if len(df):
                 df.to_csv(OUT / f"installed_{zone}.csv")
             print("installed", zone, len(df), "years")
+        if "units" in a.parts:
+            f = OUT / f"units_{zone}.csv"
+            stored = set(pd.read_csv(f, usecols=["year"]).year) if f.exists() else set()
+            uy = sorted(set(y for y in years if y >= this - 1 or y not in stored or a.force) | {this, this + 1})
+            df, ok = units(token, zone, eic, uy)
+            df = store_units(zone, df)
+            n = df[df.year.isin(ok)].groupby("year").size().to_dict() if len(df) else {}
+            print("units", zone, "years asked", uy, "answered", ok, "units per year", n)
     return stale_check(a.parts, zones, this) if this in years else 0
 
 
+YEARLY = ("installed", "units")       # yearly parts: no per-year files, no freshness check
 STALE_HOURS = 72     # realised data appear within hours; 3 days without new rows means the series has stopped
 
 
@@ -192,7 +269,7 @@ def stale_check(parts, zones, this):
     now = pd.Timestamp.now(tz="UTC")
     stale = []
     for zone in zones:
-        for part in [p for p in parts if p != "installed"]:
+        for part in [p for p in parts if p not in YEARLY]:
             f = OUT / f"{part}_{zone}_{this}.csv"
             last = pd.read_csv(f, usecols=["ts_utc"])["ts_utc"].max() if f.exists() else None
             age = (now - pd.Timestamp(last)).total_seconds() / 3600 if last else None

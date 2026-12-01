@@ -1,0 +1,21 @@
+name: Supply-margin probe (units, outage update filter)
+# Dry run of the A71 unit list and the outage update-time filter (task 77). Writes nothing; logs show counts only.
+on:
+  workflow_dispatch: {}
+  push:
+    paths: [probes/supply_margin_probe.py]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pandas requests
+      - run: python probes/supply_margin_probe.py
