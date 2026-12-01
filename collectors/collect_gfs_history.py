@@ -10,7 +10,7 @@ issue of the next day's forecast), lead times 0-72 h, hourly.
   python collect_gfs_history.py history [--start 2021-05-01] [--end yyyy-mm-dd]
         -> $DATA_ROOT/data/weather_fc/history_gfs/<point>.csv.gz
            columns: init_utc, lead_h, valid_utc, temp_c, wind100_ms, ghi_wm2, cloud_pct (where available)
-Resumable: months already stored for all points are skipped; stops after GFS_MAX_MIN minutes (default 300).
+Resumable: 00 UTC runs already stored for all points are skipped (checked per run, not per month); stops after GFS_MAX_MIN minutes (default 300).
 """
 import os
 import sys
@@ -64,17 +64,20 @@ def history(start, end):
     lead = pd.to_timedelta(LEADS, unit="h")
     inits = pd.DatetimeIndex(ds.init_time.values)
     inits = inits[(inits.hour == 0) & (inits >= pd.Timestamp(start)) & (inits <= pd.Timestamp(end))]
-    done = {}
+    # Resume by init time, not by month: a month counted as done once any of its runs was stored, so the daily
+    # append skipped the rest of the current month (history stopped at the 21 Nov 2026 00 UTC run).
+    done = None                                # init times stored for every point
     for p in pts.point:
         f = OUT / f"{p}.csv.gz"
-        done[p] = set(pd.read_csv(f, usecols=["init_utc"]).init_utc.str[:7]) if f.exists() else set()
-    months = sorted({i.strftime("%Y-%m") for i in inits})
+        s = set(pd.read_csv(f, usecols=["init_utc"]).init_utc) if f.exists() else set()
+        done = s if done is None else done & s
+    todo = inits[~inits.strftime("%Y-%m-%d %H:%M").isin(done or set())]
+    print(f"{len(inits)} runs in range, {len(todo)} to fetch", flush=True)
+    months = sorted({i.strftime("%Y-%m") for i in todo})
     for m in months:
-        if all(m in done[p] for p in pts.point):
-            continue
         if time.time() - t0 > MAX_MIN * 60:
             print(f"time limit of {MAX_MIN} min reached; the rest next run", flush=True); break
-        mi = inits[inits.strftime("%Y-%m") == m]
+        mi = todo[todo.strftime("%Y-%m") == m]
         t1 = time.time()
         sub = ds[list(have)].sel(init_time=mi, lead_time=lead).sel(latitude=lat, longitude=lon, method="nearest").load()
         frames = []
