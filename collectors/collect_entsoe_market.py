@@ -10,6 +10,11 @@
             the last run, so from now on all revisions are kept (point-in-time archive). For the history a backtest
             must drop outages whose (latest) revision was created after the issue time.
             -> data/entsoe/outages_<zone>.csv.gz
+  outages --since-update N   (added 1 Dec 2026, supply-margin input, task 77) Only the outage documents updated in the
+            last N days (API filters PeriodStartUpdate / PeriodEndUpdate), event window one year back to two years
+            ahead. Cheap enough for zones with many documents (DE_LU, IT_NORTH) and AT; run daily it builds the same
+            point-in-time archive as CH / FR (every revision with its created_utc) from now on. Zones outside
+            OUTAGE_ZONES are written to data/entsoe/outages_live_<zone>.csv.gz (history before: outages_<zone>_<year>).
   revisions Older revisions of the outages that matter for a backtest (the plain query returns only the latest one;
             "Older versions of an outage is returned only when mRID parameter is used", ENTSO-E API guide): outages
             with more than one revision whose latest revision was published after they started, lasting >= 1 day,
@@ -29,6 +34,7 @@ Past years are fetched once; the current year (outages: last 120 days and the ye
     python collect_entsoe_market.py outages --zone FR --backfill-from 2015   # history before the archive
     python collect_entsoe_market.py outages --by-year --zone DE_LU --backfill-from 2015 [--to-year 2026] [--max-min 330]
     python collect_entsoe_market.py outages --zone FR   # one zone
+    python collect_entsoe_market.py outages --zone DE_LU,IT_NORTH,AT --since-update 3   # daily archive, big zones
 """
 import os
 import sys
@@ -98,11 +104,13 @@ def resource_fields(ts):
     return out
 
 
-def outage_window(token, zone, doc, t0, t1, depth=0, eic=None, max_depth=3):
+def outage_window(token, zone, doc, t0, t1, depth=0, eic=None, max_depth=3, upd=None):
     rows, offset = [], 0
     while True:
         params = {"documentType": doc, "BiddingZone_Domain": eic or EIC[zone], "periodStart": ymdhm(t0),
                   "periodEnd": ymdhm(t1), "offset": offset}
+        if upd:                                           # only documents updated in [upd[0], upd[1])
+            params.update(PeriodStartUpdate=ymdhm(upd[0]), PeriodEndUpdate=ymdhm(upd[1]))
         docs = entsoe_api.fetch(token, params)
         if not docs:
             break
@@ -121,8 +129,8 @@ def outage_window(token, zone, doc, t0, t1, depth=0, eic=None, max_depth=3):
                 print(f"  WARNING {zone} {doc} {t0:%Y-%m-%d}: more than 5000 documents, some missing", flush=True)
                 break
             mid = t0 + (t1 - t0) / 2
-            return (outage_window(token, zone, doc, t0, mid, depth + 1, eic, max_depth)
-                    + outage_window(token, zone, doc, mid, t1, depth + 1, eic, max_depth))
+            return (outage_window(token, zone, doc, t0, mid, depth + 1, eic, max_depth, upd)
+                    + outage_window(token, zone, doc, mid, t1, depth + 1, eic, max_depth, upd))
         time.sleep(0.5)
     return rows
 
@@ -143,18 +151,23 @@ def parse_outage_full(xml_bytes, zone, doc):
 KEY = ["mrid", "revision", "unit_eic", "start_utc", "available_mw"]
 
 
-def outages(token, first_year, full=False, zones=None, backfill_from=None):
+def outages(token, first_year, full=False, zones=None, backfill_from=None, since_update=None):
     """backfill_from: fetch outages from that year up to FIRST_YEAR (the start of the stored archive) and merge them
-    in (history backfill; the latest revision of each outage only, as for every pre-archive period)."""
+    in (history backfill; the latest revision of each outage only, as for every pre-archive period).
+    since_update: only documents updated in the last N days (see the module doc)."""
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     for zone in zones or OUTAGE_ZONES:
-        f = OUT / f"outages_{zone}.csv.gz"
+        live = since_update and zone not in OUTAGE_ZONES
+        f = OUT / (f"outages_live_{zone}.csv.gz" if live else f"outages_{zone}.csv.gz")
         old = pd.read_csv(f) if f.exists() and not full else None
-        if old is not None and old.psr.isna().all():      # written before the psrType fix: fetch the history again
+        upd = (now - timedelta(days=since_update), now + timedelta(hours=1)) if since_update else None
+        if old is not None and not upd and old.psr.isna().all():      # written before the psrType fix: fetch the history again
             print(f"outages {zone}: no production types in the archive, refetching from {first_year}", flush=True)
             old = None
         start = datetime(first_year, 1, 1, tzinfo=UTC) if old is None else now - timedelta(days=120)
         end = now + timedelta(days=366)
+        if upd:
+            start, end = now - timedelta(days=365), now + timedelta(days=730)
         if backfill_from and old is not None:
             start, end = datetime(backfill_from, 1, 1, tzinfo=UTC), datetime(FIRST_YEAR, 1, 1, tzinfo=UTC)
         rows, t0 = [], start
@@ -163,7 +176,7 @@ def outages(token, first_year, full=False, zones=None, backfill_from=None):
             for doc in OUTAGE_DOCS:
                 try:
                     tw = time.time(); n0 = len(rows)
-                    rows += outage_window(token, zone, doc, t0, t1)
+                    rows += outage_window(token, zone, doc, t0, t1, upd=upd)
                     print(f"  {zone} {doc} {t0:%Y-%m-%d}..{t1:%Y-%m-%d}: {len(rows) - n0} rows, {time.time() - tw:.0f} s", flush=True)
                 except Exception as e:
                     print("  FAILED outages", zone, doc, t0.date(), e, flush=True)
@@ -378,7 +391,8 @@ def main(argv):
                 for z in zones or ["DE_LU", "IT_NORTH"]:
                     outages_by_year(token, z, bf or 2015, y1, mm)
             else:
-                outages(token, first, "--full" in argv, zones, bf)
+                su = float(argv[argv.index("--since-update") + 1]) if "--since-update" in argv else None
+                outages(token, first, "--full" in argv, zones, bf, su)
         elif p == "revisions":
             revisions(token, zones)
         else:

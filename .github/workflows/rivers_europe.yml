@@ -6,6 +6,8 @@ name: Rivers and European fundamentals
 #   europe  — ENTSO-E actual generation per type, actual load, day-ahead prices and installed capacity for 16 European
 #             zones (collect_europe_fundamentals.py). Saturdays; workflow_dispatch with years for the backfill.
 #             Fails (red run) when a series has no row for 72 h (added 1 Dec 2026 after DK_1 generation stopped unseen).
+#             Since 1 Dec 2026 also part "units": ENTSO-E A71 installed capacity per production unit (>= 100 MW),
+#             data/entsoe/europe/units_<zone>.csv (supply-margin input, task 77); current and next year every run.
 #   energinet — DK1 / DK2 generation from Energi Data Service (collect_energinet.py), daily; fallback for ENTSO-E DK_1
 #             generation, which stopped on 4 Nov 2026. CC BY 4.0.
 # Data are written into the private data repo; logs show counts and dates only.
@@ -18,7 +20,7 @@ on:
       rivers_history: {description: "1 = GloFAS from 2015", required: false, default: "0"}
       years: {description: "europe: years, e.g. '2021 2022' (empty = default)", required: false, default: ""}
       zones: {description: "europe: zones (empty = all)", required: false, default: ""}
-      europe_parts: {description: "europe: parts, e.g. 'price' (empty = gen load price installed)", required: false, default: ""}
+      europe_parts: {description: "europe: collector parts, e.g. 'price' or 'units' (empty = gen load price installed units)", required: false, default: ""}
       force: {description: "europe: 1 = re-fetch past years already stored (gap repair)", required: false, default: "0"}
       energinet_start: {description: "energinet: backfill from date, e.g. 2022-01-01 (empty = last 2 months)", required: false, default: ""}
 

@@ -1,7 +1,8 @@
 name: ENTSO-E outages, outage revisions and Swiss border flows
 
 # ENTSO-E (secret ENTSOE_TOKEN): unavailability of generation/production units in CH and FR with every revision and its
-# publication time, older revisions per outage, physical flows on the Swiss borders, EXAA (10:15 CET) auction prices AT/DE. Daily 05:41 UTC, before the
+# publication time, older revisions per outage, DE_LU / IT_NORTH / AT outage documents updated in the last 3 days
+# (part outages_live, added 1 Dec 2026 for the supply-margin input; -> outages_live_<zone>.csv.gz), physical flows on the Swiss borders, EXAA (10:15 CET) auction prices AT/DE. Daily 05:41 UTC, before the
 # 07:00 Swiss forecast issue; flows on Saturdays. Each part is committed as soon as it is done.
 # Code: this public repo. Data: written into the private data repo (checked out with the HPFC_DATA_TOKEN secret,
 # write access to that repo only) and pushed there. Logs show counts and dates only.
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: "flows ntc outages revisions exaa sdac reservoirs (empty = daily default)"
+        description: "flows ntc outages outages_live revisions exaa sdac reservoirs (empty = daily default)"
         required: false
         default: ""
 
@@ -67,6 +68,11 @@ jobs:
           if echo " $PARTS " | grep -q " ntc "; then python $C/collect_entsoe_market.py ntc || rc=1; commit "entsoe ntc" || rc=1; fi
           if want outages; then
             for z in CH FR; do python $C/collect_entsoe_market.py outages --zone $z || rc=1; commit "entsoe outages $z" || rc=1; done
+          fi
+          if want outages_live; then
+            for z in DE_LU IT_NORTH AT; do
+              python $C/collect_entsoe_market.py outages --zone $z --since-update 3 || rc=1; commit "entsoe outages live $z" || rc=1
+            done
           fi
           if { [ -z "$PARTS" ] && [ "$(date -u +%u)" = 4 ]; } || echo " $PARTS " | grep -q " reservoirs "; then
             python $C/collect_entsoe_reservoirs.py || rc=1; commit "entsoe reservoirs" || rc=1
