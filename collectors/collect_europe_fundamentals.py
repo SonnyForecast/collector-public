@@ -156,26 +156,31 @@ def installed(token, zone, eic, years):
 
 
 def parse_units(xml_bytes) -> pd.DataFrame:
-    """A71 document: one TimeSeries per production unit (MktPSRType/psrType, PowerSystemResources mRID and name,
-    voltage limit) with one yearly point (installed MW)."""
+    """A71 document: one TimeSeries per production unit and year (registeredResource.mRID / .name, psrType,
+    voltage_PowerSystemResources.highVoltageLimit) with one yearly point (installed MW). The list year is taken
+    from the period start (CET midnight 1 Jan = 23:00 UTC the day before): a request that crosses a year boundary
+    returns the lists of both years."""
     if not xml_bytes:
         return pd.DataFrame()
     root = ET.fromstring(xml_bytes)
     rows = []
     for ts in entsoe_api.children(root, "TimeSeries"):
-        psr = entsoe_api.find(ts, "psrType")
-        res = entsoe_api.find(ts, "PowerSystemResources")
-        eic = entsoe_api.find(res, "mRID") if res is not None else None
-        name = entsoe_api.find(res, "name") if res is not None else None
-        volt = next((x for x in ts.iter() if entsoe_api.local(x.tag).endswith("highVoltageLimit")), None)
+        leaf = {entsoe_api.local(x.tag): x.text for x in ts.iter() if len(x) == 0 and x.text and x.text.strip()}
+        eic = leaf.get("registeredResource.mRID")
+        res = entsoe_api.find(ts, "PowerSystemResources")           # older layout, kept as a fallback
+        if eic is None and res is not None and entsoe_api.find(res, "mRID") is not None:
+            eic = entsoe_api.find(res, "mRID").text
+            leaf.setdefault("registeredResource.name", getattr(entsoe_api.find(res, "name"), "text", None))
+        per = entsoe_api.find(ts, "Period")
+        st = entsoe_api.find(per, "start") if per is not None else None
         qs = [float(q.text) for q in ts.iter() if entsoe_api.local(q.tag) == "quantity" and q.text]
-        if eic is None or not qs:
+        if eic is None or not qs or st is None:
             continue
-        rows.append(dict(unit_eic=eic.text, unit_name=name.text if name is not None else None,
-                         psr=psr.text if psr is not None else None,
-                         type=PSR.get(psr.text, psr.text) if psr is not None else None,
-                         voltage_kv=float(volt.text) if volt is not None and volt.text else None,
-                         installed_mw=qs[-1]))
+        psr = leaf.get("psrType")
+        volt = next((v for k, v in leaf.items() if k.endswith("highVoltageLimit")), None)
+        rows.append(dict(year=(pd.Timestamp(st.text) + pd.Timedelta(hours=12)).year, unit_eic=eic,
+                         unit_name=leaf.get("registeredResource.name"), psr=psr, type=PSR.get(psr, psr),
+                         voltage_kv=float(volt) if volt else None, installed_mw=qs[-1]))
     return pd.DataFrame(rows)
 
 
@@ -189,7 +194,7 @@ def units(token, zone, eic, years):
             df = parse_units(entsoe_api.fetch(token, p))
             ok.append(y)
             if len(df):
-                frames.append(df.assign(year=y))
+                frames.append(df[df.year == y])
         except Exception as e:
             print("  FAILED units", zone, y, str(e)[:200])
         time.sleep(1)
