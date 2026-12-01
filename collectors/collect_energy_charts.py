@@ -160,14 +160,55 @@ def _ec_series(names, start, end):
     return None, {}, None
 
 
+def _year_bounds(y):
+    """Unix seconds of local (Europe/Zurich) 1 Jan y and 1 Jan y+1 (the year files' convention)."""
+    from zoneinfo import ZoneInfo
+    from datetime import datetime
+    tz = ZoneInfo("Europe/Zurich")
+    return int(datetime(y, 1, 1, tzinfo=tz).timestamp()), int(datetime(y + 1, 1, 1, tzinfo=tz).timestamp())
+
+
+def _check_report(z, y, s, o):
+    """Where an Energy-Charts year disagrees with the stored one: share agreeing (≤ €0.5) by month and the best whole-
+    hour shift (−1, 0, +1) by month. Counts and shares only (public log)."""
+    import time as _t
+    by = {}
+    for t in s:
+        if t in o and o[t] is not None:
+            m = _t.gmtime(t).tm_mon
+            for lag in (-1, 0, 1):
+                tt = t + 3600 * lag
+                if tt in o and o[tt] is not None:
+                    by.setdefault((m, lag), []).append(abs(s[t] - o[tt]) <= 0.5)
+    rows = []
+    for m in range(1, 13):
+        sh = {lag: (sum(by[(m, lag)]) / len(by[(m, lag)]) if by.get((m, lag)) else 0) for lag in (-1, 0, 1)}
+        best = max(sh, key=sh.get)
+        rows.append(f"{m:02d}:{100 * sh[0]:.0f}%" + (f"(lag{best:+d}:{100 * sh[best]:.0f}%)" if best != 0 else ""))
+    print(f"history spot {z} {y} agreement by month: " + " ".join(rows))
+
+
 def spot_history(first_year=2015, last_year=2018):
+    """See the comment above. env SPOT_HISTORY_CHECK=1: also write each disputed Energy-Charts year to
+    spot_years_check/<zone>_<year>_ec.json (private data repo) and log the agreement by month and hour shift.
+    env SPOT_HISTORY_REPLACE="<zone>_<year> ...": replace those years even if they disagree (after a manual check)."""
     cache = EC / "spot_years"
+    check = os.environ.get("SPOT_HISTORY_CHECK") == "1"
+    force = set(os.environ.get("SPOT_HISTORY_REPLACE", "").split())
     for z in ZONES:
         for y in range(first_year, last_year + 1):
             f = cache / f"{z}_{y}.json"
             old = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+            t0, t1 = _year_bounds(y)
             if old and "Energy-Charts" in str(old.get("source", "")):
-                print(f"history spot {z} {y}: already Energy-Charts, skipped"); continue
+                keep = [(t, p) for t, p in zip(old["unix_seconds"], old["price"]) if t0 <= t < t1]
+                if len(keep) < len(old["unix_seconds"]):            # trim the extra day the API returns
+                    old["unix_seconds"], old["price"] = [t for t, _ in keep], [p for _, p in keep]
+                    f.write_text(json.dumps(old), encoding="utf-8")
+                    print(f"history spot {z} {y}: Energy-Charts file trimmed to the year ({len(keep)} hours)")
+                else:
+                    print(f"history spot {z} {y}: already Energy-Charts, skipped")
+                continue
             start, end = f"{y}-01-01", f"{y + 1}-01-01"
             if z in ("DE-LU", "AT") and y <= 2018:
                 n1, a, lic = _ec_series(PRE_SPLIT_BZN, start, end)
@@ -177,6 +218,7 @@ def spot_history(first_year=2015, last_year=2018):
                 s, names, lic = {**a, **b}, "+".join(x for x in (n1, n2) if x), lic or lic2
             else:
                 names, s, lic = _ec_series(HIST_BZN[z], start, end)
+            s = {t: p for t, p in s.items() if t0 <= t < t1}
             expected = 8784 if y % 4 == 0 else 8760
             if len(s) < 0.95 * expected:
                 print(f"history spot {z} {y}: Energy-Charts serves {len(s)} of {expected} hours "
@@ -186,15 +228,24 @@ def spot_history(first_year=2015, last_year=2018):
                 both = [t for t in s if t in o and o[t] is not None]
                 ok = sum(abs(s[t] - o[t]) <= 0.5 for t in both)
                 share = ok / len(both) if both else 0
-                if share < 0.99:
+                if share < 0.99 and f"{z}_{y}" not in force:
                     print(f"history spot {z} {y}: {len(both)} common hours, only {100 * share:.1f} % agree "
-                          f"-> stored file kept, check by hand"); continue
+                          f"-> stored file kept, check by hand")
+                    if check:
+                        _check_report(z, y, s, o)
+                        cd = EC / "spot_years_check"; cd.mkdir(parents=True, exist_ok=True)
+                        ts_ = sorted(s)
+                        (cd / f"{z}_{y}_ec.json").write_text(json.dumps(
+                            {"unix_seconds": ts_, "price": [round(s[t], 2) for t in ts_], "license_info": lic,
+                             "source": f"Energy-Charts API, bzn {names} (check copy, not used by loaders)"}),
+                            encoding="utf-8")
+                    continue
             ts = sorted(s)
             f.write_text(json.dumps({"unix_seconds": ts, "price": [round(s[t], 2) for t in ts], "license_info": lic,
                                      "source": f"Energy-Charts API (SMARD / Bundesnetzagentur, CC BY 4.0), bzn {names}"}),
                          encoding="utf-8")
             print(f"history spot {z} {y}: replaced with Energy-Charts ({len(ts)} hours, bzn {names}, "
-                  f"{'agrees with the stored file' if old else 'new file'})")
+                  f"{'forced after a manual check' if f"{z}_{y}" in force else 'agrees with the stored file' if old else 'new file'})")
 
 
 def bfe():
