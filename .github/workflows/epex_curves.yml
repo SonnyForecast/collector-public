@@ -37,7 +37,7 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python $GITHUB_WORKSPACE/collectors/collect_epex_curves.py --areas "${{ github.event.inputs.areas || 'CH,DE-LU,FR,AT' }}" --days "${{ github.event.inputs.days || '-1,0,1' }}"
+          python $GITHUB_WORKSPACE/collectors/collect_epex_curves.py --areas "${{ github.event.inputs.areas || 'CH,DE-LU,FR,AT' }}" --days="${{ github.event.inputs.days || '-1,0,1' }}"
           git add data/epex_curves
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git commit -q -m "epex aggregated curves (collector-public)"
