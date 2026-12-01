@@ -185,6 +185,8 @@ def main():
 
 
 STALE_HOURS = 72     # realised data appear within hours; 3 days without new rows means the series has stopped
+# known source gaps with a backup elsewhere: reported as a warning, not a red run (remove when the source resumes)
+KNOWN_STALE = {"gen_DK_1": "ENTSO-E stopped publishing 4 Nov 2026; backup data/energinet (collect_energinet.py)"}
 
 
 def stale_check(parts, zones, this):
@@ -197,7 +199,10 @@ def stale_check(parts, zones, this):
             last = pd.read_csv(f, usecols=["ts_utc"])["ts_utc"].max() if f.exists() else None
             age = (now - pd.Timestamp(last)).total_seconds() / 3600 if last else None
             if age is None or age > STALE_HOURS:
-                stale.append(f"{part}_{zone} (last {last})")
+                if f"{part}_{zone}" in KNOWN_STALE:
+                    print(f"::warning::known stale {part}_{zone} (last {last}): {KNOWN_STALE[part + '_' + zone]}")
+                else:
+                    stale.append(f"{part}_{zone} (last {last})")
     for s in stale:
         print("::error::STALE", s)
     print(f"freshness: {len(stale)} stale series")
