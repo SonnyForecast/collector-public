@@ -16,7 +16,8 @@ run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_
   precipitation the mean rate over the same 3 h (kg m-2 s-1 -> mm/h).
 
   python collect_ecmwf_ens_history.py inspect
-  python collect_ecmwf_ens_history.py history [--start 2020-10-15] [--end yyyy-mm-dd]
+  python collect_ecmwf_ens_history.py history [--start 2020-10-15] [--end yyyy-mm-dd] [--set core|ring]
+  --set ring: ring/points_ring.csv + DK1/DK2/PL_N/offshore regions -> data/weather_fc/history_ens_ring/
 One file per init month, so the daily update rewrites only the current month (keeps the data repo's history small).
 Resumable by month (months stored for every point and region are skipped); stops after ENS_MAX_MIN minutes.
 """
@@ -43,6 +44,37 @@ COUNTRIES = {"DE": "Germany", "FR": "France", "IT": "Italy", "AT": "Austria", "C
 # Valais, Ticino, Graubünden; hydro), German offshore wind (sea cells only)
 SUBREGIONS = {"IT_N": ("IT", (43.8, 48.0), (6.0, 14.0)), "CH_ALPS": ("CH", (45.7, 46.85), (5.9, 10.6))}
 SEA = {"DE_OFF_NORTH": ((53.6, 55.6), (5.5, 8.6)), "DE_OFF_BALTIC": ((54.2, 55.0), (12.0, 14.6))}
+
+# --set ring (1 Dec 2026): north-western ring zones NL, BE, DK1, DK2, PL, CZ. Own points file (in this repo, the
+# list is configuration, not data) and own output folder, so the 37 core points, the 14 regions and the live runs are
+# untouched. The country regions NL/BE/DK/PL/CZ already exist in the core set; the ring adds the bidding-zone split
+# of Denmark (DK1 = Jutland + Funen, west of the Great Belt ~10.95° E; DK2 = Zealand, Lolland-Falster, Bornholm),
+# northern Poland (most PL wind) and the offshore areas (sea cells only).
+SETS = {
+    "core": dict(points=None, out="history_ens", countries=None, sub=None, sea=None),
+    "ring": dict(points=Path(__file__).resolve().parent.parent / "ring" / "points_ring.csv", out="history_ens_ring",
+                 countries={"DK": "Denmark", "PL": "Poland"},
+                 sub={"DK1": ("DK", (54.5, 57.8), (8.0, 10.95)), "DK2": ("DK", (54.5, 56.2), (10.95, 15.3)),
+                      "PL_N": ("PL", (53.0, 55.0), (14.0, 24.2))},
+                 sea={"NL_OFF": ((51.8, 54.2), (2.8, 6.4)), "BE_OFF": ((51.3, 51.75), (2.3, 3.3)),
+                      "DK_OFF_NORTHSEA": ((55.3, 56.7), (6.5, 8.1)), "DK_OFF_BALTIC": ((54.6, 55.2), (11.8, 12.8)),
+                      "PL_OFF": ((54.6, 55.3), (16.0, 19.0))}),
+}
+
+
+def use_set(name):
+    """Switch the module to a point / region set (keeps the core defaults when name == 'core')."""
+    global POINTS, OUT, COUNTRIES, SUBREGIONS, SEA, KEEP
+    c = SETS[name]
+    if name == "core":
+        return
+    POINTS = c["points"]
+    OUT = DATA_HOME / "data" / "weather_fc" / c["out"]
+    COUNTRIES, SUBREGIONS, SEA = c["countries"], c["sub"], c["sea"]
+    KEEP = set(c["sub"]) | set(c["sea"])          # helper country masks are not written
+
+
+KEEP = None
 
 
 def open_ds(parallel=False):
@@ -76,6 +108,8 @@ def region_weights(lat, lon):
     for k, ((la0, la1), (lo0, lo1)) in SEA.items():
         out[k] = np.where(np.isnan(mask) & (LA >= la0) & (LA <= la1) & (LO >= lo0) & (LO <= lo1), cosw, 0.0)
     for k in list(out):
+        if KEEP is not None and k not in KEEP:
+            out.pop(k); continue
         s = out[k].sum()
         if s == 0:
             print("no cells for", k); out.pop(k); continue
@@ -183,5 +217,7 @@ if __name__ == "__main__":
     ap.add_argument("mode", choices=["inspect", "history"])
     ap.add_argument("--start", default="2020-10-15")
     ap.add_argument("--end", default=pd.Timestamp.utcnow().strftime("%Y-%m-%d"))
+    ap.add_argument("--set", default="core", choices=sorted(SETS), help="point / region set (default core)")
     a = ap.parse_args()
+    use_set(a.set)
     inspect() if a.mode == "inspect" else history(a.start, a.end)

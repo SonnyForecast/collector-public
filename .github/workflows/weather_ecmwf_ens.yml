@@ -5,6 +5,7 @@ name: Weather forecast history (ECMWF IFS ENS, dynamical.org)
 # the 37 weather points and area averages (country masks, IT-North, Swiss Alps, German offshore) with the member
 # spread -> HPFC-data data/weather_fc/history_ens/. Resumable, up to 5 h per run; daily at 04:23 UTC until complete,
 # then it appends the new runs (00 UTC run published ~08:00 UTC; the next day's run picks it up).
+# Ring set (1 Dec 2026): 18 points + DK1/DK2/PL_N/offshore regions -> history_ens_ring/ after the core set.
 on:
   schedule:
     - cron: "23 4 * * *"
@@ -18,6 +19,10 @@ on:
         description: "first init date (history)"
         required: false
         default: "2020-10-15"
+      sets:
+        description: "point / region sets, run in order: core, ring or 'core ring'"
+        required: false
+        default: "core ring"
 
 permissions:
   contents: read
@@ -34,7 +39,8 @@ jobs:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       MODE: ${{ github.event.inputs.mode || 'history' }}
       START: ${{ github.event.inputs.start || '2020-10-15' }}
-      DIRS: data/weather_fc/history_ens
+      SETS: ${{ github.event.inputs.sets || 'core ring' }}
+      DIRS: data/weather_fc/history_ens data/weather_fc/history_ens_ring
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -54,7 +60,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ "$MODE" = "inspect" ]; then python $GITHUB_WORKSPACE/collectors/collect_ecmwf_ens_history.py inspect; exit $?; fi
           rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_ecmwf_ens_history.py history --start "$START" || rc=1
+          # core first (live inputs), then the ring set (1 Dec 2026, history_ens_ring; backfill resumes by month)
+          for st in $SETS; do
+            lim=300; [ "$st" = "ring" ] && lim=270
+            ENS_MAX_MIN=$lim python $GITHUB_WORKSPACE/collectors/collect_ecmwf_ens_history.py history --start "$START" --set "$st" || rc=1
+          done
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "ECMWF ENS weather history $(date -u +%Y-%m-%d) (collector-public)"

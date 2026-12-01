@@ -11,6 +11,7 @@ Sources
   spot    : Energy-Charts API hourly day-ahead prices for CH, DE-LU, FR, IT-North, AT.
             Cached per year, so a rerun after a 429/503 only fetches what is missing.
             Falls back to ENTSO-E (entsoe-py) if ENTSOE_API_KEY is set and Energy-Charts fails.
+  spot_ring: same for the ring zones NL, BE, DK1, DK2, PL, CZ (from 2015 if served; no ENTSO-E fallback)
   bfe     : SFOE weekly reservoir fill levels (4 regions, since 2000)
 """
 import json
@@ -96,6 +97,37 @@ def spot(first_year=2019):
             {"bzn": z, "unix_seconds": ts, "price": px, "source": "Energy-Charts API (CC BY 4.0)"}), encoding="utf-8")
 
 
+# Ring zones (1 Dec 2026): north-western neighbours of the core markets, Energy-Charts bidding-zone names. Same
+# year-file format as the core zones, plus the response's license_info (SMARD / Bundesnetzagentur, CC BY 4.0) and
+# "source". No ENTSO-E fallback here: ENTSO-E A44 prices are research-only, so a missing year stays missing and is
+# reported (counts only); the research fallback lives in data/entsoe/europe/price_*.
+RING_ZONES = ["NL", "BE", "DK1", "DK2", "PL", "CZ"]
+
+
+def spot_ring(first_year=None):
+    first_year = int(first_year or os.environ.get("RING_FIRST_YEAR", 2015))
+    cache = EC / "spot_years"; cache.mkdir(parents=True, exist_ok=True)
+    this = date.today().year
+    for z in RING_ZONES:
+        for y in range(first_year, this + 1):
+            f = cache / f"{z}_{y}.json"
+            if f.exists() and y < this:
+                continue
+            end = f"{y + 1}-01-01" if y < this else (date.today() + timedelta(days=2)).isoformat()
+            try:
+                j = get(f"https://api.energy-charts.info/price?bzn={z}&start={y}-01-01&end={end}", tries=6).json()
+            except Exception as e:
+                print(f"ring spot {z} {y}: not served ({type(e).__name__})"); time.sleep(4); continue
+            ts, px = j.get("unix_seconds") or [], j.get("price") or []
+            n_ok = sum(p is not None for p in px)
+            if n_ok == 0:
+                print(f"ring spot {z} {y}: empty"); time.sleep(4); continue
+            f.write_text(json.dumps({"unix_seconds": ts, "price": px, "license_info": j.get("license_info"),
+                                     "source": "Energy-Charts API (SMARD / Bundesnetzagentur, CC BY 4.0)"}),
+                         encoding="utf-8")
+            print(f"ring spot {z} {y}: {len(ts)} points, {len(ts) - n_ok} null"); time.sleep(4)
+
+
 def bfe():
     d = ROOT / "bfe"; d.mkdir(parents=True, exist_ok=True)
     # BFE moved the file in Sep 2026; the old URL still answers but stopped at 28 Sep 2026
@@ -109,8 +141,8 @@ def bfe():
 
 
 if __name__ == "__main__":
-    jobs = {"futures": futures, "spot": spot, "bfe": bfe}
-    todo = sys.argv[1:] or list(jobs)
+    jobs = {"futures": futures, "spot": spot, "bfe": bfe, "spot_ring": spot_ring}
+    todo = sys.argv[1:] or ["futures", "spot", "bfe", "spot_ring"]
     for t in todo:
         if t not in jobs:
             sys.exit(f"unknown target {t!r}; choose from {list(jobs)}")
