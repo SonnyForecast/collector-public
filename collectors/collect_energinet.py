@@ -13,7 +13,7 @@ index ts_utc (hour start), columns offshore_wind, onshore_wind, solar, thermal_l
 are Energinet's "production < / >= 100 MW" plants, mostly CHP). These are realtime values, revised later by the
 settlement dataset; as model inputs use values of D-2 and older, as for the ENTSO-E actuals.
 
-    python collect_energinet.py                       # refresh the current and previous year (default)
+    python collect_energinet.py                       # refresh the last 2 months (default, daily)
     python collect_energinet.py --start 2022-01-01    # backfill from a date
 """
 import argparse
@@ -68,11 +68,11 @@ def months(start, end):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--start", help="UTC date to fetch from (default: 1 Jan of the previous year)")
+    ap.add_argument("--start", help="UTC date to fetch from (default: 1st of the previous month)")
     a = ap.parse_args()
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     start = (datetime.fromisoformat(a.start).replace(tzinfo=timezone.utc) if a.start
-             else datetime(now.year - 1, 1, 1, tzinfo=timezone.utc))
+             else (now.replace(day=1, hour=0) - timedelta(days=1)).replace(day=1))
     OUT.mkdir(parents=True, exist_ok=True)
     rc = 0
     for area in AREAS:
@@ -84,7 +84,7 @@ def main():
                     frames.append(df)
             except RuntimeError as e:
                 print("  FAILED", e); rc = 1
-            time.sleep(1)
+            time.sleep(5)                  # the API answers HTTP errors (rate limit) when called faster
         new = pd.concat(frames) if frames else pd.DataFrame()
         for y in sorted(set(new.index.year)) if len(new) else []:
             f = OUT / f"prodex_{area}_{y}.csv"

@@ -19,7 +19,7 @@ on:
       years: {description: "europe: years, e.g. '2021 2022' (empty = default)", required: false, default: ""}
       zones: {description: "europe: zones (empty = all)", required: false, default: ""}
       force: {description: "europe: 1 = re-fetch past years already stored (gap repair)", required: false, default: "0"}
-      energinet_start: {description: "energinet: backfill from date, e.g. 2022-01-01 (empty = previous year)", required: false, default: ""}
+      energinet_start: {description: "energinet: backfill from date, e.g. 2022-01-01 (empty = last 2 months)", required: false, default: ""}
 
 permissions:
   contents: read
