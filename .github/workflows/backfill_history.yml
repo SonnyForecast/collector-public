@@ -10,6 +10,9 @@ on:
       first_year:
         description: "first year to fetch"
         default: "2015"
+      force:
+        description: "flows / ntc: 1 = re-fetch past years already stored (gap repair)"
+        default: "0"
       spot_replace:
         description: "prices_ec: zone_year list to replace despite disagreement, after a manual check (e.g. CH_2017)"
         default: ""
@@ -27,6 +30,7 @@ jobs:
       PARTS: ${{ github.event.inputs.parts }}
       FIRST: ${{ github.event.inputs.first_year }}
       SPOT_REPLACE: ${{ github.event.inputs.spot_replace }}
+      FORCE: ${{ github.event.inputs.force == '1' && '--force' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -60,8 +64,8 @@ jobs:
           if has load; then
             python $C/collect_entsoe_load.py $(seq $FIRST 2022) || rc=1; commit "entsoe load" || rc=1
           fi
-          if has flows; then python $C/collect_entsoe_market.py flows --first-year $FIRST || rc=1; commit "entsoe flows" || rc=1; fi
-          if has ntc; then python $C/collect_entsoe_market.py ntc --first-year $FIRST || rc=1; commit "entsoe ntc" || rc=1; fi
+          if has flows; then python $C/collect_entsoe_market.py flows --first-year $FIRST $FORCE || rc=1; commit "entsoe flows" || rc=1; fi
+          if has ntc; then python $C/collect_entsoe_market.py ntc --first-year $FIRST $FORCE || rc=1; commit "entsoe ntc" || rc=1; fi
           if has outages; then
             for z in CH FR; do                 # DE_LU, IT_NORTH: too many documents (OUTAGE_ZONES)
               python $C/collect_entsoe_market.py outages --zone $z --backfill-from $FIRST || rc=1; commit "entsoe outages $z" || rc=1

@@ -25,6 +25,7 @@ Past years are fetched once; the current year (outages: last 120 days and the ye
     python collect_entsoe_market.py                    # everything, 2023 .. now
     python collect_entsoe_market.py outages flows      # some parts
     python collect_entsoe_market.py --first-year 2024
+    python collect_entsoe_market.py flows ntc --first-year 2015 --force   # re-fetch stored past years (gap repair)
     python collect_entsoe_market.py outages --zone FR --backfill-from 2015   # history before the archive
     python collect_entsoe_market.py outages --by-year --zone DE_LU --backfill-from 2015 [--to-year 2026] [--max-min 330]
     python collect_entsoe_market.py outages --zone FR   # one zone
@@ -289,29 +290,58 @@ def revisions(token, zones=None, max_min=None):
 
 
 # ---------------------------------------------------------------- flows and NTC
+# Before the DE-AT-LU split (delivery 1 Oct 2018) the German side is not the DE_LU zone: physical flows are reported
+# for the German country area, the day-ahead NTC for the joint DE-AT-LU zone (1 Dec 2026: the stored 2015 - Sep 2018
+# DE columns were empty, and readers that fill NaN with 0 saw zero flow).
+SPLIT = datetime(2018, 10, 1, tzinfo=UTC)
+PRE_SPLIT_DE = {"flows": "10Y1001A1001A83F", "ntc": "10Y1001A1001A63L"}
+FAILED_WINDOWS = []
+
+
+def _domain(kind, zone, t0):
+    return PRE_SPLIT_DE[kind] if zone == "DE_LU" and t0 < SPLIT else EIC[zone]
+
+
+def _fetch_border(token, kind, a, b, t0, t1):
+    p = {"in_Domain": _domain(kind, b, t0), "out_Domain": _domain(kind, a, t0),
+         "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)}
+    p.update({"documentType": "A11"} if kind == "flows" else
+             {"documentType": "A61", "contract_MarketAgreement.Type": "A01"})
+    return entsoe_api.parse_series(entsoe_api.fetch(token, p))
+
+
 def border_series(token, kind, a, b, y0, y1):
-    """kind: flows (A11) or ntc (A61 day-ahead). From a to b, quarterly requests."""
+    """kind: flows (A11) or ntc (A61 day-ahead). From a to b, quarterly requests; a failed quarter is retried month by
+    month, and a month that still fails is reported (the run ends red instead of storing a silent gap)."""
     parts, t0 = [], y0
     while t0 < y1:
         t1 = min(y1, (t0.replace(day=1) + timedelta(days=95)).replace(day=1))
-        p = {"in_Domain": EIC[b], "out_Domain": EIC[a], "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)}
-        p.update({"documentType": "A11"} if kind == "flows" else
-                 {"documentType": "A61", "contract_MarketAgreement.Type": "A01"})
+        if t0 < SPLIT < t1:
+            t1 = SPLIT
         try:
-            parts.append(entsoe_api.parse_series(entsoe_api.fetch(token, p)))
+            parts.append(_fetch_border(token, kind, a, b, t0, t1))
         except Exception as e:
-            print(f"  FAILED {kind} {a}>{b} {t0.date()}: {e}", flush=True)
+            print(f"  retry by month {kind} {a}>{b} {t0.date()}: {str(e)[:120]}", flush=True)
+            m0 = t0
+            while m0 < t1:
+                m1 = min(t1, (m0.replace(day=1) + timedelta(days=32)).replace(day=1))
+                try:
+                    parts.append(_fetch_border(token, kind, a, b, m0, m1))
+                except Exception as e2:
+                    print(f"  FAILED {kind} {a}>{b} {m0.date()}: {str(e2)[:120]}", flush=True)
+                    FAILED_WINDOWS.append(f"{kind} {a}>{b} {m0:%Y-%m}")
+                time.sleep(0.5); m0 = m1
         time.sleep(0.5); t0 = t1
     parts = [x for x in parts if len(x)]
     s = pd.concat(parts).sort_index() if parts else pd.Series(dtype=float)
     return s[~s.index.duplicated(keep="last")]
 
 
-def borders(token, kind, first_year):
+def borders(token, kind, first_year, force=False):
     this = date.today().year
     for y in range(first_year, this + 1):
         f = OUT / f"{kind}_ch_{y}.csv"
-        if f.exists() and y < this:          # past years once (minutes are limited); the current year every run
+        if f.exists() and y < this and not force:   # past years once (minutes are limited); --force repairs gaps
             continue
         y0 = datetime(y, 1, 1, tzinfo=UTC)
         y1 = min(datetime(y + 1, 1, 1, tzinfo=UTC), datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
@@ -352,8 +382,11 @@ def main(argv):
         elif p == "revisions":
             revisions(token, zones)
         else:
-            borders(token, p, first)
+            borders(token, p, first, "--force" in argv)
         print(f"{p}: {time.time() - t:.0f} s", flush=True)
+    if FAILED_WINDOWS:
+        print(f"::error::{len(FAILED_WINDOWS)} border windows failed: {', '.join(FAILED_WINDOWS[:20])}")
+        return 1
     return 0
 
 
