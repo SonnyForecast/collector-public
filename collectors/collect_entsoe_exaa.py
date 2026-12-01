@@ -5,7 +5,7 @@ The EXAA auction clears before the Swiss day-ahead gate (11:00), so its prices f
 on D−1 (spot-ensemble: candidate issue time). ENTSO-E documentType A44 with
 classificationSequence_AttributeInstanceComponent.position=2 (sequence 1 = SDAC).
 Writes data/entsoe/exaa_<zone>.csv: ts_utc (interval start), resolution_min, price_eur_mwh. Months already stored
-completely are skipped; the last 45 days are refreshed every run. Logs show counts and dates only.
+completely are skipped (a month with more than one day missing is fetched again); the last 45 days are refreshed every run. Logs show counts and dates only.
 
     python collect_entsoe_exaa.py                  # from 2024-01 to tomorrow
     python collect_entsoe_exaa.py 2025-10          # from that month
@@ -74,7 +74,11 @@ def main():
     for zone in (SDAC_ZONES if SDAC else ZONES):
         f = OUT / f"{'sdac' if SDAC else 'exaa'}_{zone}.csv"
         old = pd.read_csv(f, parse_dates=["ts_utc"]) if f.exists() else pd.DataFrame(columns=["ts_utc", "resolution_min", "price_eur_mwh"])
-        have = set(pd.to_datetime(old.ts_utc).dt.strftime("%Y-%m")) if len(old) else set()
+        have = set()                                      # months stored complete (a partial month is fetched again)
+        if len(old):
+            t = pd.to_datetime(old.ts_utc)
+            nd = t.dt.normalize().groupby(t.dt.strftime("%Y-%m")).nunique()
+            have = {m for m, n in nd.items() if n >= pd.Period(m).days_in_month - 1}
         new = []
         for m0 in pd.date_range(first, today + pd.Timedelta(days=1), freq="MS"):
             recent = m0 >= (today - pd.Timedelta(days=45)).replace(day=1)
