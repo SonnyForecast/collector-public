@@ -1,0 +1,36 @@
+name: No data or secrets check
+# This repository is public: fail visibly when a push adds data files or token-like strings (see CLAUDE.md).
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Added files and lines
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE" ]; then RANGE="$BASE..$AFTER"
+          elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then RANGE="$AFTER~1..$AFTER"
+          else RANGE="$BEFORE..$AFTER"; fi
+          CONFIG_DIRS='^(ring)/'                      # config folders allowed to hold small csv / json lists
+          DATA_EXT='\.(csv|json|parquet|gz|zip|nc|grib2?|grb2?|xlsx?|feather|pkl|npy|npz|ipynb|h5|zarr)$'
+          fail=0
+          added=$(git diff --name-only --diff-filter=AR "$RANGE")
+          bad=$(echo "$added" | grep -iE "$DATA_EXT" | grep -vE "$CONFIG_DIRS" || true)
+          if [ -n "$bad" ]; then echo "::error::data-like files added (repo is public):"; echo "$bad"; fail=1; fi
+          big=$(for f in $added; do [ -f "$f" ] && [ $(stat -c %s "$f") -gt 1000000 ] && echo "$f"; done || true)
+          if [ -n "$big" ]; then echo "::error::files over 1 MB added:"; echo "$big"; fail=1; fi
+          if git diff "$RANGE" -U0 | grep -E '^\+' | grep -qE 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY|securityToken=[0-9a-f-]{20,}'; then
+            echo "::error::token-like string added (see the diff; rotate the secret if real)"; fail=1; fi
+          echo "checked range $RANGE: $(echo "$added" | grep -c . || true) file(s) added"
+          exit $fail
