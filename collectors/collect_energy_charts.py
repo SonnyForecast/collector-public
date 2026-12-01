@@ -12,6 +12,8 @@ Sources
             Cached per year, so a rerun after a 429/503 only fetches what is missing.
             Falls back to ENTSO-E (entsoe-py) if ENTSOE_API_KEY is set and Energy-Charts fails.
   spot_ring: same for the ring zones NL, BE, DK1, DK2, PL, CZ (from 2015 if served; no ENTSO-E fallback)
+  spot_history: core zones 2015-2018 from Energy-Charts in place of the ENTSO-E files (DE-AT-LU before Oct 2018);
+            replaces a year only if complete and in agreement with the stored file (manual / backfill part)
   bfe     : SFOE weekly reservoir fill levels (4 regions, since 2000)
 """
 import json
@@ -128,6 +130,73 @@ def spot_ring(first_year=None):
             print(f"ring spot {z} {y}: {len(ts)} points, {len(ts) - n_ok} null"); time.sleep(4)
 
 
+# Core zones before 2019 (1 Dec 2026): the 2015–2018 year files were first filled from ENTSO-E A44
+# (collect_spot_history.py; research-only licence). This job replaces each such year with the Energy-Charts / SMARD
+# series (CC BY 4.0) when Energy-Charts serves it: Germany / Austria before delivery 1 Oct 2018 = the joint DE-AT-LU
+# zone (same price in the DE-LU and AT files, as before). A year is replaced only if ≥ 95 % of its hours are served
+# and the hours agree with the stored file (≥ 99 % within €0.5); otherwise the stored file stays and the log says why.
+# Logs: counts and pass / fail only (public repository).
+HIST_BZN = {"CH": ["CH"], "FR": ["FR"], "IT-North": ["IT-North", "IT-NORTH", "IT-Nord"],
+            "DE-LU": ["DE-LU"], "AT": ["AT"]}
+PRE_SPLIT_BZN = ["DE-AT-LU", "DE-AT"]
+SPLIT_TS = 1538344800                      # 2018-10-01 00:00 CEST = 2018-09-30 22:00 UTC
+
+
+def _ec_series(names, start, end):
+    """First bidding-zone name Energy-Charts serves for [start, end); hourly means {unix_hour: price}."""
+    for n in names:
+        try:
+            j = get(f"https://api.energy-charts.info/price?bzn={n}&start={start}&end={end}", tries=4).json()
+        except Exception:
+            time.sleep(3); continue
+        ts, px = j.get("unix_seconds") or [], j.get("price") or []
+        out = {}
+        for t, p in zip(ts, px):
+            if p is not None:
+                out.setdefault(t - t % 3600, []).append(p)
+        time.sleep(3)
+        if out:
+            return n, {t: sum(v) / len(v) for t, v in out.items()}, j.get("license_info")
+    return None, {}, None
+
+
+def spot_history(first_year=2015, last_year=2018):
+    cache = EC / "spot_years"
+    for z in ZONES:
+        for y in range(first_year, last_year + 1):
+            f = cache / f"{z}_{y}.json"
+            old = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+            if old and "Energy-Charts" in str(old.get("source", "")):
+                print(f"history spot {z} {y}: already Energy-Charts, skipped"); continue
+            start, end = f"{y}-01-01", f"{y + 1}-01-01"
+            if z in ("DE-LU", "AT") and y <= 2018:
+                n1, a, lic = _ec_series(PRE_SPLIT_BZN, start, end)
+                a = {t: p for t, p in a.items() if t < SPLIT_TS}
+                n2, b, lic2 = _ec_series(HIST_BZN[z], start, end) if y == 2018 else (None, {}, None)
+                b = {t: p for t, p in b.items() if t >= SPLIT_TS}
+                s, names, lic = {**a, **b}, "+".join(x for x in (n1, n2) if x), lic or lic2
+            else:
+                names, s, lic = _ec_series(HIST_BZN[z], start, end)
+            expected = 8784 if y % 4 == 0 else 8760
+            if len(s) < 0.95 * expected:
+                print(f"history spot {z} {y}: Energy-Charts serves {len(s)} of {expected} hours "
+                      f"(bzn {names or 'none'}) -> stored file kept"); continue
+            if old:
+                o = dict(zip(old["unix_seconds"], old["price"]))
+                both = [t for t in s if t in o and o[t] is not None]
+                ok = sum(abs(s[t] - o[t]) <= 0.5 for t in both)
+                share = ok / len(both) if both else 0
+                if share < 0.99:
+                    print(f"history spot {z} {y}: {len(both)} common hours, only {100 * share:.1f} % agree "
+                          f"-> stored file kept, check by hand"); continue
+            ts = sorted(s)
+            f.write_text(json.dumps({"unix_seconds": ts, "price": [round(s[t], 2) for t in ts], "license_info": lic,
+                                     "source": f"Energy-Charts API (SMARD / Bundesnetzagentur, CC BY 4.0), bzn {names}"}),
+                         encoding="utf-8")
+            print(f"history spot {z} {y}: replaced with Energy-Charts ({len(ts)} hours, bzn {names}, "
+                  f"{'agrees with the stored file' if old else 'new file'})")
+
+
 def bfe():
     d = ROOT / "bfe"; d.mkdir(parents=True, exist_ok=True)
     # BFE moved the file in Sep 2026; the old URL still answers but stopped at 28 Sep 2026
@@ -141,7 +210,7 @@ def bfe():
 
 
 if __name__ == "__main__":
-    jobs = {"futures": futures, "spot": spot, "bfe": bfe, "spot_ring": spot_ring}
+    jobs = {"futures": futures, "spot": spot, "bfe": bfe, "spot_ring": spot_ring, "spot_history": spot_history}
     todo = sys.argv[1:] or ["futures", "spot", "bfe", "spot_ring"]
     for t in todo:
         if t not in jobs:
