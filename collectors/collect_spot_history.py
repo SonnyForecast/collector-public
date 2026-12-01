@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Day-ahead prices before the Energy-Charts year cache (2015–2018) for CH, DE-LU, FR, IT-North, AT, from ENTSO-E
+"""SUPERSEDED (1 Dec 2026): the 2015–2018 year files now come from Energy-Charts / SMARD (CC BY 4.0) via
+`collect_energy_charts.py spot_history`. Do not rerun this for the core zones. Known issues found in the comparison:
+ENTSO-E A44 has days with a duplicated / shifted hour (CH 2015: 12 days; CH May–Oct 2017: one-hour shift), and after
+the Oct 2018 split this parser merged the two DE-LU auctions (SDAC and EXAA) into one series (DE-LU Oct–Dec 2018).
+Kept for reference only.
+
+Day-ahead prices before the Energy-Charts year cache (2015–2018) for CH, DE-LU, FR, IT-North, AT, from ENTSO-E
 (A44, secret ENTSOE_TOKEN), written in the Energy-Charts year-file format so the spot loaders read them unchanged:
 
     data/energy_charts/spot_years/<bzn>_<year>.json   {"unix_seconds": [...], "price": [...], "source": "..."}
