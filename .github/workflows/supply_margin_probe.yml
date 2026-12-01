@@ -2,8 +2,6 @@ name: Supply-margin probe (units, outage update filter)
 # Dry run of the A71 unit list and the outage update-time filter (task 77). Writes nothing; logs show counts only.
 on:
   workflow_dispatch: {}
-  push:
-    paths: [probes/supply_margin_probe.py]
 permissions:
   contents: read
 jobs:
