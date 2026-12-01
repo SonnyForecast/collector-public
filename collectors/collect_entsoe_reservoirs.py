@@ -59,6 +59,9 @@ def main():
         n["week_start_utc"] = pd.to_datetime(n.week_start_utc, utc=True).dt.tz_localize(None)
         allr = pd.concat([old, n]) if old is not None else n
         allr = allr.drop_duplicates("week_start_utc", keep="last").sort_values("week_start_utc")
+        # the same week can come back with a start at 22:00 or 23:00 UTC (summer / winter time): keep one row per week
+        wk = (allr.week_start_utc + pd.Timedelta(hours=12)).dt.normalize()
+        allr = allr[~wk.duplicated(keep="last")]
         allr.to_csv(f, index=False, date_format="%Y-%m-%dT%H:%M")
         print(f"{zone}: {len(allr)} weeks, {allr.week_start_utc.min():%Y-%m-%d} .. {allr.week_start_utc.max():%Y-%m-%d}")
 
