@@ -179,7 +179,27 @@ def main():
             if len(df):
                 df.to_csv(OUT / f"installed_{zone}.csv")
             print("installed", zone, len(df), "years")
-    return 0
+    return stale_check(a.parts, zones, this) if this in years else 0
+
+
+STALE_HOURS = 72     # realised data appear within hours; 3 days without new rows means the series has stopped
+
+
+def stale_check(parts, zones, this):
+    """Fail loudly when a zone's newest row is old (1 Dec 2026: DK_1 generation stopped on 4 Nov unnoticed)."""
+    now = pd.Timestamp.now(tz="UTC")
+    stale = []
+    for zone in zones:
+        for part in [p for p in parts if p != "installed"]:
+            f = OUT / f"{part}_{zone}_{this}.csv"
+            last = pd.read_csv(f, usecols=["ts_utc"])["ts_utc"].max() if f.exists() else None
+            age = (now - pd.Timestamp(last)).total_seconds() / 3600 if last else None
+            if age is None or age > STALE_HOURS:
+                stale.append(f"{part}_{zone} (last {last})")
+    for s in stale:
+        print("::error::STALE", s)
+    print(f"freshness: {len(stale)} stale series")
+    return 1 if stale else 0
 
 
 if __name__ == "__main__":
