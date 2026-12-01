@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Last-timestamp age check for every scheduled data series in the private HPFC-data repo (data/).
+
+Moved 1 Dec 2026 from HPFC-data (check_data_health.py section 7, written by the data-quality chat) to collector-public:
+HPFC-data is written by collector workflows only. Runs daily in `series_age.yml`, which checks out HPFC-data read-only
+and sets DATA_ROOT. This repository is public: the output holds series names, timestamps and ages only, never values.
+
+A green collector run does not prove fresh data (GFS lesson, 21 Nov 2026; DK_1 generation silently stopped on 4 Nov
+2026). This check reads the files themselves: for each series it finds the newest file, the latest timestamp that has
+a value, and compares its age with a limit set from the collector's schedule and publication delay. It also looks for
+holes inside the recent window of hourly series (a collector that stores some hours but not others).
+
+One series = one file stem with the year / month removed (e.g. entsoe/europe/gen_DK_1_<year>.csv), so a single
+stale zone or weather point is reported by name. Stdlib only (the health workflow has no pandas).
+
+    python3 check_series_age.py [--now 2026-12-02T09:40] [--table]     # --table prints every series with its age
+
+Limits: `lag_h` = maximum hours between the latest timestamp with a value and the check time (negative ages are
+forecasts reaching into the future: fine). `gap_h` = largest hole allowed between consecutive timestamps within the
+last `window_d` days (None = no hole check). Collected one-off histories (2015–2021 weather, OMIE, outages split by
+year before the current year) are not listed: they do not change.
+"""
+import csv
+import glob
+import gzip
+import io
+import json
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import os
+
+ROOT = Path(os.environ.get("DATA_ROOT", Path(__file__).resolve().parent))
+DATA = ROOT / "data"
+UTC = timezone.utc
+DATE_TOKEN = re.compile(r"_?(?:19|20)\d\d(?:-\d\d)?(?=[._/])|(?<=/)(?:19|20)\d\d(?:-\d\d)?(?=/)")
+
+# (label, glob under data/, time column, value column or None = any value in the row, lag_h, gap_h, window_d)
+# time column "unix_seconds" = Energy-Charts JSON. Ages are measured at the morning check (09:40 UTC); limits =
+# cadence + publication delay + ~1 day, because GitHub crons often start hours late. The RTE signal log is not listed:
+# it records changes only, so its age says nothing about the collector.
+SERIES = [
+    # prices
+    ("day-ahead prices (Energy-Charts, 11 zones)", "energy_charts/spot_years/*.json", "unix_seconds", None, 36, 2, 14),
+    ("day-ahead prices (Energy-Charts, HPFC set)", "energy_charts/ec_spot_*.json", "unix_seconds", None, 8 * 24 + 36, None, 0),
+    ("SDAC day-ahead prices (ENTSO-E)", "entsoe/sdac_*.csv", "ts_utc", "price_eur_mwh", 36, 2, 14),
+    ("EXAA prices (ENTSO-E)", "entsoe/exaa_*.csv", "ts_utc", "price_eur_mwh", 36, 2, 14),
+    ("day-ahead prices Europe (ENTSO-E)", "entsoe/europe/price_*.csv", "ts_utc", None, 84, 2, 14),
+    # fundamentals
+    ("generation (Energy-Charts)", "energy_charts/fundamentals/gen_*.csv.gz", "ts_utc", None, 48, 2, 14),
+    ("load forecast (ENTSO-E)", "entsoe/load_*.csv", "ts_utc", "forecast_mw", 36, 2, 14),
+    ("actual load (ENTSO-E)", "entsoe/load_*.csv", "ts_utc", "actual_mw", 48, 2, 14),
+    ("week-ahead load (ENTSO-E)", "entsoe/load_weekahead_*.csv", "ts_utc", None, 0, None, 0),
+    ("physical flows CH (ENTSO-E)", "entsoe/flows_ch_*.csv", "ts_utc", None, 120, 3, 14),
+    ("NTC CH (ENTSO-E)", "entsoe/ntc_ch_*.csv", "ts_utc", None, 96, None, 0),
+    ("generation Europe (ENTSO-E)", "entsoe/europe/gen_*.csv", "ts_utc", None, 84, 6, 14),
+    ("DK1 / DK2 generation (Energinet)", "energinet/prodex_*.csv", "ts_utc", None, 36, 3, 14),
+    ("load Europe (ENTSO-E)", "entsoe/europe/load_*.csv", "ts_utc", None, 84, 6, 14),
+    ("outage messages (ENTSO-E)", "entsoe/outages_*.csv.gz", "created_utc", None, 72, None, 0),
+    ("reservoirs (ENTSO-E, weekly)", "entsoe/reservoirs_*.csv", "week_start_utc", None, 35 * 24, None, 0),
+    ("reservoirs (BFE, weekly)", "bfe/reservoirs.csv", "Datum", None, 16 * 24, None, 0),
+    ("Swissgrid load (monthly files)", "swissgrid/ch_load_*.csv", "ts_utc", None, 70 * 24, None, 0),
+    ("MaStR PV fleet (monthly)", "mastr/solar_capacity_monthly.csv", "month", None, 70 * 24, None, 0),
+    # weather (init / issue time, not valid time)
+    ("ECMWF ENS history (points / regions)", "weather_fc/history_ens/*/*/*.csv.gz", "init_utc", None, 72, None, 0),
+    ("ECMWF ENS ring (points / regions)", "weather_fc/history_ens_ring/*/*/*.csv.gz", "init_utc", None, 72, None, 0),
+    ("GFS history", "weather_fc/history_gfs/*.csv.gz", "init_utc", None, 72, None, 0),
+    ("ECMWF IFS previous runs (Open-Meteo)", "weather_fc/history/*.csv.gz", "time_utc", None, 60, 2, 14),
+    ("ICON previous runs (Open-Meteo)", "weather_fc/history_icon/*.csv.gz", "time_utc", None, 60, 2, 14),
+    ("live weather snapshots", "weather_fc/live/*/*.csv.gz", "fetched_utc", None, 36, None, 0),
+    # France, rivers
+    ("RTE eCO2mix load + forecast", "rte/eco2mix_load_fc.csv.gz", "ts_local", "consumption", 72, None, 0),
+    ("Tempo colours (Jour Tempo)", "rte/tempo_jourtempo.csv", "date", None, 84, None, 0),
+    ("GloFAS discharge", "rivers/glofas_discharge_daily.csv", "date", None, 84, None, 0),
+    ("Rhine gauges (Pegelonline)", "rivers/pegelonline_w_daily.csv", "date", None, 108, None, 0),
+]
+# known source gaps (checked against an independent ENTSO-E copy, 1 Dec 2026): (series name, from, to, reason).
+# A stale series or a hole inside [from, to] is reported as a note, not a problem. Remove an entry when it is resolved.
+KNOWN = [
+    ("gen_DK_1", "2026-11-04", None, "ENTSO-E stopped publishing DK_1 generation; backup data/energinet/prodex_DK1"),
+    ("price_FR", "2026-11-20", "2026-11-22", "21 Nov empty at the source (Energy-Charts and ENTSO-E)"),
+    ("price_NL", "2026-11-20", "2026-11-22", "21 Nov empty at the source"),
+    ("price_HU", "2026-11-20", "2026-11-22", "21 Nov empty at the source"),
+    ("price_SK", "2026-11-20", "2026-11-22", "21 Nov empty at the source"),
+    ("sdac_FR", "2026-11-20", "2026-11-22", "21 Nov empty at the source (ENTSO-E)"),
+    ("sdac_DE_LU", "2026-11-20", "2026-11-22", "21 Nov empty at the source (ENTSO-E)"),
+    ("FR", "2026-11-20", "2026-11-22", "21 Nov empty at the source (Energy-Charts)"),
+    ("NL", "2026-11-20", "2026-11-22", "21 Nov empty at the source (Energy-Charts)"),
+    ("gen_IT_NORTH", "2026-11-19", "2026-11-20", "19 Nov 10–22 UTC empty at the source"),
+]
+
+
+def known(name, a, b=None):
+    """Reason if `name` (series name) has a known source gap covering a (and b), else None."""
+    for n, f, t, why in KNOWN:
+        if n != name:
+            continue
+        f = datetime.fromisoformat(f).replace(tzinfo=UTC)
+        t = datetime.fromisoformat(t).replace(tzinfo=UTC) if t else None
+        if a >= f - timedelta(days=1) and (t is None or (b or a) <= t + timedelta(days=1)):
+            return why
+    return None
+
+
+# globs whose files are snapshots of ONE series (the newest file by name counts)
+SINGLE = {"weather_fc/live/*/*.csv.gz"}
+# glob matches that belong to another series
+EXCLUDE = {"entsoe/load_*.csv": re.compile(r"load_weekahead_")}
+
+
+def parse_ts(s):
+    """Timestamps as stored in data/: unix seconds, ISO with or without T / Z / offset, dates, months."""
+    s = s.strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d{9,11}(\.\d+)?", s):
+        return datetime.fromtimestamp(float(s), UTC)
+    s = s.replace("T", " ").replace("Z", "")
+    m = re.match(r"(\d{4})-(\d\d)(?:-(\d\d))?(?: (\d\d):(\d\d))?", s)
+    if not m:
+        return None
+    y, mo, d, h, mi = m.groups()
+    return datetime(int(y), int(mo), int(d or 1), int(h or 0), int(mi or 0), tzinfo=UTC)
+
+
+def stem_of(rel):
+    return DATE_TOKEN.sub("", rel)
+
+
+def newest_files(pattern):
+    """{series stem: newest file} for a glob under data/ (newest = last by name, names carry year / month)."""
+    out = {}
+    excl = EXCLUDE.get(pattern)
+    for p in sorted(glob.glob(str(DATA / pattern))):
+        rel = Path(p).relative_to(DATA).as_posix()
+        if excl and excl.search(rel):
+            continue
+        out[pattern if pattern in SINGLE else stem_of(rel)] = p
+    return out
+
+
+def timestamps(path, tcol, vcol, since):
+    """Latest timestamp with a value, and all timestamps with a value after `since` (sorted)."""
+    if path.endswith(".json"):
+        j = json.loads(Path(path).read_text(encoding="utf-8"))
+        ts, vals = j.get("unix_seconds") or [], j.get("price") or j.get("data") or [None] * len(j.get("unix_seconds") or [])
+        pts = [datetime.fromtimestamp(t, UTC) for t, v in zip(ts, vals) if v is not None]
+    else:
+        raw = gzip.open(path, "rb").read() if path.endswith(".gz") else Path(path).read_bytes()
+        lines = [x for x in raw.decode("utf-8", errors="replace").splitlines() if x and not x.startswith("#")]
+        if not lines:
+            return None, []
+        head = next(csv.reader([lines[0]]))
+        if tcol not in head:
+            raise KeyError(f"no column {tcol}")
+        ti, vi = head.index(tcol), (head.index(vcol) if vcol and vcol in head else None)
+        pts = []
+        for row in csv.reader(lines[1:]):
+            if len(row) <= ti:
+                continue
+            if vi is not None:
+                if len(row) <= vi or row[vi].strip() in ("", "nan", "NaN"):
+                    continue
+            elif not any(c.strip() not in ("", "nan", "NaN") for i, c in enumerate(row) if i != ti):
+                continue
+            t = parse_ts(row[ti])
+            if t:
+                pts.append(t)
+    if not pts:
+        return None, []
+    pts = sorted(set(pts))
+    return pts[-1], [t for t in pts if t >= since]
+
+
+def check_series(now, table=False):
+    problems, notes, rows = [], [], []
+    for label, pattern, tcol, vcol, lag_h, gap_h, window_d in SERIES:
+        files = newest_files(pattern)
+        if not files:
+            problems.append(f"{label}: no file matches data/{pattern}")
+            continue
+        stale, holes, worst = [], [], None
+        for stem, path in files.items():
+            name = stem.split("/")[-1].replace(".csv.gz", "").replace(".csv", "").replace(".json", "").strip("_") or stem
+            if stem in SINGLE:
+                name = "newest snapshot"
+            elif "/points/" in stem or "/regions/" in stem:
+                name = "/".join(stem.split("/")[-3:-1]) if stem.count("/") >= 3 else name
+            try:
+                last, recent = timestamps(path, tcol, vcol, now - timedelta(days=window_d or 0))
+            except (OSError, KeyError, ValueError, EOFError) as e:
+                problems.append(f"{label}: {stem} not readable ({type(e).__name__}: {str(e)[:80]})")
+                continue
+            if last is None:
+                stale.append(f"{name} (no rows with a value)")
+                continue
+            age = (now - last).total_seconds() / 3600
+            worst = age if worst is None else max(worst, age)
+            rows.append((label, stem, last.strftime("%Y-%m-%d %H:%M"), round(age, 1), lag_h))
+            if age > lag_h:
+                why = known(name, last)
+                if why:
+                    notes.append(f"{label}: {name} stale since {last:%Y-%m-%d} (known: {why})")
+                else:
+                    stale.append(f"{name} {last:%Y-%m-%d %H:%M} UTC ({age / 24:.1f} days old)")
+            if gap_h and len(recent) > 1:
+                big = [(a, b) for a, b in zip(recent, recent[1:]) if (b - a).total_seconds() / 3600 > gap_h
+                       and not known(name, a, b)]
+                if big:
+                    a, b = max(big, key=lambda x: x[1] - x[0])
+                    holes.append(f"{name} {a:%m-%d %H:%M} → {b:%m-%d %H:%M} ({len(big)} hole(s))")
+        if stale:
+            problems.append(f"{label}: stale beyond {lag_h / 24:.1f} days: " + "; ".join(stale[:8])
+                            + (f" … +{len(stale) - 8} more" if len(stale) > 8 else ""))
+        if holes:
+            problems.append(f"{label}: holes > {gap_h} h in the last {window_d} days: " + "; ".join(holes[:6])
+                            + (f" … +{len(holes) - 6} more" if len(holes) > 6 else ""))
+        if not stale and not holes and worst is not None:
+            notes.append(f"{label}: {len(files)} series, oldest last value {worst:.0f} h ago (limit {lag_h} h)")
+    if table:
+        print(f"{'series':58s} {'last value (UTC)':17s} {'age_h':>7s} {'limit':>6s}")
+        for label, stem, last, age, lim in rows:
+            print(f"{stem[:58]:58s} {last:17s} {age:7.1f} {lim:6d}{'  STALE' if age > lim else ''}")
+    return problems, notes
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    now = (datetime.fromisoformat(a[a.index("--now") + 1]).replace(tzinfo=UTC) if "--now" in a
+           else datetime.now(UTC))
+    p, n = check_series(now, table="--table" in a)
+    print("\n".join([f"PROBLEM {x}" for x in p] + [f"ok      {x}" for x in n]))
+    sys.exit(1 if p else 0)

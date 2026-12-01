@@ -1,0 +1,29 @@
+name: Data freshness (HPFC-data series age)
+
+# Moved 1 Dec 2026 from HPFC-data (health.yml section 7): reads the private data repo read-only and turns red (GitHub
+# e-mails the owner) when a scheduled series has no new value within its limit or has recent holes. Known source gaps
+# are listed in checks/check_series_age.py (KNOWN). Public log: series names, timestamps and ages only, never values.
+on:
+  schedule:
+    - cron: "47 9 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  age:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Check series age
+        run: python3 checks/check_series_age.py

@@ -18,6 +18,7 @@ on:
       rivers_history: {description: "1 = GloFAS from 2015", required: false, default: "0"}
       years: {description: "europe: years, e.g. '2021 2022' (empty = default)", required: false, default: ""}
       zones: {description: "europe: zones (empty = all)", required: false, default: ""}
+      europe_parts: {description: "europe: parts, e.g. 'price' (empty = gen load price installed)", required: false, default: ""}
       force: {description: "europe: 1 = re-fetch past years already stored (gap repair)", required: false, default: "0"}
       energinet_start: {description: "energinet: backfill from date, e.g. 2022-01-01 (empty = last 2 months)", required: false, default: ""}
 
@@ -79,7 +80,8 @@ jobs:
           if echo "$PARTS" | grep -qw europe; then
             Y="${{ github.event.inputs.years }}"; Z="${{ github.event.inputs.zones }}"
             F=""; [ "${{ github.event.inputs.force }}" = "1" ] && F="--force"
-            python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py ${Y:+--years $Y} ${Z:+--zones $Z} $F || rc=1
+            EP="${{ github.event.inputs.europe_parts }}"
+            python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py ${Y:+--years $Y} ${Z:+--zones $Z} ${EP:+--parts $EP} $F || rc=1
             commit "europe fundamentals" data/entsoe/europe || rc=1
           fi
           exit $rc

@@ -73,7 +73,9 @@ def parse_by_type(xml_bytes) -> pd.DataFrame:
 
 
 def parse_price(xml_bytes) -> pd.Series:
-    """A44: price.amount per point (entsoe_api.parse_series reads 'quantity')."""
+    """A44: price.amount per point (entsoe_api.parse_series reads 'quantity'). Curve type A03: a position without a
+    point repeats the previous price, up to the period end (fixed 1 Dec 2026: before, a run of equal prices such as
+    several 0 €/MWh hours was stored as missing hours)."""
     if not xml_bytes:
         return pd.Series(dtype=float)
     root = ET.fromstring(xml_bytes)
@@ -81,12 +83,17 @@ def parse_price(xml_bytes) -> pd.Series:
     for ts in entsoe_api.children(root, "TimeSeries"):
         for per in entsoe_api.children(ts, "Period"):
             start = pd.Timestamp(entsoe_api.find(per, "start").text)
+            end = pd.Timestamp(entsoe_api.find(per, "end").text)
             step = pd.Timedelta(minutes=int(entsoe_api.find(per, "resolution").text[2:-1]))
-            for p in entsoe_api.children(per, "Point"):
-                vals[start + (int(entsoe_api.find(p, "position").text) - 1) * step] = \
-                    float(entsoe_api.find(p, "price.amount").text)
+            pts = {int(entsoe_api.find(p, "position").text): float(entsoe_api.find(p, "price.amount").text)
+                   for p in entsoe_api.children(per, "Point")}
+            last = None
+            for i in range(1, int((end - start) / step) + 1):
+                last = pts.get(i, last)
+                if last is not None:
+                    vals[start + (i - 1) * step] = last
     s = pd.Series(vals, dtype=float).sort_index()
-    return s.resample("1h").mean() if len(s) else s       # positions with no point (same price) are carried by mean
+    return s.resample("1h").mean().dropna() if len(s) else s
 
 
 def quarters(y):

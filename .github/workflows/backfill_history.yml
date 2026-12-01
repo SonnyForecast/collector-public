@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: "load flows ntc outages exaa sdac fundamentals eua prices prices_ec load_de outages_de_it cleanup_outages_de (space separated)"
+        description: "load flows ntc outages exaa sdac fundamentals eua prices prices_ec load_de outages_de_it cleanup_outages_de cleanup_health_move (space separated)"
         default: "load flows ntc exaa sdac fundamentals eua"
       first_year:
         description: "first year to fetch"
@@ -87,6 +87,13 @@ jobs:
           if has cleanup_outages_de; then  # one-off (1 Dec 2026): superseded by outages_DE_LU_<year>.csv.gz
             git rm -q --ignore-unmatch data/entsoe/outages_DE_LU.csv.gz data/entsoe/outages_DE_LU.years.json
             commit "remove superseded outages_DE_LU (per-year files replace it)" || rc=1
+          fi
+          if has cleanup_health_move; then   # 1 Dec 2026: series-age check moved to collector-public (series_age.yml)
+            git fetch -q --deepen=300 origin || true
+            git show a92f6c6^:check_data_health.py > check_data_health.py
+            git rm -q --ignore-unmatch check_series_age.py
+            git add check_data_health.py
+            commit "move series-age check to collector-public (restore check_data_health.py)" || rc=1
           fi
           if has prices; then             # CH/DE-LU/FR/IT-North/AT day-ahead 2015-2018 (DE-AT-LU before Oct 2018)
             python $C/collect_spot_history.py $(seq $FIRST 2018) || rc=1; commit "entsoe spot prices" || rc=1
