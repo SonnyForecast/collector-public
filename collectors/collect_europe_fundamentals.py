@@ -15,6 +15,7 @@ few weeks; for point-in-time model inputs use only values of D-2 and older).
 
     python collect_europe_fundamentals.py                    # 2021 .. current year, all zones, all parts
     python collect_europe_fundamentals.py --years 2025 2026 --zones NL BE --parts gen load
+    python collect_europe_fundamentals.py --years 2023 --zones SI --parts gen --force   # repair a gap in a past year
 """
 import argparse
 import os
@@ -152,6 +153,7 @@ def main():
     ap.add_argument("--years", nargs="*", type=int)
     ap.add_argument("--zones", nargs="*")
     ap.add_argument("--parts", nargs="*", default=["gen", "load", "price", "installed"])
+    ap.add_argument("--force", action="store_true", help="re-fetch past years that are already stored (gap repair)")
     a = ap.parse_args()
     token = os.environ.get("ENTSOE_TOKEN")
     if not token:
@@ -164,7 +166,7 @@ def main():
         for part in [p for p in a.parts if p != "installed"]:
             for y in years:
                 f = OUT / f"{part}_{zone}_{y}.csv"
-                if f.exists() and y < this - 1:
+                if f.exists() and y < this - 1 and not a.force:
                     continue
                 df = collect(token, part, zone, eic, y)
                 if f.exists():
