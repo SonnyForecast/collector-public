@@ -10,6 +10,9 @@ issue of the next day's forecast), lead times 0-72 h, hourly.
   python collect_gfs_history.py history [--start 2021-05-01] [--end yyyy-mm-dd]
         -> $DATA_ROOT/data/weather_fc/history_gfs/<point>.csv.gz
            columns: init_utc, lead_h, valid_utc, temp_c, wind100_ms, ghi_wm2, cloud_pct (where available)
+           ghi_wm2 is stored as served: the running mean since the last 00/06/12/18 UTC reset, NOT an hourly value
+           (lead n after a reset = mean over those n hours). Hourly mean of the hour ending at a lead:
+           n*avg_n - (n-1)*avg_(n-1); spot-ensemble harness/data.py gfs_ghi_hourly() does this.
 Resumable: 00 UTC runs already stored for all points are skipped (checked per run, not per month); stops after GFS_MAX_MIN minutes (default 300).
 """
 import os
