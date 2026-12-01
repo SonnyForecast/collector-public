@@ -2,10 +2,9 @@ name: EPEX aggregated curves (research)
 # Bid-curve chat, 1 Dec 2026: EPEX SPOT day-ahead aggregated curves from the public market-results page (internal
 # research only). The page keeps ~3 delivery days, so this runs daily; one request per area and day, no retry on a
 # bot challenge. Output: HPFC-data data/epex_curves/<AREA>/<YYYY>/<date>.json.gz
+# 1 Dec 2026 22:30 UTC: GitHub runners get HTTP 403 from epexspot.com (bot protection) -> schedule removed, no attempt
+# to get round it. Kept for manual dispatch only; the curves are collected via the user's browser instead.
 on:
-  schedule:
-    - cron: "17 13 * * *"
-    - cron: "17 21 * * *"
   workflow_dispatch:
     inputs:
       areas: {description: "areas", required: false, default: "CH,DE-LU,FR,AT"}
