@@ -29,8 +29,31 @@ def gz_size(rows):
 
 now = datetime.now(timezone.utc)
 print("now UTC", now.strftime("%Y-%m-%d %H:%M"))
-days = [date(2022, 6, 15), date(2024, 1, 15), date(2026, 3, 20), date.today(), date.today() + timedelta(days=1)]
+days = [date(2026, 3, 20), date.today() + timedelta(days=1), date.today() + timedelta(days=2)]
+# part 2: the per-CNEC endpoints answered HTTP 400 for a whole day: try a one-hour window and paging, print the error text
+for ep in ["finalComputation", "initialComputation", "shadowPrices", "validationReductions", "fbDomainShadowPrice"]:
+    for extra in ({}, {"Skip": 0, "Take": 100}):
+        t0 = datetime(2026, 11, 30, 23, tzinfo=timezone.utc)
+        p = {"FromUtc": t0.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+             "ToUtc": (t0 + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), **extra}
+        try:
+            r = S.get(BASE + ep, params=p, timeout=180)
+        except Exception as e:
+            print(f"P2 {ep} {extra}: error {type(e).__name__}"); continue
+        if r.status_code != 200:
+            print(f"P2 {ep} {extra}: HTTP {r.status_code} {r.text[:300]!r}"); continue
+        j = r.json(); rows = j.get("data", j) if isinstance(j, dict) else j
+        tot = j.get("totalRowsWithFilter", j.get("totalRows")) if isinstance(j, dict) else None
+        keys = sorted(rows[0].keys()) if rows else []
+        pre = sum(1 for x in rows if isinstance(x, dict) and x.get("presolved"))
+        print(f"P2 {ep} {extra}: {len(rows)} rows (total {tot}), {len(r.content)/1e6:.2f} MB, presolved {pre}, top keys {sorted(j.keys()) if isinstance(j, dict) else '-'}")
+        print(f"   fields: {keys[:80]}")
+        if rows and ep in ("finalComputation", "initialComputation"):
+            tsos = sorted({str(x.get('tso')) for x in rows})
+            print(f"   tso names: {tsos}")
+            print(f"   gz of these rows {gz_size(rows)/1e6:.3f} MB; presolved only {gz_size([x for x in rows if x.get('presolved')])/1e6:.3f} MB")
 for d in days:
+    if d != days[0]: pass
     print(f"== delivery {d}")
     for ep in EPS:
         try:
