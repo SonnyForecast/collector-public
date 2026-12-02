@@ -1,0 +1,87 @@
+name: JAO Core flow-based (day-ahead)
+# JAO publication tool, Core day-ahead: flow-based domain summaries, presolved CNECs (initial / final), shadow prices,
+# net positions (collectors/collect_jao_core.py; Multizone chat, 2 Dec 2026). Data -> private HPFC-data
+# data/jao/core/. Daily 13:20 UTC (after the SDAC results; the API's lastModifiedOn gives the publication times).
+# Manual dispatch = backfill (stored days skipped; rerun until "written 0"). A push to the branch jao-core runs a
+# test into the runner's temp folder only (nothing pushed). Logs: counts and dates only.
+on:
+  schedule:
+    - cron: "20 13 * * *"
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "first delivery day (YYYY-MM-DD); empty = yesterday"
+        default: ""
+      end:
+        description: "last delivery day; empty = D+1"
+        default: ""
+      parts:
+        description: "comma list: maxNetPos,maxExchanges,lta,netPos,shadowPrices,initialPresolved,finalPresolved"
+        default: "maxNetPos,maxExchanges,lta,netPos,shadowPrices,initialPresolved,finalPresolved"
+  push:
+    branches: [jao-core]
+    paths: [collectors/collect_jao_core.py, .github/workflows/jao_core.yml]
+permissions:
+  contents: read
+concurrency:
+  group: jao_core
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATA_ROOT: ${{ runner.temp }}/jao-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - run: |
+          python collectors/collect_jao_core.py --start 2026-11-29 --end 2026-12-03 --refresh 0
+          python collectors/collect_jao_core.py --start 2026-11-29 --end 2026-12-03 --refresh 0   # second run: all skipped
+          python collectors/collect_jao_core.py --start 2022-06-08 --end 2022-06-09 --parts maxNetPos,maxExchanges,lta,netPos,shadowPrices --refresh 0
+          cd "$DATA_ROOT" && find data -type f | sort | while read f; do echo "$(stat -c %s "$f") $f"; done
+          du -sh data/jao/core/* ; wc -l data/jao/core/publication_log.csv
+  collect:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      START: ${{ github.event.inputs.start }}
+      END: ${{ github.event.inputs.end }}
+      PARTS: ${{ github.event.inputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=""
+          [ -n "$START" ] && args="$args --start $START"
+          [ -n "$END" ] && args="$args --end $END"
+          [ -n "$PARTS" ] && args="$args --parts $PARTS"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_jao_core.py $args --max-minutes 320 || rc=1
+          git add data/jao
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "jao core $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep 15
+          done
+          echo "::error::could not push"; exit 1
