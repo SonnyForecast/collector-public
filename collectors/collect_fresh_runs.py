@@ -130,6 +130,27 @@ def _gfs(init):
     return (f"https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{d}/{hh}/atmos/gfs.t{hh}z.pgrb2.0p25.f{step:03d}"), step
 
 
+DYN = {"dynamical_ens": "ecmwf-ifs-ens-forecast-15-day-0-25-degree", "dynamical_icon_eu": "dwd-icon-eu-forecast-5-day"}
+
+
+def _dynamical(tag):
+    """Newest init time in the dynamical.org archives (what weather_ecmwf_ens.yml / icon_eu can fetch now): one row per
+    dataset with the newest init and available=1; metadata only. Skipped when dynamical-catalog is not installed."""
+    try:
+        import dynamical_catalog as dc
+    except ImportError:
+        return []
+    out = []
+    for src, ds_id in DYN.items():
+        try:
+            last = pd.Timestamp(dc.open(ds_id).init_time.values[-1])
+            out.append(dict(check_utc=NOW.strftime("%Y-%m-%d %H:%M:%S"), tag=tag, source=src,
+                            init_utc=last.strftime("%Y-%m-%d %H:%M"), step_h=-1, available=1, last_modified_utc=""))
+        except Exception as e:
+            print(f"  {src}: metadata read failed ({type(e).__name__})")
+    return out
+
+
 def availability():
     tag, rows = _tag(), []
     for init in _runs_to_check():
@@ -144,6 +165,7 @@ def availability():
             rows.append(dict(check_utc=NOW.strftime("%Y-%m-%d %H:%M:%S"), tag=tag, source=src,
                              init_utc=init.strftime("%Y-%m-%d %H:%M"), step_h=step,
                              available={True: 1, False: 0, None: -1}[ok], last_modified_utc=lm))
+    rows += _dynamical(tag)
     d = pd.DataFrame(rows)
     _append(DATA_HOME / "data" / "weather_fc" / "availability" / f"{NOW:%Y-%m}.csv", d,
             ["check_utc", "source", "init_utc"])

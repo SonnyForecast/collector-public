@@ -58,8 +58,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q requests pandas
-      - if: env.MODE != 'snapshot'
-        run: pip install -q "dynamical-catalog>=0.8.0" "xarray>=2025.1.2" "zarr>=3.0.8" "dask[array]" fsspec aiohttp
+      - run: pip install -q "dynamical-catalog>=0.8.0" "xarray>=2025.1.2" "zarr>=3.0.8" "dask[array]" fsspec aiohttp
       - name: Collect and push
         working-directory: data-repo
         run: |
