@@ -1,0 +1,79 @@
+name: Intraday auctions 15-min (IDA, DE opening auction)
+
+# Task 17 (spot-ensemble): 15-min intraday-auction prices. Energy-Charts DE 15-min chart (EPEX opening auction from
+# Dec 2014, IDA1-3 from Jun 2024) and Nord Pool data portal IDA1-3 for NL, BE, AT, FR, DE-LU.
+# Daily 13:17 UTC: last 21 days. Manual: backfill with parts / from / to; dry = structure and counts only.
+# Data: private HPFC-data data/ida/. Logs show counts and dates only.
+on:
+  schedule:
+    - cron: "17 13 * * *"
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "ec np (space separated)"
+        required: false
+        default: "ec np"
+      from:
+        description: "first day yyyy-mm-dd (empty = 21 days back)"
+        required: false
+        default: ""
+      to:
+        description: "last day yyyy-mm-dd (empty = tomorrow)"
+        required: false
+        default: ""
+      dry:
+        description: "dry run (no writes)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ida
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      DIRS: data/ida
+      IN_PARTS: ${{ github.event.inputs.parts || 'ec np' }}
+      IN_FROM: ${{ github.event.inputs.from }}
+      IN_TO: ${{ github.event.inputs.to }}
+      IN_DRY: ${{ github.event.inputs.dry }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=""
+          for p in $IN_PARTS; do case "$p" in ec|np) args="$args $p";; *) echo "::error::bad part"; exit 1;; esac; done
+          [[ "$IN_FROM" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && args="$args --from $IN_FROM"
+          [[ "$IN_TO" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && args="$args --to $IN_TO"
+          [ "$IN_DRY" = "true" ] && args="$args --dry"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_ida.py $args || rc=1
+          [ "$IN_DRY" = "true" ] && exit $rc
+          git add $DIRS 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "ida 15-min $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep 15
+          done
+          echo "::error::could not push"; exit 1
