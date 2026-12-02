@@ -12,6 +12,7 @@ check confirms it; actual load of D−2 and earlier hours of D−1 is published 
 
     python collect_entsoe_load.py                 # 2023 .. current year
     python collect_entsoe_load.py 2024 2025       # given years
+    python collect_entsoe_load.py --ring [years]  # ring zones NL BE DK_1 DK_2 PL CZ, default 2021 .. current year
     python collect_entsoe_load.py --de-pre-split 2015 2016 2017 2018
         DE_LU before the bidding-zone split (delivery before 1 Oct 2018 00:00 CET): Germany + Luxembourg (country
         areas, summed; Luxembourg gaps interpolated up to a day) into load_DE_LU_<year>.csv. Hours from the split on
@@ -37,6 +38,11 @@ FIRST_YEAR = 2023
 ZONES = {"CH": "10YCH-SWISSGRIDZ", "DE_LU": "10Y1001A1001A82H", "FR": "10YFR-RTE------C",
          "IT_NORTH": "10Y1001A1001A73I"}
 PROCESS = {"forecast_mw": "A01", "actual_mw": "A16"}
+# --ring (2 Dec 2026, DNN-ring chat): north-western ring zones, same file format, from 2021. Day-ahead forecasts are
+# stored as last published (no vintage), so models use them for the 10:30 issue only.
+RING_ZONES = {"NL": "10YNL----------L", "BE": "10YBE----------2", "DK_1": "10YDK-1--------W",
+              "DK_2": "10YDK-2--------M", "PL": "10YPL-AREA-----S", "CZ": "10YCZ-CEPS-----N"}
+RING_FIRST_YEAR = 2021
 PRE_SPLIT = ["10Y1001A1001A83F", "10YLU-CEGEDEL-NQ"]        # Germany, Luxembourg (country areas)
 SPLIT = pd.Timestamp("2018-10-01 00:00", tz="Europe/Berlin").tz_convert("UTC")
 
@@ -101,7 +107,8 @@ def de_pre_split(token, years):
     return 0
 
 
-def main(years):
+def main(years, zones=None):
+    zones = zones or ZONES
     token = os.environ.get("ENTSOE_TOKEN")
     if not token:
         print("SKIPPED: set the ENTSOE_TOKEN secret (free API token from the ENTSO-E Transparency Platform)")
@@ -109,7 +116,7 @@ def main(years):
     OUT.mkdir(parents=True, exist_ok=True)
     this = date.today().year
     for y in years:
-        for zone, eic in ZONES.items():
+        for zone, eic in zones.items():
             f = OUT / f"load_{zone}_{y}.csv"
             if f.exists() and y < this - 1:
                 continue
@@ -129,4 +136,6 @@ if __name__ == "__main__":
     if "--de-pre-split" in sys.argv:
         tok = os.environ.get("ENTSOE_TOKEN")
         sys.exit(de_pre_split(tok, args or [2015, 2016, 2017, 2018]) if tok else print("SKIPPED: no ENTSOE_TOKEN"))
+    if "--ring" in sys.argv:
+        sys.exit(main(args or list(range(RING_FIRST_YEAR, date.today().year + 1)), RING_ZONES))
     sys.exit(main(args or list(range(FIRST_YEAR, date.today().year + 1))))

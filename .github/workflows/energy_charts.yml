@@ -20,7 +20,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
@@ -57,6 +57,7 @@ jobs:
           python $C/collect_energy_charts.py || rc=1
           python $C/collect_fuels.py || rc=1
           python $C/collect_entsoe_load.py || rc=1
+          python $C/collect_entsoe_load.py --ring || rc=1
           python $C/collect_fundamentals.py --out $RUNNER_TEMP/fundamentals --csv-dir data/energy_charts/fundamentals || rc=1
           commit "energy-charts, fuels, entsoe load" || rc=1
           exit $rc
