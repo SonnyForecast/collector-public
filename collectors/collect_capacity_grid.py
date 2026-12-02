@@ -164,13 +164,23 @@ def fr(tech, reg, communes):
     c_dd = pick(reg.columns, "datedeconnexion", "date_deraccordement")
     fil = reg[c_fil].astype(str).str.lower()
     r = reg[fil.str.contains("eolien" if tech == "wind" else "solaire")]
-    code = r[c_com].astype(str).str.zfill(5)
+    c_imp = pick(reg.columns, "codeinseecommuneimplantation")
+    code = r[c_com].astype(str).str.replace(r"\.0$", "", regex=True).str.zfill(5)
+    if c_imp:                                                        # where the plant stands, when given
+        imp = r[c_imp].astype(str).str.replace(r"\.0$", "", regex=True).str.zfill(5)
+        code = imp.where(imp.isin(communes.index), code)
     lat, lon = code.map(communes.lat), code.map(communes.lon)
+    c_dep = pick(reg.columns, "codedepartement")                     # fallback: centre of the département's communes
+    if c_dep:
+        dep = communes.groupby(communes.index.str[:2])[["lat", "lon"]].mean()
+        dc = r[c_dep].astype(str).str.replace(r"\.0$", "", regex=True).str.zfill(2).str[:2]
+        lat, lon = lat.fillna(dc.map(dep.lat)), lon.fillna(dc.map(dep.lon))
     mw = pd.to_numeric(r[c_mw], errors="coerce") / 1000                 # kW -> MW
     df = pd.DataFrame({"lat": lat, "lon": lon, "mw": mw,
                        "start": pd.to_datetime(r[c_dt], errors="coerce", format="mixed", dayfirst=True) if c_dt else pd.NaT,
                        "end": pd.to_datetime(r[c_dd], errors="coerce", format="mixed", dayfirst=True) if c_dd else pd.NaT})
     stats = dict(rows=int(len(r)), mw_total=round(float(mw.sum()), 1),
+                 commune_mw_share=round(float(mw[code.isin(communes.index)].sum() / mw.sum()), 4),
                  located_mw_share=round(float(mw[lat.notna()].sum() / mw.sum()), 4),
                  dated_mw_share=round(float(mw[df.start.notna()].sum() / mw.sum()), 4))
     print(f"FR {tech}: {stats}", flush=True)
