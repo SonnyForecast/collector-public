@@ -2,9 +2,6 @@ name: JAO Core flow-based probe
 # Sizes, fields and D+1 availability of the JAO Core day-ahead publication tool (Multizone chat). Counts only in logs.
 on:
   workflow_dispatch: {}
-  push:
-    branches: [jao-core]
-    paths: [probes/jao_core_probe.py, .github/workflows/jao_core_probe.yml]
 permissions:
   contents: read
 jobs:
