@@ -133,6 +133,10 @@ def value_checks(stem, path, tcol, now):
     if off:
         out.append(("misaligned", min(off).strftime("%Y-%m-%d"),
                     f"{len(off)} timestamps off the 15-min grid since {min(off):%Y-%m-%d %H:%M} UTC"))
+    vol = [c for c in cols if not (R.PRICE_COL.search(c) or c == "price")]
+    zone = sum(statistics.fmean(abs(d[c]) for t, d in rows if t < rec0 and d.get(c) is not None)
+               for c in vol if any(t < rec0 and d.get(c) is not None for t, d in rows))
+    floor = R.ZONE_SHARE * zone
     for c in cols:
         base = [d[c] for t, d in rows if t < rec0 and d.get(c) is not None]
         rec = [(t, d[c]) for t, d in rows if t >= rec0 and d.get(c) is not None]
@@ -154,7 +158,7 @@ def value_checks(stem, path, tcol, now):
         if len(base) < 7 * 24:
             continue
         mb, mr = statistics.fmean(abs(x) for x in base), statistics.fmean(abs(x) for x in vals)
-        if mb > R.UNIT_MIN_MEAN and mr > 0 and (mr / mb > R.UNIT_RATIO or mb / mr > R.UNIT_RATIO):
+        if max(mb, mr) > floor and mr > 0 and mb > 0 and (mr / mb > R.UNIT_RATIO or mb / mr > R.UNIT_RATIO):
             out.append(("unit_shift", c, f"{c}: level of the last {R.VALUE_RECENT_D} days differs from the "
                                          f"{R.VALUE_BASE_D} days before by a factor {max(mr / mb, mb / mr):.0f}"))
             continue
@@ -162,7 +166,7 @@ def value_checks(stem, path, tcol, now):
         span = hi_ - lo
         if span > 0:
             hi = [t for t, v in rec if (v > hi_ + R.OUT_K * span or v < lo - R.OUT_K * span)
-                  and abs(v) > R.UNIT_MIN_MEAN]      # ignore sub-50 MW noise (SI waste, 2 Dec)
+                  and abs(v) > floor]      # small relative to the zone (user, 2 Dec)
             if hi:
                 out.append(("outlier", c, f"{c}: {len(hi)} values far outside the range of the {R.VALUE_BASE_D} days "
                                           f"before, first {min(hi):%Y-%m-%d %H:%M} UTC"))

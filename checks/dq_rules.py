@@ -27,7 +27,10 @@ VALUE_BASE_D = 53
 PRICE_MIN, PRICE_MAX = -500.0, 4000.0      # SDAC harmonised min / max clearing price (EUR/MWh)
 OUT_K = 1.0       # volume outlier: beyond the base max (min) by more than OUT_K x the base range (not prices)
 UNIT_RATIO = 200.0                         # mean of the recent days vs the base days (kW <-> MW is x1000)
-UNIT_MIN_MEAN = 50.0                       # unit check only for columns with a base mean above this (MW)
+# "Small relative to the zone" (user, 2 Dec 2026): a column is checked for unit shifts and outliers only where its size
+# matters for the zone. Zone size = sum of the mean absolute values of all volume columns of the file over the base
+# days (generation file: total generation of the zone; load file: the zone's load; flows file: all Swiss borders).
+ZONE_SHARE = 0.005                         # ignore values / columns below 0.5 % of the zone size
 FLAT_RUN = 48                              # identical non-zero values in a row (stuck feed)
 NEG_OK = re.compile(r"cons|pump|storage|battery|flow|net|import|export|cross|trad|>|balance|load", re.I)   # columns that may be negative
 PRICE_COL = re.compile(r"price|eur_mwh", re.I)
