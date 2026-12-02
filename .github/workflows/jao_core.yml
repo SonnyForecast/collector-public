@@ -31,8 +31,6 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      DATA_ROOT: ${{ runner.temp }}/jao-test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,6 +38,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -q requests
       - run: |
+          export DATA_ROOT="$RUNNER_TEMP/jao-test"
           python collectors/collect_jao_core.py --start 2026-11-29 --end 2026-12-03 --refresh 0
           python collectors/collect_jao_core.py --start 2026-11-29 --end 2026-12-03 --refresh 0   # second run: all skipped
           python collectors/collect_jao_core.py --start 2022-06-08 --end 2022-06-09 --parts maxNetPos,maxExchanges,lta,netPos,shadowPrices --refresh 0
