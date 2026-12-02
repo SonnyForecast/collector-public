@@ -2,7 +2,11 @@
 
 **This repository is public.** It holds only the collectors' code and workflows. Every collected file is pushed to
 the private repository `SonnyForecast/HPFC-data` (decided 1 Dec 2026; reasons and licences in the claude.ai project
-"Perso/Spot Forecast", `claude/data-licences.md`).
+"Perso/Spot Forecast", `claude/data-licences.md`) — and from the cut-over on 31 Dec 2026, 20:00 UTC, to the
+**private** Hugging Face dataset `SonnyCrockettWeather/hpfc-data` (never make it public). Each workflow checks out
+HPFC-data and runs its `tools/hf_data.sh` right after: HPFC-data's file `DATA_BACKEND` (`github` / `hf`) decides where
+the data is read and pushed; the collect and push steps are the same either way. A new workflow that touches the data
+must have that step too (secret `HF_TOKEN`).
 
 ## Rules
 - **No data in this repo.** No CSV / JSON / Parquet / GZ / ZIP / NetCDF / GRIB files with collected values, no

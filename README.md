@@ -16,6 +16,7 @@ This repository holds **code only**: no data is stored here, and the forecasting
 | `rivers_europe.yml` | River discharge (GloFAS via Open-Meteo Flood API) and Rhine water levels (Pegelonline, WSV); ENTSO-E generation per type, load, day-ahead prices, installed capacity for 16 European zones | rivers daily 06:53, Europe Saturdays (red run if a series has no row for 72 h) |
 | `series_age.yml` | Daily freshness check of every scheduled HPFC-data series (age of the last value, recent holes; known source gaps listed in `checks/check_series_age.py`); red run on a problem | daily 09:47 |
 | `data_quality.yml` | Data-quality check with safe fixes (`checks/dq_check.py`, rules in `checks/dq_rules.py`): value checks (price limits, outliers, unit shifts, frozen feeds, duplicates, off-grid timestamps) on top of the freshness check; re-runs the collector of a stale series or short hole (max 2 tries), never edits stored history; report, per-series status, fix log to HPFC-data `quality/`; red run when something is flagged for review | daily 10:17 |
+| `hf_forward.yml` | After the data cut-over to private Hugging Face storage (31 Dec 2026): forwards data commits that still reach HPFC-data on GitHub; exits at once before | hourly :50 |
 | `rivers_europe.yml` part `energinet` | DK1 / DK2 generation by type from Energinet Energi Data Service (`collect_energinet.py`, CC BY 4.0), fallback for ENTSO-E DK_1 generation (stopped 4 Nov 2026) | daily 06:53 |
 
 Collected files are written to a private data repository (`DATA_ROOT`), not to this one, and the logs show only
