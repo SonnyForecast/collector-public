@@ -21,7 +21,7 @@ on:
       start:
         description: "first init date (icon_eu)"
         required: false
-        default: "2024-01-01"
+        default: "2026-02-10"
 
 permissions:
   contents: read
@@ -37,7 +37,7 @@ jobs:
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       MODE: ${{ github.event.schedule == '17 13 * * *' && 'icon_eu' || github.event.inputs.mode || 'snapshot' }}
-      START: ${{ github.event.inputs.start || '2024-01-01' }}
+      START: ${{ github.event.inputs.start || '2026-02-10' }}
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
       DIRS: data/weather_fc/availability data/entsoe/wsfc_snapshots data/weather_fc/history_icon_eu
     steps:
