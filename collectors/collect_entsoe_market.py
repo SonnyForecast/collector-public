@@ -213,7 +213,7 @@ DE_AT_LU = "10Y1001A1001A63L"
 SPLIT = datetime(2018, 9, 30, 22, tzinfo=UTC)          # DE-LU / AT split, delivery 1 Oct 2018 00:00 CET
 
 
-def outages_by_year(token, zone, y0, y1, max_min=330):
+def outages_by_year(token, zone, y0, y1, max_min=330, force=False):
     """History backfill for zones with many documents (DE_LU, IT_NORTH): one file per year,
     outages_<zone>_<year>.csv.gz = every outage overlapping that calendar year (UTC), latest revision only. An outage
     spanning two years appears in both files: deduplicate on (mrid, revision, start_utc) when reading. A past year is
@@ -224,7 +224,7 @@ def outages_by_year(token, zone, y0, y1, max_min=330):
     now = datetime.now(UTC)
     for y in range(y0, y1 + 1):
         f = OUT / f"outages_{zone}_{y}.csv.gz"
-        if f.exists() and y < now.year:
+        if f.exists() and y < now.year and not force:   # --force: re-fetch a stored year (e.g. with --split-pages)
             print(f"outages {zone} {y}: stored, skipped", flush=True); continue
         if (time.time() - t_start) / 60 > max_min:
             print("time budget reached before", y, flush=True); break
@@ -403,7 +403,7 @@ def main(argv):
                 mm = float(argv[argv.index("--max-min") + 1]) if "--max-min" in argv else 330
                 y1 = int(argv[argv.index("--to-year") + 1]) if "--to-year" in argv else datetime.now(UTC).year
                 for z in zones or ["DE_LU", "IT_NORTH"]:
-                    outages_by_year(token, z, bf or 2015, y1, mm)
+                    outages_by_year(token, z, bf or 2015, y1, mm, "--force" in argv)
             else:
                 su = float(argv[argv.index("--since-update") + 1]) if "--since-update" in argv else None
                 outages(token, first, "--full" in argv, zones, bf, su)
