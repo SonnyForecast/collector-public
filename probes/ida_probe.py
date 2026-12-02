@@ -112,9 +112,71 @@ def entsoe():
                     print("ENTSOE", day[:8], z, ct, pos or "-", "|", " ; ".join(s[:6]))
 
 
+def ec15():
+    """DE 15-min chart files across years: which auction series exist, their non-null counts, and licence-like keys."""
+    for y, w in ((2015, 10), (2015, 28), (2016, 28), (2019, 28), (2021, 28), (2023, 28), (2024, 20), (2024, 26),
+                 (2025, 28), (2025, 42), (2026, 47)):
+        u = f"https://www.energy-charts.info/charts/price_spot_market/data/de/week_15min_{y}_{w:02d}.json"
+        try:
+            r = requests.get(u, timeout=60, headers=H)
+            if not r.ok:
+                print("EC15", y, w, r.status_code); continue
+            j = r.json()
+            items = j if isinstance(j, list) else [j]
+            keys = set()
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                keys |= set(it)
+                n = it.get("name")
+                if isinstance(n, list):
+                    n = "/".join(str(x.get("en", x)) if isinstance(x, dict) else str(x) for x in n)
+                elif isinstance(n, dict):
+                    n = n.get("en") or str(n)
+                if any(k in str(n).lower() for k in ("auction", "auktion")):
+                    d = it.get("data") or []
+                    nn = sum(v is not None for v in d) if isinstance(d, list) else "?"
+                    print("EC15", y, w, n, "len", len(d) if isinstance(d, list) else "?", "nonnull", nn)
+            xs = [it for it in items if isinstance(it, dict) and "xAxisValues" in it]
+            print("EC15", y, w, "keys", sorted(keys)[:25], "x-axis", len(xs[0]["xAxisValues"]) if xs else "-")
+            for k in ("license", "license_info", "copyright", "source", "sources"):
+                for it in items[:3]:
+                    if isinstance(it, dict) and k in it:
+                        print("EC15", y, w, "meta", k, str(it[k])[:200])
+        except Exception as e:  # noqa: BLE001
+            print("EC15", y, w, "error", type(e).__name__)
+
+
+def nordpool():
+    base = "https://dataportal-api.nordpoolgroup.com/api/"
+    tries = [("IntradayAuctionPrices", {"date": "2024-07-10", "market": m, "deliveryArea": a, "currency": "EUR"})
+             for m in ("IDA1", "SIDC_IntradayAuction1", "IntradayAuction1", "SIDC-IDA1") for a in ("NL", "BE", "GER")]
+    tries += [("DayAheadPrices", {"date": "2024-07-10", "market": "DayAhead", "deliveryArea": "NL", "currency": "EUR"}),
+              ("DayAheadPrices", {"date": "2024-07-10", "market": "SIDC_IntradayAuction1", "deliveryArea": "NL",
+                                  "currency": "EUR"}),
+              ("DayAheadPrices", {"date": "2024-07-10", "market": "IDA1", "deliveryArea": "NL", "currency": "EUR"}),
+              ("AuctionPrices", {"date": "2024-07-10", "market": "IDA1", "deliveryArea": "NL", "currency": "EUR"})]
+    for ep, p in tries:
+        try:
+            r = requests.get(base + ep, params=p, timeout=60, headers=H)
+            info = ""
+            if r.ok and r.content:
+                j = r.json()
+                info = f"keys {list(j)[:10] if isinstance(j, dict) else type(j).__name__}"
+                if isinstance(j, dict):
+                    for k in ("multiAreaEntries", "prices", "rows"):
+                        if k in j:
+                            info += f" {k}={len(j[k])}"
+            print("NP", ep, p["market"], p["deliveryArea"], r.status_code, info, r.text[:120] if not r.ok else "")
+        except Exception as e:  # noqa: BLE001
+            print("NP", ep, p["market"], p["deliveryArea"], "error", type(e).__name__)
+
+
 if __name__ == "__main__":
     parts = sys.argv[1:] or ["api", "variants", "charts", "entsoe"]
     if "api" in parts: ec_api()
     if "variants" in parts: ec_variants()
     if "charts" in parts: ec_charts()
     if "entsoe" in parts: entsoe()
+    if "ec15" in parts: ec15()
+    if "nordpool" in parts: nordpool()
