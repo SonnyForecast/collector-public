@@ -35,6 +35,7 @@ Past years are fetched once; the current year (outages: last 120 days and the ye
     python collect_entsoe_market.py outages --by-year --zone DE_LU --backfill-from 2015 [--to-year 2026] [--max-min 330]
     python collect_entsoe_market.py outages --zone FR   # one zone
     python collect_entsoe_market.py outages --zone DE_LU,IT_NORTH,AT --since-update 3   # daily archive, big zones
+    python collect_entsoe_market.py outages --by-year --zone AT --backfill-from 2019 --split-pages   # complete windows
 """
 import os
 import sys
@@ -58,6 +59,12 @@ OUTAGE_ZONES = ["CH", "FR"]               # DE_LU, IT_NORTH: too many documents 
 OUTAGE_DOCS = {"A80": "generation_unit", "A77": "production_unit"}
 BORDERS = ["DE_LU", "FR", "IT_NORTH", "AT"]
 PAGE = 200                     # documents per answer; the API accepts offsets up to 4800
+# Opt-in (--split-pages, 2 Dec 2026): split a window whose first answer is a full page instead of paging with offset.
+# Multi-page answers lose and repeat documents (paging order not stable): supply-margin probes 5 / 6, IT_NORTH A80
+# 2026 one year-long query 4583 documents, but 25-30 Nov alone 185 and May-June 457 (per-year file: 34 / 56); windows
+# of up to 5 days (one or two pages) agree exactly; the update-filter (live) query is complete. Default unchanged.
+SPLIT_PAGES = False
+MIN_SPLIT = timedelta(hours=6)  # below this, page with offset as before
 UTC = timezone.utc
 
 
@@ -116,6 +123,11 @@ def outage_window(token, zone, doc, t0, t1, depth=0, eic=None, max_depth=3, upd=
             break
         if not isinstance(docs, list):
             docs = [docs]
+        if SPLIT_PAGES and offset == 0 and len(docs) >= PAGE and t1 - t0 > MIN_SPLIT:
+            mid = t0 + (t1 - t0) / 2
+            time.sleep(0.3)
+            return (outage_window(token, zone, doc, t0, mid, depth, eic, max_depth, upd)
+                    + outage_window(token, zone, doc, mid, t1, depth, eic, max_depth, upd))
         for d in docs:
             r = parse_outage_full(d, zone, OUTAGE_DOCS[doc])
             rows += r
@@ -384,6 +396,8 @@ def main(argv):
         t = time.time()
         zones = argv[argv.index("--zone") + 1].split(",") if "--zone" in argv else None
         if p == "outages":
+            global SPLIT_PAGES
+            SPLIT_PAGES = "--split-pages" in argv
             bf = int(argv[argv.index("--backfill-from") + 1]) if "--backfill-from" in argv else None
             if "--by-year" in argv:            # DE_LU, IT_NORTH history (see outages_by_year)
                 mm = float(argv[argv.index("--max-min") + 1]) if "--max-min" in argv else 330
