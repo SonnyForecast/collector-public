@@ -1,0 +1,24 @@
+name: IDA probe (manual)
+# Task 17: which sources serve 15-min intraday-auction prices for DE-LU / NL / BE. Counts and names only.
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "api variants charts entsoe (space separated; empty = all)"
+        required: false
+        default: ""
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q pandas requests
+      - run: python probes/ida_probe.py ${{ github.event.inputs.parts }}
