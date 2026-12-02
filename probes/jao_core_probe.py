@@ -1,82 +1,77 @@
-"""JAO Core day-ahead flow-based probe (Multizone chat, 2 Dec 2026). Which publication-tool endpoints answer, how big
-a day is (raw and as a compact summary), and whether D+1 is already published at run time. Prints counts, sizes
-and field names only (public logs), never values."""
-import gzip, io, json, sys, time
+"""JAO Core day-ahead flow-based probe (Multizone chat, 2 Dec 2026), part 3: presolved filter, Swiss elements,
+size per day, publication time (lastModifiedOn) of recent delivery days. Prints counts, sizes, field names and
+timestamps only (public logs), never values."""
+import gzip, io, json
 from datetime import date, datetime, timedelta, timezone
 import requests
 
 BASE = "https://publicationtool.jao.eu/core/api/data/"
-EPS = ["maxNetPos", "maxExchanges", "finalComputation", "initialComputation", "shadowPrices", "netPos",
-       "refprog", "validationReductions", "lta", "allocationConstraint", "priceSpread", "congestionIncome"]
 S = requests.Session(); S.headers["User-Agent"] = "collector-public probe"
 
 
-def fetch(ep, d):
-    t0 = datetime(d.year, d.month, d.day, tzinfo=timezone.utc) - timedelta(hours=1)  # CET delivery day
-    t1 = t0 + timedelta(days=1)
-    p = {"FromUtc": t0.strftime("%Y-%m-%dT%H:%M:%S.000Z"), "ToUtc": t1.strftime("%Y-%m-%dT%H:%M:%S.000Z")}
-    tic = time.time()
-    r = S.get(BASE + ep, params=p, timeout=180)
-    return r, time.time() - tic
+def win(d, hours=24, start_h=0):
+    t0 = datetime(d.year, d.month, d.day, tzinfo=timezone.utc) - timedelta(hours=1) + timedelta(hours=start_h)
+    return {"FromUtc": t0.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+            "ToUtc": (t0 + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S.000Z")}
 
 
-def gz_size(rows):
+def gz(rows):
     b = io.BytesIO()
     with gzip.GzipFile(fileobj=b, mode="wb") as f:
         f.write(json.dumps(rows).encode())
     return len(b.getvalue())
 
 
-now = datetime.now(timezone.utc)
-print("now UTC", now.strftime("%Y-%m-%d %H:%M"))
-days = [date(2026, 3, 20), date.today() + timedelta(days=1), date.today() + timedelta(days=2)]
-# part 2: the per-CNEC endpoints answered HTTP 400 for a whole day: try a one-hour window and paging, print the error text
-for ep in ["finalComputation", "initialComputation", "shadowPrices", "validationReductions", "fbDomainShadowPrice"]:
-    for extra in ({}, {"Skip": 0, "Take": 100}):
-        t0 = datetime(2026, 11, 30, 23, tzinfo=timezone.utc)
-        p = {"FromUtc": t0.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-             "ToUtc": (t0 + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S.000Z"), **extra}
-        try:
-            r = S.get(BASE + ep, params=p, timeout=180)
-        except Exception as e:
-            print(f"P2 {ep} {extra}: error {type(e).__name__}"); continue
-        if r.status_code != 200:
-            print(f"P2 {ep} {extra}: HTTP {r.status_code} {r.text[:300]!r}"); continue
-        j = r.json(); rows = j.get("data", j) if isinstance(j, dict) else j
-        tot = j.get("totalRowsWithFilter", j.get("totalRows")) if isinstance(j, dict) else None
-        keys = sorted(rows[0].keys()) if rows else []
-        pre = sum(1 for x in rows if isinstance(x, dict) and x.get("presolved"))
-        print(f"P2 {ep} {extra}: {len(rows)} rows (total {tot}), {len(r.content)/1e6:.2f} MB, presolved {pre}, top keys {sorted(j.keys()) if isinstance(j, dict) else '-'}")
-        print(f"   fields: {keys[:80]}")
-        if rows and ep in ("finalComputation", "initialComputation"):
-            tsos = sorted({str(x.get('tso')) for x in rows})
-            print(f"   tso names: {tsos}")
-            print(f"   gz of these rows {gz_size(rows)/1e6:.3f} MB; presolved only {gz_size([x for x in rows if x.get('presolved')])/1e6:.3f} MB")
-for d in days:
-    if d != days[0]: pass
-    print(f"== delivery {d}")
-    for ep in EPS:
-        try:
-            r, dt = fetch(ep, d)
-        except Exception as e:
-            print(f"  {ep}: error {type(e).__name__}"); continue
-        if r.status_code != 200:
-            print(f"  {ep}: HTTP {r.status_code} ({dt:.0f}s)"); continue
-        try:
-            j = r.json()
-        except Exception:
-            print(f"  {ep}: not json, {len(r.content)} B"); continue
-        rows = j.get("data", j) if isinstance(j, dict) else j
-        n = len(rows) if isinstance(rows, list) else -1
-        keys = sorted(rows[0].keys()) if n > 0 and isinstance(rows[0], dict) else []
-        ts = sorted({x.get("dateTimeUtc") for x in rows if isinstance(x, dict)}) if n > 0 else []
-        msg = f"  {ep}: {n} rows, {len(r.content)/1e6:.2f} MB raw, gz {gz_size(rows)/1e6:.2f} MB, {len(ts)} MTUs, {dt:.0f}s"
-        if ep == "finalComputation" and n > 0:
-            pre = [x for x in rows if x.get("presolved")]
-            msg += f"; presolved {len(pre)} rows, gz {gz_size(pre)/1e6:.3f} MB"
-            tsos = sorted({str(x.get("tso")) for x in rows})
-            ch = [x for x in rows if str(x.get("tso", "")).upper() in ("SWISSGRID", "CH")]
-            msg += f"; tso names {tsos[:20]}; CH-tagged rows {len(ch)}"
-        print(msg)
-        if keys:
-            print(f"    fields: {keys[:60]}")
+def get(ep, p):
+    r = S.get(BASE + ep, params=p, timeout=300)
+    if r.status_code != 200:
+        return None, f"HTTP {r.status_code} {r.text[:200]!r}"
+    return r.json(), None
+
+
+print("now UTC", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"))
+d = date(2026, 12, 1)
+# presolved filter variants, one hour
+for flt in ['{"Presolved":true}', '{"presolved":true}']:
+    j, err = get("finalComputation", {**win(d, 1), "Skip": 0, "Take": 100000, "Filter": flt})
+    if err:
+        print(f"filter {flt}: {err}"); continue
+    rows = j["data"]
+    pre = sum(1 for x in rows if x.get("presolved"))
+    print(f"filter {flt}: {len(rows)} rows (withFilter {j.get('totalRowsWithFilter')}, total {j.get('totalRows')}), "
+          f"presolved among them {pre}, applied {str(j.get('appliedFilter'))[:120]}")
+# full hour: tso counts, Swiss elements, sizes
+j, err = get("finalComputation", {**win(d, 1), "Skip": 0, "Take": 100000})
+if err:
+    print("full hour:", err)
+else:
+    rows = j["data"]
+    from collections import Counter
+    c = Counter(str(x.get("tso")) for x in rows)
+    cp = Counter(str(x.get("tso")) for x in rows if x.get("presolved"))
+    pre = [x for x in rows if x.get("presolved")]
+    nzch = sum(1 for x in rows if x.get("ptdf_CH") not in (None, 0, 0.0))
+    print(f"full hour: {len(rows)} CNEC rows, gz {gz(rows)/1e6:.2f} MB; presolved {len(pre)} rows, gz {gz(pre)/1e6:.3f} MB")
+    print(f"  rows by tso: {dict(c)}")
+    print(f"  presolved by tso: {dict(cp)}")
+    print(f"  rows with a non-zero ptdf_CH: {nzch}; presolved with non-zero ptdf_CH: {sum(1 for x in pre if x.get('ptdf_CH') not in (None, 0, 0.0))}")
+    print(f"  cneStatus values: {sorted({str(x.get('cneStatus')) for x in rows})[:10]}")
+# publication time of recent delivery days
+for dd in [date.today() - timedelta(days=1), date.today(), date.today() + timedelta(days=1), date.today() + timedelta(days=2)]:
+    out = []
+    for ep, extra in [("maxNetPos", {}), ("finalComputation", {"Skip": 0, "Take": 1}), ("initialComputation", {"Skip": 0, "Take": 1}),
+                      ("shadowPrices", {"Skip": 0, "Take": 1}), ("netPos", {})]:
+        j, err = get(ep, {**win(dd, 1, 12), **extra})
+        out.append(f"{ep}={'ERR' if err else (str(j.get('lastModifiedOn')) + ' n=' + str(len(j.get('data', []))))}")
+    print(f"delivery {dd}: " + "; ".join(out))
+# day sizes: presolved-only via paging (if filter fails) for one day
+tot_pre, tot_all, tot_gz = 0, 0, 0
+for h in range(24):
+    j, err = get("finalComputation", {**win(d, 1, h), "Skip": 0, "Take": 100000})
+    if err:
+        print("hour", h, err); break
+    pre = [x for x in j["data"] if x.get("presolved")]
+    tot_all += len(j["data"]); tot_pre += len(pre); tot_gz += gz(pre)
+print(f"day {d}: {tot_all} CNEC rows, {tot_pre} presolved, presolved gz ~{tot_gz/1e6:.2f} MB/day (per-hour gz summed)")
+j, err = get("shadowPrices", {**win(d), "Skip": 0, "Take": 100000})
+print("shadowPrices day:", err or f"{len(j['data'])} rows, gz {gz(j['data'])/1e6:.3f} MB")
