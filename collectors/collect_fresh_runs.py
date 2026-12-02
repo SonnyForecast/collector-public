@@ -23,7 +23,7 @@ list (cite ENTSO-E Transparency Platform). Only directory listings / HTTP HEAD a
 
     python collect_fresh_runs.py availability [--tag 0700|1025]
     python collect_fresh_runs.py tso [--tag ...]
-    python collect_fresh_runs.py icon_eu [--start 2024-01-01]
+    python collect_fresh_runs.py icon_eu [--start 2026-02-10]   (the archive starts 10 Feb 2026)
     python collect_fresh_runs.py inspect_icon
 """
 import os
@@ -171,7 +171,7 @@ def tso():
         for psr in ("B16", "B18", "B19"):
             try:
                 x = A.fetch(token, dict(documentType="A69", processType="A01", in_Domain=eic, psrType=psr,
-                                        periodStart=s.strftime("%Y%m%d%H%M"), periodEnd=e.strftime("%Y%m%d%H%M")))
+                                        periodStart=s.strftime("%Y%m%d%H%M"), periodEnd=e.strftime("%Y%m%d%H%M")), tries=3)
             except RuntimeError as err:
                 print(f"  {z} {psr}: failed ({str(err)[:80]})"); continue
             ser = A.parse_series(x)
@@ -192,7 +192,10 @@ def tso():
 ICON_DS = os.environ.get("ICON_EU_DATASET", "dwd-icon-eu-forecast-5-day")
 ICON_WANT = {"temperature_2m": "temp_c", "wind_u_100m": "u100", "wind_v_100m": "v100",
              "wind_u_10m": "u10", "wind_v_10m": "v10",
-             "downward_short_wave_radiation_flux_surface": "ghi_wm2", "total_cloud_cover_atmosphere": "cloud_pct"}
+             "downward_short_wave_radiation_flux_surface": "ghi_wm2", "total_cloud_cover_atmosphere": "cloud_pct",
+             # dynamical.org ICON-EU 0.2.0 (inspected 2 Dec 2026): no total shortwave and no 100 m wind; GHI = direct +
+             # diffuse (both on the horizontal surface), wind only at 10 m. Archive from 10 Feb 2026, 00/06/12/18 UTC.
+             "downward_direct_short_wave_radiation_flux_surface": "ghi_dir", "downward_diffuse_short_wave_radiation_flux_surface": "ghi_dif"}
 ICON_OUT = DATA_HOME / "data" / "weather_fc" / "history_icon_eu"
 MAX_MIN = float(os.environ.get("ICON_MAX_MIN", 300))
 
@@ -255,6 +258,8 @@ def icon_eu(start):
             d = sub.isel(point=k).to_dataframe().reset_index().rename(columns=have)
             if "u100" in d:
                 d["wind100_ms"] = np.hypot(d.u100, d.v100)
+            if "ghi_wm2" not in d and "ghi_dir" in d and "ghi_dif" in d:
+                d["ghi_wm2"] = d.ghi_dir + d.ghi_dif
             if "u10" in d:
                 d["wind10_ms"] = np.hypot(d.u10, d.v10)
             d["lead_h"] = (d.lead_time / pd.Timedelta(hours=1)).astype(int)
