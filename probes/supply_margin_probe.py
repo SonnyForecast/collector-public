@@ -1,49 +1,30 @@
-"""Supply-margin collectors (task 77), dry run 4 (2 Dec 2026): are the per-year outage files complete? Nothing is
+"""Supply-margin collectors (task 77), dry run 5 (2 Dec 2026): which outage query window is complete? Nothing is
 written; prints counts only (public logs).
-The first outages_live_IT_NORTH file holds ~60 new A80 messages a day, the per-year file outages_IT_NORTH_2026 only
-~15 a day for November and almost none for May-June 2026. The year file came from one year-long query that ended on a
-short page near the 4800-offset limit without splitting. Compare document / outage counts of short windows with the
-same days inside the year-long answer.
-Earlier runs: update-time filter works; A71 unit lists answer (parser fixed in run 3)."""
-import os, sys, time
+Run 4: IT_NORTH A80, a year-long query returns 4583 documents and ends on a short page (no offset limit), but
+25-30 Nov alone returns 185 and May-June 457 (the per-year file has 34 / 56 there). So long windows silently lose
+documents. Here: are the outages (mRID) of short windows contained in the longer ones, and from which window length on
+do they get lost? Windows 5 days, 14 days, 1 month, 3 months, 1 year, all ending 30 Nov 2026."""
+import os, sys
 from datetime import datetime, timezone
 sys.path.insert(0, "collectors")
-import entsoe_api
 import collect_entsoe_market as cem
 
 tok = os.environ.get("ENTSOE_TOKEN")
 if not tok:
     print("SKIPPED: no ENTSOE_TOKEN"); sys.exit(0)
 U = timezone.utc
-D = lambda *a: datetime(*a, tzinfo=U)
+END = datetime(2026, 11, 30, tzinfo=U)
+WIN = [("5d", datetime(2026, 11, 25, tzinfo=U)), ("14d", datetime(2026, 11, 16, tzinfo=U)),
+       ("1m", datetime(2026, 10, 31, tzinfo=U)), ("3m", datetime(2026, 8, 31, tzinfo=U)),
+       ("1y", datetime(2026, 1, 1, tzinfo=U))]
 
-
-def pages(zone, doc, t0, t1):
-    """Raw paging without splitting: documents per page and the total."""
-    n, off, sizes = 0, 0, []
-    while off <= 4800:
-        docs = entsoe_api.fetch(tok, {"documentType": doc, "BiddingZone_Domain": cem.EIC[zone],
-                                      "periodStart": cem.ymdhm(t0), "periodEnd": cem.ymdhm(t1), "offset": off})
-        k = 0 if not docs else (len(docs) if isinstance(docs, list) else 1)
-        sizes.append(k); n += k
-        if k < cem.PAGE:
-            break
-        off += cem.PAGE; time.sleep(0.5)
-    return n, sizes
-
-
-def mrids(zone, doc, t0, t1):
-    rows = cem.outage_window(tok, zone, doc, t0, t1, max_depth=8)
-    return {r["mrid"] for r in rows}, len(rows)
-
-
-for zone in ("IT_NORTH", "DE_LU"):
-    n, sizes = pages(zone, "A80", D(2026, 1, 1), D(2026, 12, 1))
-    print(f"{zone} A80 year 2026-01-01..12-01 raw: {n} documents, {len(sizes)} pages, last page {sizes[-1]}"
-          f"{' (offset limit reached)' if len(sizes) > 24 else ''}")
-    for a, b in [((2026, 11, 25), (2026, 11, 30)), ((2026, 5, 1), (2026, 7, 1))]:
-        t0, t1 = D(*a), D(*b)
-        n, sizes = pages(zone, "A80", t0, t1)
-        m, r = mrids(zone, "A80", t0, t1)
-        print(f"{zone} A80 {t0:%m-%d}..{t1:%m-%d}: raw {n} documents ({len(sizes)} pages); split fetch {r} rows, "
-              f"{len(m)} outages")
+for zone in ("IT_NORTH", "AT", "DE_LU"):
+    sets = {}
+    for name, t0 in WIN:
+        rows = cem.outage_window(tok, zone, "A80", t0, END, max_depth=8)
+        sets[name] = {r["mrid"] for r in rows}
+        print(f"{zone} A80 {name} ({t0:%Y-%m-%d}..{END:%m-%d}): {len(rows)} rows, {len(sets[name])} outages", flush=True)
+    names = [w[0] for w in WIN]
+    for a, b in zip(names, names[1:]):
+        miss = len(sets[a] - sets[b])
+        print(f"{zone}: outages of {a} missing in {b}: {miss} of {len(sets[a])}", flush=True)
