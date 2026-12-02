@@ -6,6 +6,8 @@ name: Weather forecast history (ECMWF IFS ENS, dynamical.org)
 # spread -> HPFC-data data/weather_fc/history_ens/. Resumable, up to 5 h per run; daily at 04:23 UTC until complete,
 # then it appends the new runs (00 UTC run published ~08:00 UTC; the next day's run picks it up).
 # Ring set (1 Dec 2026): 18 points + DK1/DK2/PL_N/offshore regions -> history_ens_ring/ after the core set.
+# Cap set (2 Dec 2026, task 20): capacity-weighted DE / FR / CH wind and PV areas -> history_ens_cap/ (needs
+# data/weather_fc/capacity_grid/ from capacity_grid.yml; skipped until it exists). Backfill: dispatch with sets=cap.
 on:
   schedule:
     - cron: "23 4 * * *"
@@ -20,9 +22,13 @@ on:
         required: false
         default: "2020-10-15"
       sets:
-        description: "point / region sets, run in order: core, ring or 'core ring'"
+        description: "point / region sets, run in order: core, ring, cap or e.g. 'core ring cap'"
         required: false
-        default: "core ring"
+        default: "core ring cap"
+      cap_minutes:
+        description: "time limit of the cap set in minutes (backfill: 300 with sets=cap)"
+        required: false
+        default: "120"
 
 permissions:
   contents: read
@@ -39,8 +45,9 @@ jobs:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       MODE: ${{ github.event.inputs.mode || 'history' }}
       START: ${{ github.event.inputs.start || '2020-10-15' }}
-      SETS: ${{ github.event.inputs.sets || 'core ring' }}
-      DIRS: data/weather_fc/history_ens data/weather_fc/history_ens_ring
+      SETS: ${{ github.event.inputs.sets || 'core ring cap' }}
+      CAP_MIN: ${{ github.event.inputs.cap_minutes || '120' }}
+      DIRS: data/weather_fc/history_ens data/weather_fc/history_ens_ring data/weather_fc/history_ens_cap
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -68,7 +75,9 @@ jobs:
           rc=0
           # core first (live inputs), then the ring set (1 Dec 2026, history_ens_ring; backfill resumes by month)
           for st in $SETS; do
-            lim=300; [ "$st" = "ring" ] && lim=270
+            lim=300; [ "$st" = "ring" ] && lim=270; [ "$st" = "cap" ] && lim=$CAP_MIN
+            if [ "$st" = "cap" ] && [ ! -f data/weather_fc/capacity_grid/capacity_grid.csv.gz ]; then
+              echo "cap set skipped: no capacity grid yet"; continue; fi
             ENS_MAX_MIN=$lim python $GITHUB_WORKSPACE/collectors/collect_ecmwf_ens_history.py history --start "$START" --set "$st" || rc=1
           done
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done

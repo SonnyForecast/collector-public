@@ -18,6 +18,10 @@ run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_
   python collect_ecmwf_ens_history.py inspect
   python collect_ecmwf_ens_history.py history [--start 2020-10-15] [--end yyyy-mm-dd] [--set core|ring]
   --set ring: ring/points_ring.csv + DK1/DK2/PL_N/offshore regions -> data/weather_fc/history_ens_ring/
+  --set cap (2 Dec 2026, Sheet task 20): capacity-weighted areas, no points -> data/weather_fc/history_ens_cap/
+             regions DE_WINDCAP, DE_PVCAP, FR_WINDCAP, FR_PVCAP, CH_PVCAP: cells weighted by the installed capacity
+             in operation on 1 Jan of the init's year (data/weather_fc/capacity_grid/, collect_capacity_grid.py), so
+             the weights are point-in-time; same columns as regions/ (wind_cf for the wind areas, ghi for PV)
 One file per init month, so the daily update rewrites only the current month (keeps the data repo's history small).
 Resumable by month (months stored for every point and region are skipped); stops after ENS_MAX_MIN minutes.
 """
@@ -59,15 +63,20 @@ SETS = {
                  sea={"NL_OFF": ((51.8, 54.2), (2.8, 6.4)), "BE_OFF": ((51.3, 51.75), (2.3, 3.3)),
                       "DK_OFF_NORTHSEA": ((55.3, 56.7), (6.5, 8.1)), "DK_OFF_BALTIC": ((54.6, 55.2), (11.8, 12.8)),
                       "PL_OFF": ((54.6, 55.3), (16.0, 19.0))}),
+    "cap": dict(points=None, out="history_ens_cap", countries={}, sub={}, sea={},
+                cap={"DE_WINDCAP": ("DE", "wind"), "DE_PVCAP": ("DE", "pv"), "FR_WINDCAP": ("FR", "wind"),
+                     "FR_PVCAP": ("FR", "pv"), "CH_PVCAP": ("CH", "pv")}),
 }
+CAP = None                                         # {region: (country, tech)} for --set cap
 
 
 def use_set(name):
     """Switch the module to a point / region set (keeps the core defaults when name == 'core')."""
-    global POINTS, OUT, COUNTRIES, SUBREGIONS, SEA, KEEP
+    global POINTS, OUT, COUNTRIES, SUBREGIONS, SEA, KEEP, CAP
     c = SETS[name]
     if name == "core":
         return
+    CAP = c.get("cap")
     POINTS = c["points"]
     OUT = DATA_HOME / "data" / "weather_fc" / c["out"]
     COUNTRIES, SUBREGIONS, SEA = c["countries"], c["sub"], c["sea"]
@@ -115,6 +124,28 @@ def region_weights(lat, lon):
             print("no cells for", k); out.pop(k); continue
         out[k] = out[k] / s
         print(f"region {k}: {int((out[k] > 0).sum())} cells", flush=True)
+    return out
+
+
+def cap_weights(lat, lon):
+    """--set cap: {year: {region: (lat x lon) weights summing to 1}} from the capacity grid (MW per 0.25° cell in
+    operation on 1 Jan of the year); cells outside the box are dropped."""
+    g = pd.read_csv(DATA_HOME / "data" / "weather_fc" / "capacity_grid" / "capacity_grid.csv.gz")
+    out = {}
+    for y, gy in g.groupby("year"):
+        W = {}
+        for r, (c, t) in CAP.items():
+            x = gy[(gy.country == c) & (gy.tech == t)]
+            i = np.abs(lat[:, None] - x.lat.values[None, :]).argmin(axis=0)
+            j = np.abs(lon[:, None] - x.lon.values[None, :]).argmin(axis=0)
+            inside = (np.abs(lat[i] - x.lat.values) < 0.13) & (np.abs(lon[j] - x.lon.values) < 0.13)
+            w = np.zeros((len(lat), len(lon)))
+            np.add.at(w, (i[inside], j[inside]), x.mw.values[inside])
+            if w.sum() > 0:
+                W[r] = w / w.sum()
+        out[int(y)] = W
+    last = max(out)
+    print("capacity weights:", {r: int((w > 0).sum()) for r, w in out[last].items()}, "cells (", last, ")", flush=True)
     return out
 
 
@@ -174,8 +205,9 @@ def history(start, end):
     lats = slice(*BOX["lat"]) if lat[0] > lat[-1] else slice(*BOX["lat"][::-1])
     box = ds[list(VARS)].rename(VARS).sel(latitude=lats, longitude=slice(*BOX["lon"]), lead_time=LEADS)
     blat, blon = box.latitude.values, box.longitude.values
-    W = region_weights(blat, blon)
-    pts = pd.read_csv(POINTS)
+    WY = cap_weights(blat, blon) if CAP else None
+    W = WY[max(WY)] if CAP else region_weights(blat, blon)
+    pts = pd.read_csv(POINTS) if POINTS is not None else pd.DataFrame(columns=["point", "lat", "lon"])
     pts_idx = {p.point: (int(np.abs(blat - p.lat).argmin()), int(np.abs(blon - p.lon).argmin()))
                for p in pts.itertuples()}
     inits = pd.DatetimeIndex(ds.init_time.values)
@@ -200,7 +232,8 @@ def history(start, end):
                 sub = box.sel(init_time=init).load()
             except Exception as ex:                               # a broken run must not stop the backfill
                 print(f"{init}: {repr(ex)[:200]}", flush=True); continue
-            prow, rrow = one_init(sub, W, pts_idx, init)
+            Wi = WY[min(max(init.year, min(WY)), max(WY))] if CAP else W   # weights of the init's year
+            prow, rrow = one_init(sub, Wi, pts_idx, init)
             for k, v in prow.items():
                 P.setdefault(k, []).append(v)
             for k, v in rrow.items():
