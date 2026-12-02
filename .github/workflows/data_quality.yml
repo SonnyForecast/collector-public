@@ -1,0 +1,65 @@
+name: Data quality (check, safe fixes, report)
+
+# Added 2 Dec 2026 (data-quality-auto chat). Daily after the freshness check (series_age.yml, 09:47 UTC).
+# checks/dq_check.py: age / hole checks of check_series_age.py + value checks; safe fixes only (rule decided by the
+# user, 2 Dec 2026, see checks/dq_rules.py): a stale series or a short hole is re-fetched from the original source by
+# re-running its collector workflow, at most twice; stored history is never edited. Everything else is flagged.
+# Report, per-series status (ok / blocked), state and fix log (before / after) are written to the private data repo
+# under quality/. A daily Claude review reads quality/dq_report.json and asks the user how to resolve flagged
+# problems. The run is red when something is flagged. Public log: series names, kinds, timestamps, counts only.
+on:
+  schedule:
+    - cron: "17 10 * * *"
+  workflow_dispatch:
+    inputs:
+      fix: {description: "1 = dispatch re-fetch workflows, 0 = report only", required: false, default: "1"}
+
+permissions:
+  contents: read
+  actions: write          # dispatch the collector workflows of this repo
+
+concurrency:
+  group: data_quality
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      GH_TOKEN: ${{ github.token }}
+      COLLECTOR_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Check, fix, report
+        id: dq
+        run: |
+          F="--fix"; [ "${{ github.event.inputs.fix }}" = "0" ] && F=""
+          set +e
+          python3 checks/dq_check.py $F
+          echo "rc=$?" >> "$GITHUB_OUTPUT"
+      - name: Push report to the data repo
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add quality
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -q -m "data quality $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed quality report"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::could not push the quality report"; exit 1
+      - name: Red when something is flagged
+        if: steps.dq.outputs.rc != '0'
+        run: |
+          echo "::error::problems flagged for review: see quality/dq_report.json in the data repo"
+          exit 1

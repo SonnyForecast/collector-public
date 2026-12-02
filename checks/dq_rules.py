@@ -1,0 +1,130 @@
+"""Rules for the automated data-quality job (checks/dq_check.py, workflow data_quality.yml).
+
+Fix rule decided by the user on 2 Dec 2026 ("safe fixes only, flag the rest"):
+- Auto-fix only safe, reversible cases: re-fetch missing or late data from the original source (which also takes up
+  official source revisions) and re-run a collector after a timeout or failed window.
+- Never interpolate, clip or overwrite values in stored history.
+- Flag outliers, unit or time shifts, duplicates and long gaps for review; the user is told and offered ways to resolve.
+- Log every fix with a before / after record (HPFC-data quality/dq_fixlog.csv).
+- A series that is stale or fails a check is marked "blocked" in quality/dq_status.json; forecast code that reads it
+  falls back as it already does.
+
+This repository is public: no data values here, only names, limits and options.
+"""
+import re
+
+# How many automatic re-fetches one problem gets before it is flagged to the user, and how many workflow dispatches
+# one run may start (Actions minutes).
+MAX_ATTEMPTS = 2
+MAX_DISPATCH_PER_RUN = 6
+# A hole longer than this (hours) is never retried blindly: it is flagged at once (a long hole is a source or
+# collector problem, not a late fetch).
+LONG_GAP_H = 72
+
+# Value checks (hourly CSV series only; the last VALUE_RECENT_D days are judged against the VALUE_BASE_D days before).
+VALUE_RECENT_D = 7
+VALUE_BASE_D = 53
+PRICE_MIN, PRICE_MAX = -500.0, 4000.0      # SDAC harmonised min / max clearing price (EUR/MWh)
+OUT_K = 1.0       # volume outlier: beyond the base max (min) by more than OUT_K x the base range (not prices)
+UNIT_RATIO = 200.0                         # mean of the recent days vs the base days (kW <-> MW is x1000)
+UNIT_MIN_MEAN = 50.0                       # unit check only for columns with a base mean above this (MW)
+FLAT_RUN = 48                              # identical non-zero values in a row (stuck feed)
+NEG_OK = re.compile(r"cons|pump|storage|battery|flow|net|import|export|cross|trad|>|balance|load", re.I)   # columns that may be negative
+PRICE_COL = re.compile(r"price|eur_mwh", re.I)
+
+# Series -> collector-public workflow and inputs that re-fetch it. `{zone}` / `{year}` are filled from the file
+# name. Series not listed here (e.g. those written by HPFC-data's own workflows) cannot be fixed automatically and
+# are flagged at once.
+FIXES = [
+    (re.compile(r"^entsoe/europe/(gen|load|price)_(?P<zone>[A-Z]{2}(?:_[A-Z0-9]+)?)_(?P<year>\d{4})\.csv$"),
+     "rivers_europe.yml", {"parts": "europe", "zones": "{zone}", "years": "{year}", "europe_parts": "{part}",
+                           "force": "1"}),
+    (re.compile(r"^entsoe/load_(?!weekahead)"), "energy_charts.yml", {}),
+    (re.compile(r"^energinet/prodex_"), "rivers_europe.yml", {"parts": "energinet"}),
+    (re.compile(r"^rivers/"), "rivers_europe.yml", {"parts": "rivers"}),
+    (re.compile(r"^entsoe/sdac_"), "entsoe_market.yml", {"parts": "sdac"}),
+    (re.compile(r"^entsoe/exaa_"), "entsoe_market.yml", {"parts": "exaa"}),
+    (re.compile(r"^entsoe/flows_ch_"), "entsoe_market.yml", {"parts": "flows"}),
+    (re.compile(r"^entsoe/ntc_ch_"), "entsoe_market.yml", {"parts": "ntc"}),
+    (re.compile(r"^entsoe/outages_live_"), "entsoe_market.yml", {"parts": "outages_live"}),
+    (re.compile(r"^entsoe/outages_"), "entsoe_market.yml", {"parts": "outages"}),
+    (re.compile(r"^entsoe/reservoirs_"), "entsoe_market.yml", {"parts": "reservoirs"}),
+    (re.compile(r"^weather_fc/history_ens_ring/"), "weather_ecmwf_ens.yml", {"sets": "ring"}),
+    (re.compile(r"^weather_fc/history_ens/"), "weather_ecmwf_ens.yml", {"sets": "core"}),
+    (re.compile(r"^weather_fc/history_gfs/"), "weather_gfs.yml", {}),
+    (re.compile(r"^weather_fc/history_icon/"), "weather_icon.yml", {}),
+    (re.compile(r"^weather_fc/(history|live)/"), "weather_ecmwf.yml", {}),
+    (re.compile(r"^rte/"), "rte.yml", {"mode": "snapshot"}),
+    (re.compile(r"^mastr/"), "mastr_solar.yml", {}),
+]
+EUROPE_PART = {"gen": "gen", "load": "load", "price": "price"}
+
+# Flags the user has reviewed and accepted (problem id prefix, reason, date). They are reported as notes, not again
+# as problems. Added only on the user's choice.
+ACCEPTED = [
+]
+
+# What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
+# recommendation unless the daily review finds better evidence (e.g. an independent copy has the data).
+OPTIONS = {
+    "stale": [
+        ("* Mark as a source gap", "Checked against an independent copy first; if the source has nothing either, the "
+                                   "series goes on the known-gap list and the alert stops until the source resumes."),
+        ("Switch to a backup source", "Collect the same data from another publisher (as Energinet for DK_1)."),
+        ("Fix the collector", "Look for a code or API change in the collector and repair it, then re-fetch."),
+        ("Raise the age limit", "Accept that this series arrives later than its current limit."),
+    ],
+    "hole": [
+        ("* Mark as a source gap", "If the independent copy has the same hole, list it as known; readers keep NaN."),
+        ("Re-fetch a wider window", "Re-run the collector with force over the whole month or year once more."),
+        ("Fix the collector", "If the source has the data, the collector drops it: find and repair the cause."),
+    ],
+    "long_gap": [
+        ("* Investigate the collector", "A hole this long is rarely a late fetch: check the collector log and the "
+                                       "source, then re-fetch the window."),
+        ("Mark as a source gap", "If the source has nothing either, list it as known; readers keep NaN."),
+        ("Switch to a backup source", "Fill the window from another publisher in its own file."),
+    ],
+    "bounds": [
+        ("* Re-fetch to compare", "Re-fetch the window; if the source still shows the value, it is the published "
+                                 "value and is accepted."),
+        ("Exclude in readers", "Readers drop these rows (stored history unchanged)."),
+        ("Accept as real", "Stop flagging these rows."),
+    ],
+    "outlier": [
+        ("* Compare with an independent copy", "If another publisher shows the same value, accept it as real."),
+        ("Exclude in readers", "Readers drop these rows (stored history unchanged)."),
+        ("Accept as real", "Stop flagging these rows."),
+    ],
+    "unit_shift": [
+        ("* Fix the collector", "Convert to the right unit at collection and re-fetch the affected window."),
+        ("Rule in readers", "Readers rescale or drop the affected rows (stored history unchanged)."),
+        ("Accept as real", "The level change is genuine (e.g. a new plant or a new definition)."),
+    ],
+    "flat": [
+        ("* Re-fetch to compare", "A frozen feed is often fixed at the source later; re-fetch the window."),
+        ("Exclude in readers", "Readers treat the frozen rows as missing."),
+        ("Accept as real", "Stop flagging these rows."),
+    ],
+    "duplicate": [
+        ("* Fix the collector", "Store one row per timestamp from now on; a one-off clean-up of the stored copies "
+                                "by workflow, only with your OK."),
+        ("Deduplicate on read", "Leave the files; every reader keeps the last row per timestamp."),
+        ("Accept as real", "Stop flagging (e.g. the source publishes revisions as extra rows on purpose)."),
+    ],
+    "misaligned": [
+        ("* Fix the collector", "Timestamps off the 15-min grid point to a time-zone or parsing bug; repair and "
+                                "re-fetch."),
+        ("Rule in readers", "Readers round to the grid (stored history unchanged)."),
+    ],
+    "unreadable": [
+        ("* Fix the collector", "The file cannot be parsed; repair the writer and re-fetch."),
+        ("Restore the previous version", "Revert the file to its last readable commit by workflow, only with your OK."),
+    ],
+    "fix_failed": [
+        ("* Mark as a source gap", "Two re-fetches did not fill it; if the independent copy also lacks it, list it "
+                                   "as known."),
+        ("Fix the collector", "The source has the data but the collector does not store it: repair the cause."),
+        ("Try again later", "Some sources publish late; retry in a few days."),
+    ],
+}
