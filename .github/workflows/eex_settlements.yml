@@ -29,6 +29,12 @@ jobs:
           token: ${{ secrets.HPFC_DATA_TOKEN }}
           path: data-repo
           fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - name: Morning run - already have the last trading day?
@@ -72,6 +78,14 @@ jobs:
             if [ "$i" = "5" ]; then echo "::error::could not push"; exit 1; fi
             sleep 15
           done
+      - name: Start the HPFC build (data on Hugging Face - a push there does not trigger HPFC-data's hpfc.yml)
+        if: steps.chk.outputs.skip != 'yes'
+        continue-on-error: true      # hpfc.yml also has backup crons in HF mode
+        env:
+          GH_TOKEN: ${{ secrets.HPFC_DATA_TOKEN }}
+        run: |
+          [ "$(tr -d '[:space:]' < DATA_BACKEND 2>/dev/null)" = hf ] || exit 0
+          gh workflow run hpfc.yml -R SonnyForecast/HPFC-data && echo "HPFC build started"
       - name: Status
         if: steps.chk.outputs.skip != 'yes'
         run: |

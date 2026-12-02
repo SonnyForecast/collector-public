@@ -1,0 +1,36 @@
+name: Forward late data commits to Hugging Face
+
+# After the data cut-over to the private Hugging Face dataset (HPFC-data DATA_BACKEND=hf, from 31 Dec 2026), a job that
+# started before the switch may still push its data to GitHub HPFC-data. This hourly job forwards such commits
+# (HPFC-data tools/hf_migrate.py delta); a file changed on both sides is not overwritten but listed, and the run turns
+# red. While DATA_BACKEND=github it exits at once. Public log: counts, commit ids and file paths only.
+on:
+  schedule:
+    - cron: "50 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hf_forward
+  cancel-in-progress: false
+
+jobs:
+  forward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Forward
+        working-directory: data-repo
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ "$(tr -d '[:space:]' < DATA_BACKEND 2>/dev/null)" != hf ]; then echo "data backend - github: nothing to forward"; exit 0; fi
+          python3 tools/hf_migrate.py delta
