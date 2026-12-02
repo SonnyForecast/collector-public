@@ -161,7 +161,8 @@ def value_checks(stem, path, tcol, now):
         lo, hi_ = min(base), max(base)
         span = hi_ - lo
         if span > 0:
-            hi = [t for t, v in rec if v > hi_ + R.OUT_K * span or v < lo - R.OUT_K * span]
+            hi = [t for t, v in rec if (v > hi_ + R.OUT_K * span or v < lo - R.OUT_K * span)
+                  and abs(v) > R.UNIT_MIN_MEAN]      # ignore sub-50 MW noise (SI waste, 2 Dec)
             if hi:
                 out.append(("outlier", c, f"{c}: {len(hi)} values far outside the range of the {R.VALUE_BASE_D} days "
                                           f"before, first {min(hi):%Y-%m-%d %H:%M} UTC"))
