@@ -69,6 +69,9 @@ SERIES = [
     ("GFS history", "weather_fc/history_gfs/*.csv.gz", "init_utc", None, 72, None, 0),
     ("ECMWF IFS previous runs (Open-Meteo)", "weather_fc/history/*.csv.gz", "time_utc", None, 60, 2, 14),
     ("ICON previous runs (Open-Meteo)", "weather_fc/history_icon/*.csv.gz", "time_utc", None, 60, 2, 14),
+    ("fresh-run availability log", "weather_fc/availability/*.csv", "check_utc", None, 36, None, 0),
+    ("ICON-EU history (dynamical.org)", "weather_fc/history_icon_eu/*/*.csv.gz", "init_utc", None, 72, None, 0),
+    ("TSO wind/solar forecast snapshots (ENTSO-E)", "entsoe/wsfc_snapshots/*.csv.gz", "fetch_utc", None, 36, None, 0),
     ("live weather snapshots", "weather_fc/live/*/*.csv.gz", "fetched_utc", None, 36, None, 0),
     # France, rivers
     ("RTE eCO2mix load + forecast", "rte/eco2mix_load_fc.csv.gz", "ts_local", "consumption", 72, None, 0),
