@@ -61,6 +61,12 @@ jobs:
           token: ${{ secrets.HPFC_DATA_TOKEN }}
           path: data-repo
           fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
