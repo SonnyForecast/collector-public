@@ -4,6 +4,7 @@ name: Fresh weather runs and TSO forecasts (publication times, ICON-EU history)
 # ECMWF open data HRES + ENS, NOAA GFS; HEAD requests only) and the ENTSO-E day-ahead wind / solar forecasts as they
 # stand, stored with the fetch time; plus the DWD ICON-EU history from dynamical.org (CC BY 4.0) once a day.
 # Crons in UTC run just before both issues in winter (CET) and in summer (CEST): 04:40 / 05:40 and 08:05 / 09:05.
+# Schedules had not fired by 3 Dec 13:25 UTC (manual runs fine): this commit re-registers them on main.
 # Public repo: free Actions minutes; the snapshot jobs take ~2 min, the ICON-EU job up to 5 h while backfilling.
 on:
   schedule:
