@@ -11,7 +11,8 @@
 Variables: wind speed 100 m (km/h), global horizontal irradiance (W/m2, mean of the hour ending at the time),
 2 m temperature (C), cloud cover (%). Times UTC, hour of the valid time.
 
-    python collect_weather_fc.py history [--start 2024-03-01] [--end yyyy-mm-dd] [--force] [--model icon]
+    python collect_weather_fc.py history [--start 2024-03-01] [--end yyyy-mm-dd | +N | -N] [--force] [--model icon]
+           (--end default -1 = yesterday; +1 = through tomorrow, UTC)
     python collect_weather_fc.py live
     python collect_weather_fc.py --status
 Free Open-Meteo tier: non-commercial use, about 10,000 weighted calls a day; the history needs ~5,000 the first time
@@ -118,6 +119,10 @@ def history(start, end, force=False, model="ecmwf"):
         if not parts:
             print(f"budget of {BUDGET} weighted calls used; the rest next run", flush=True); break
         new = pd.concat(parts)
+        now = pd.Timestamp.now(tz="UTC").tz_localize(None)
+        for d in LEADS:                         # a lead is only final once issued: blank later valid hours (--end +1)
+            late = new.time_utc - pd.Timedelta(days=d) > now
+            new.loc[late, [f"{VARS[v]}_d{d}" for v in VARS]] = float("nan")
         new = new.dropna(how="all", subset=[c for c in new.columns if c != "time_utc"])
         df = new if old is None else pd.concat([old[old.time_utc < new.time_utc.min()], new])
         df = df.sort_values("time_utc").drop_duplicates("time_utc", keep="last")
@@ -159,7 +164,10 @@ if __name__ == "__main__":
         status()
     elif a and a[0] == "history":
         st = date.fromisoformat(a[a.index("--start") + 1]) if "--start" in a else date(2024, 3, 1)
-        en = date.fromisoformat(a[a.index("--end") + 1]) if "--end" in a else date.today() - timedelta(days=1)
+        e = a[a.index("--end") + 1] if "--end" in a else "-1"
+        # --end +1: through tomorrow (UTC) so the 07:00 Zurich run has previous_day2 for delivery day D; the hours of
+        # tomorrow carry only leads already issued (later leads stay empty) and are refetched by the next runs
+        en = date.today() + timedelta(days=int(e)) if e[:1] in "+-" else date.fromisoformat(e)
         history(st, en, "--force" in a, a[a.index("--model") + 1] if "--model" in a else "ecmwf")
     elif a and a[0] == "live":
         live()
