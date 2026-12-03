@@ -22,6 +22,7 @@ few weeks; for point-in-time model inputs use only values of D-2 and older).
     python collect_europe_fundamentals.py                    # 2021 .. current year, all zones, all parts
     python collect_europe_fundamentals.py --years 2025 2026 --zones NL BE --parts gen load
     python collect_europe_fundamentals.py --years 2023 --zones SI --parts gen --force   # repair a gap in a past year
+    python collect_europe_fundamentals.py --zone-set sdac --parts gen load price installed   # other SDAC zones
     python collect_europe_fundamentals.py --parts units --years 2021 2022 2023 2024 2025 2026 2027   # unit backfill
 """
 import argparse
@@ -44,6 +45,18 @@ ZONES = {
     "CZ": "10YCZ-CEPS-----N", "SK": "10YSK-SEPS-----K", "HU": "10YHU-MAVIR----U", "SI": "10YSI-ELES-----O",
     "ES": "10YES-REE------0", "DK_1": "10YDK-1--------W", "SE_3": "10Y1001A1001A46L", "NO_2": "10YNO-2--------T",
 }
+# Rest of SDAC (3 Dec 2026, Multizone / PriceFM threads: joint model over all SDAC zones + CH). Collected only with
+# --zone-set sdac (these zones only) or --zone-set all; the default set "core" keeps the 16 zones above unchanged.
+ZONES_SDAC_EXTRA = {
+    "BG": "10YCA-BULGARIA-R", "HR": "10YHR-HEP------M", "DK_2": "10YDK-2--------M", "EE": "10Y1001A1001A39I",
+    "FI": "10YFI-1--------U", "GR": "10YGR-HTSO-----Y", "LT": "10YLT-1001A0008Q", "LV": "10YLV-1001A00074",
+    "PT": "10YPT-REN------W", "RO": "10YRO-TEL------P",
+    "IT_CNOR": "10Y1001A1001A70O", "IT_CSUD": "10Y1001A1001A71M", "IT_SUD": "10Y1001A1001A788",
+    "IT_CALA": "10Y1001C--00096J", "IT_SICI": "10Y1001A1001A75E", "IT_SARD": "10Y1001A1001A74G",
+    "NO_1": "10YNO-1--------2", "NO_3": "10YNO-3--------J", "NO_4": "10YNO-4--------9", "NO_5": "10Y1001A1001A48H",
+    "SE_1": "10Y1001A1001A44P", "SE_2": "10Y1001A1001A45N", "SE_4": "10Y1001A1001A47J",
+}
+ZONE_SETS = {"core": ZONES, "sdac": ZONES_SDAC_EXTRA, "all": {**ZONES, **ZONES_SDAC_EXTRA}}
 PSR = {"B01": "biomass", "B02": "lignite", "B03": "coal_gas", "B04": "gas", "B05": "hard_coal", "B06": "oil",
        "B07": "oil_shale", "B08": "peat", "B09": "geothermal", "B10": "hydro_pumped", "B11": "hydro_ror",
        "B12": "hydro_reservoir", "B13": "marine", "B14": "nuclear", "B15": "other_renewable", "B16": "solar",
@@ -232,6 +245,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--years", nargs="*", type=int)
     ap.add_argument("--zones", nargs="*")
+    ap.add_argument("--zone-set", choices=list(ZONE_SETS), default="core",
+                    help="core = the 16 original zones (default); sdac = the 23 other SDAC zones; all = both")
     ap.add_argument("--parts", nargs="*", default=["gen", "load", "price", "installed", "units"])
     ap.add_argument("--force", action="store_true", help="re-fetch past years that are already stored (gap repair)")
     a = ap.parse_args()
@@ -241,7 +256,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     this = date.today().year
     years = a.years or list(range(FIRST_YEAR, this + 1))
-    zones = {z: ZONES[z] for z in (a.zones or ZONES)}
+    zset = ZONE_SETS[a.zone_set]
+    zones = {z: ZONE_SETS["all"][z] for z in (a.zones or zset)}
     for zone, eic in zones.items():
         for part in [p for p in a.parts if p not in YEARLY]:
             for y in years:

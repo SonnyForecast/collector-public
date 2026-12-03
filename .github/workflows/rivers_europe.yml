@@ -8,6 +8,7 @@ name: Rivers and European fundamentals
 #             Fails (red run) when a series has no row for 72 h (added 1 Dec 2026 after DK_1 generation stopped unseen).
 #             Since 1 Dec 2026 also part "units": ENTSO-E A71 installed capacity per production unit (>= 100 MW),
 #             data/entsoe/europe/units_<zone>.csv (supply-margin input, task 77); current and next year every run.
+#             Since 3 Dec 2026 also the 23 other SDAC zones (--zone-set all on the schedule; dispatch input zone_set).
 #   energinet — DK1 / DK2 generation from Energi Data Service (collect_energinet.py), daily; fallback for ENTSO-E DK_1
 #             generation, which stopped on 4 Nov 2026. CC BY 4.0.
 # Data are written into the private data repo; logs show counts and dates only.
@@ -19,7 +20,8 @@ on:
       parts: {description: "rivers europe (empty = schedule default)", required: false, default: ""}
       rivers_history: {description: "1 = GloFAS from 2015", required: false, default: "0"}
       years: {description: "europe: years, e.g. '2021 2022' (empty = default)", required: false, default: ""}
-      zones: {description: "europe: zones (empty = all)", required: false, default: ""}
+      zones: {description: "europe: zones (empty = all of the zone set)", required: false, default: ""}
+      zone_set: {description: "europe: core (16 zones) / sdac (23 other SDAC zones) / all (empty = schedule default: all)", required: false, default: ""}
       europe_parts: {description: "europe: collector parts, e.g. 'price' or 'units' (empty = gen load price installed units)", required: false, default: ""}
       force: {description: "europe: 1 = re-fetch past years already stored (gap repair)", required: false, default: "0"}
       energinet_start: {description: "energinet: backfill from date, e.g. 2022-01-01 (empty = last 2 months)", required: false, default: ""}
@@ -89,7 +91,8 @@ jobs:
             Y="${{ github.event.inputs.years }}"; Z="${{ github.event.inputs.zones }}"
             F=""; [ "${{ github.event.inputs.force }}" = "1" ] && F="--force"
             EP="${{ github.event.inputs.europe_parts }}"
-            python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py ${Y:+--years $Y} ${Z:+--zones $Z} ${EP:+--parts $EP} $F || rc=1
+            ZS="${{ github.event.inputs.zone_set }}"; ZS="${ZS:-all}"
+            python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set $ZS ${Y:+--years $Y} ${Z:+--zones $Z} ${EP:+--parts $EP} $F || rc=1
             commit "europe fundamentals" data/entsoe/europe || rc=1
           fi
           exit $rc
