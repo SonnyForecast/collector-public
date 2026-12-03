@@ -291,7 +291,8 @@ def main():
 YEARLY = ("installed", "units")       # yearly parts: no per-year files, no freshness check
 STALE_HOURS = 72     # realised data appear within hours; 3 days without new rows means the series has stopped
 # known source gaps with a backup elsewhere: reported as a warning, not a red run (remove when the source resumes)
-KNOWN_STALE = {"gen_DK_1": "ENTSO-E stopped publishing 4 Nov 2026; backup data/energinet (collect_energinet.py)"}
+KNOWN_STALE = {"gen_DK_1": "ENTSO-E stopped publishing 4 Nov 2026; backup data/energinet (collect_energinet.py)",
+               "gen_DK_2": "ENTSO-E stopped publishing 4 Nov 2026; backup data/energinet (collect_energinet.py)"}
 
 
 def stale_check(parts, zones, this):
