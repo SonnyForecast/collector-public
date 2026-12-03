@@ -1,0 +1,20 @@
+name: Energy-Charts SDAC zone probe
+# Which bidding zones Energy-Charts /price serves (Multizone chat). Counts and licence text only.
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [ec-zones]
+    paths: [probes/ec_zones_probe.py]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - run: python probes/ec_zones_probe.py
