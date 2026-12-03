@@ -12,7 +12,11 @@ for z in ZONES:
     out = []
     for y in (2015, 2019, 2022, 2026):
         try:
-            r = S.get(f"https://api.energy-charts.info/price?bzn={z}&start={y}-11-01&end={y}-11-03", timeout=60)
+            for k in range(6):
+                r = S.get(f"https://api.energy-charts.info/price?bzn={z}&start={y}-11-01&end={y}-11-03", timeout=60)
+                if r.status_code != 429:
+                    break
+                time.sleep(30 * (k + 1))   # rate limit: back off
             if r.status_code != 200:
                 out.append(f"{y}:HTTP{r.status_code}"); continue
             j = r.json()
@@ -21,5 +25,5 @@ for z in ZONES:
             lic = j.get("license_info", "")
         except Exception as e:
             out.append(f"{y}:{type(e).__name__}")
-        time.sleep(1.5)
+        time.sleep(8)
     print(f"{z}: {' '.join(out)} | licence: {str(locals().get('lic', ''))[:90]}")
