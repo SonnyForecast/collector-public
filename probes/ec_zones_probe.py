@@ -10,7 +10,7 @@ ZONES = ["ES", "PT", "SI", "HR", "HU", "SK", "RO", "BG", "GR", "FI", "EE", "LV",
 S = requests.Session(); S.headers["User-Agent"] = "collector-public probe"
 for z in ZONES:
     out = []
-    for y in (2015, 2019, 2022, 2026):
+    for y in (2026, 2015):
         try:
             for k in range(6):
                 r = S.get(f"https://api.energy-charts.info/price?bzn={z}&start={y}-11-01&end={y}-11-03", timeout=60)
@@ -26,4 +26,4 @@ for z in ZONES:
         except Exception as e:
             out.append(f"{y}:{type(e).__name__}")
         time.sleep(8)
-    print(f"{z}: {' '.join(out)} | licence: {str(locals().get('lic', ''))[:90]}")
+    print(f"{z}: {' '.join(out)} | licence: {str(locals().get('lic', ''))[:90]}", flush=True)
