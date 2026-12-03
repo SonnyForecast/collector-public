@@ -2,13 +2,19 @@ name: Weather forecast history (DWD ICON, Open-Meteo)
 
 # Open-Meteo: DWD ICON (icon_seamless, CC BY 4.0) by-lead history at the same points; appends. 02:13 and 14:13 UTC,
 # away from the ECMWF run, up to 45 min each (Open-Meteo free tier: 10,000 calls/day, non-commercial).
+# The 02:13 run goes through tomorrow (--end +1) so the 07:00 Zurich live run has ICON previous_day2 for day D.
 # Code: this public repo. Data: written into the private data repo (checked out with the HPFC_DATA_TOKEN secret,
 # write access to that repo only) and pushed there. Logs show counts and dates only.
 on:
   schedule:
     - cron: "13 2 * * *"
     - cron: "13 14 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      end:
+        description: "History end: yyyy-mm-dd, or +N / -N days from today UTC (empty = yesterday)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -60,7 +66,9 @@ jobs:
           }
           C=$GITHUB_WORKSPACE/collectors
           rc=0
-          python $C/collect_weather_fc.py history --model icon || rc=1
+          END="${{ github.event.inputs.end }}"
+          if [ "${{ github.event.schedule }}" = "13 2 * * *" ]; then END="+1"; fi
+          python $C/collect_weather_fc.py history --model icon ${END:+--end $END} || rc=1
           python $C/collect_weather_fc.py --status | grep -c icon || true
           commit "ICON weather history" || rc=1
           exit $rc
