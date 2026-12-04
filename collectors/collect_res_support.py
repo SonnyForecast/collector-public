@@ -22,7 +22,7 @@ Output (HPFC-data, private): data/res_support/
   fr_register.csv.gz      snapshot, filiere, technologie, size, comm_year, mw, units
   nl_sde.csv.gz           round, category, size, status, mw, projects   (columns as found; see meta)
   ch_bfe.csv.gz           asof, subcategory, plantcategory, size, comm_year, mw, units
-  meta.json               build time, sources, columns found, value counts of scheme-like columns, totals
+  meta_<parts>.json       build time, sources, columns found, value counts of scheme-like columns, totals
 
   python collect_res_support.py inspect      # reachability, columns and row counts only (logs are public)
   python collect_res_support.py build [de fr nl ch]
@@ -137,7 +137,7 @@ def de():
             if i == 3:
                 raise
             time.sleep(120 * (i + 1))
-    tables = pd.read_sql("SELECT name FROM sqlite_master WHERE type='table'", db.engine).name.tolist()
+    tables = pd.read_sql("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')", db.engine).name.tolist()
     META["columns"]["de_tables"] = tables
     out = []
     for t in techs:
@@ -394,17 +394,18 @@ def build(parts):
             META["errors"][p] = repr(e)[:300]
             print(f"{p} FAILED: {type(e).__name__}", flush=True)
             rc = 1
+    mfile = OUT / f"meta_{'_'.join(parts)}.json"           # one meta per job: parallel jobs must not conflict
     old = {}
-    if (OUT / "meta.json").exists():
+    if mfile.exists():
         try:
-            old = json.loads((OUT / "meta.json").read_text())
+            old = json.loads(mfile.read_text())
         except Exception:
             pass
     for k in ("columns", "value_counts", "totals", "errors", "sources"):
         old.setdefault(k, {}).update(META[k])
     old["built_utc"] = META["built_utc"]
     old["errors"] = {k: v for k, v in old["errors"].items() if k in META["errors"]}
-    (OUT / "meta.json").write_text(json.dumps(old, indent=1, ensure_ascii=False, default=str))
+    mfile.write_text(json.dumps(old, indent=1, ensure_ascii=False, default=str))
     return rc
 
 
