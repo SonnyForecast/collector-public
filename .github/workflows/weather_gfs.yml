@@ -12,6 +12,10 @@ on:
         description: "inspect | history"
         required: false
         default: "history"
+      points:
+        description: "core (37 points, default) | ring (NL / BE / PL / CZ / DK points, ring/points_ring.csv)"
+        required: false
+        default: "core"
 
 permissions:
   contents: read
@@ -27,6 +31,7 @@ jobs:
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       MODE: ${{ github.event.inputs.mode || 'history' }}
+      GFS_POINTS: ${{ github.event.inputs.points || 'core' }}
       DIRS: data/weather_fc/history_gfs
     steps:
       - uses: actions/checkout@v4

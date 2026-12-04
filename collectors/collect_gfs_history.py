@@ -25,6 +25,10 @@ import pandas as pd
 
 DATA_HOME = Path(os.environ.get("DATA_ROOT", Path(__file__).resolve().parent))
 POINTS = DATA_HOME / "data" / "weather_fc" / "points.csv"
+# env GFS_POINTS=ring (added 4 Dec 2026, multizone MW forecasts): the ring points of this repo (ring/points_ring.csv:
+# NL, BE, PL, CZ, DK) instead of the 37 core points; same output folder (point names do not overlap). Default: core.
+if os.environ.get("GFS_POINTS", "core") == "ring":
+    POINTS = Path(__file__).resolve().parents[1] / "ring" / "points_ring.csv"
 OUT = DATA_HOME / "data" / "weather_fc" / "history_gfs"
 URL = "https://data.dynamical.org/noaa/gfs/forecast/latest.zarr?email=spot-forecast@users.noreply.github.com"
 LEADS = np.arange(0, 73)                      # hours
