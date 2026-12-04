@@ -57,6 +57,7 @@ SERIES = [
     ("NTC CH (ENTSO-E)", "entsoe/ntc_ch_*.csv", "ts_utc", None, 96, None, 0),
     ("generation Europe (ENTSO-E)", "entsoe/europe/gen_*.csv", "ts_utc", None, 84, 6, 14),
     ("DK1 / DK2 generation (Energinet)", "energinet/prodex_*.csv", "ts_utc", None, 36, 3, 14),
+    ("DK1 / DK2 load (Energinet, backup)", "energinet/load_*.csv", "ts_utc", None, 96, 3, 14),
     ("load Europe (ENTSO-E)", "entsoe/europe/load_*.csv", "ts_utc", None, 84, 6, 14),
     ("outage messages (ENTSO-E)", "entsoe/outages_*.csv.gz", "created_utc", None, 72, None, 0),
     ("reservoirs (ENTSO-E, weekly)", "entsoe/reservoirs_*.csv", "week_start_utc", None, 35 * 24, None, 0),
@@ -103,8 +104,46 @@ KNOWN = [
 ]
 
 
+# backup sources (user choice, 4 Dec 2026): a HOLE (not staleness) in these series is a note, not a problem, when the
+# backup file has a value for every hour of it. (series name, backup glob with {year}, backup value column)
+BACKUP = {
+    "load_DK_1": ("energinet/load_DK1_{year}.csv", "actual_mw"),
+    "load_DK_2": ("energinet/load_DK2_{year}.csv", "actual_mw"),
+}
+
+
+def backup_covers(name, a, b):
+    """True if the backup of `name` has a value in every hour strictly between a and b (the hole)."""
+    bk = BACKUP.get(name)
+    if not bk:
+        return False
+    need = set()
+    t = a.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    while t < b:
+        need.add(t)
+        t += timedelta(hours=1)
+    if not need:
+        return False
+    have = set()
+    for y in sorted({x.year for x in need}):
+        f = DATA / bk[0].format(year=y)
+        if not f.exists():
+            return False
+        with open(f, encoding="utf-8") as h:
+            r = csv.DictReader(h)
+            for row in r:
+                if (row.get(bk[1]) or "").strip() not in ("", "nan"):
+                    ts = parse_ts(row["ts_utc"])
+                    if ts in need:
+                        have.add(ts)
+    return need <= have
+
+
 def known(name, a, b=None):
-    """Reason if `name` (series name) has a known source gap covering a (and b), else None."""
+    """Reason if `name` (series name) has a known source gap covering a (and b), else None. With b (a hole), a backup
+    source that has every hour of the hole also counts."""
+    if b is not None and backup_covers(name, a, b):
+        return f"hole filled by the backup {BACKUP[name][0].split('/')[0]} file"
     for n, f, t, why in KNOWN:
         if n != name:
             continue
