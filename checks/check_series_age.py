@@ -76,7 +76,7 @@ SERIES = [
     # France, rivers
     # these two files are rewritten only by rte.yml history mode (Saturdays 04:41 UTC + manual runs), not by the
     # hourly snapshots: weekly cadence + 36 h (4 Dec 2026; was 72 / 84 h, red every Tue-Fri by design)
-    ("RTE eCO2mix load + forecast", "rte/eco2mix_load_fc.csv.gz", "ts_local", "consumption", 8 * 24 + 36, None, 0),
+    ("RTE eCO2mix load + forecast", "rte/eco2mix_load_fc.csv.gz", "ts_utc", "consumption", 8 * 24 + 36, None, 0),
     ("Tempo colours (Jour Tempo)", "rte/tempo_jourtempo.csv", "date", None, 8 * 24 + 36, None, 0),
     ("GloFAS discharge", "rivers/glofas_discharge_daily.csv", "date", None, 84, None, 0),
     ("Rhine gauges (Pegelonline)", "rivers/pegelonline_w_daily.csv", "date", None, 108, None, 0),
