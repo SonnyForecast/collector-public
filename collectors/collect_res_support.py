@@ -20,7 +20,8 @@ Output (HPFC-data, private): data/res_support/
   de_mastr_stock.csv.gz   asof, tech, lage, feed, size, comm_year, dv, tender, mw, units   (asof = year end
                           2015..last year, plus the current month end; stock in operation by commissioning date)
   fr_register.csv.gz      snapshot, filiere, technologie, size, comm_year, mw, units
-  nl_sde.csv.gz           round, category, size, status, mw, projects   (columns as found; see meta)
+  nl_sde.csv.gz           round, category, realised, setup, in_use_year, term_y, mw (empty: the list has no
+                          capacity), max_subsidy_eur, projects
   ch_bfe.csv.gz           asof, subcategory, plantcategory, size, comm_year, mw, units
   meta_<parts>.json       build time, sources, columns found, value counts of scheme-like columns, totals
 
@@ -310,20 +311,28 @@ def nl():
     c_round = pick(d.columns, "Ronde", "Regeling", "Jaar", "Subsidieronde", contains=True)
     c_cat = pick(d.columns, "Categorie", "Technologie", contains=True)
     c_mw = pick(d.columns, "Vermogen (MW)", "Vermogen", "Capaciteit", "MW", contains=True)
-    c_st = pick(d.columns, "Status", "Realisatie", contains=True)
+    c_st = pick(d.columns, "Gerealiseerd", "Status", "Realisatie", contains=True)
     c_prov = pick(d.columns, "Provincie", contains=True)
     vc(d, [c for c in (c_round, c_cat, c_st) if c], "nl")
-    if c_mw is None:
-        raise ValueError(f"no capacity column in {cols[:20]}")
-    mw = pd.to_numeric(d[c_mw], errors="coerce")
+    c_eur = pick(d.columns, "Maximale subsidie [€]", "Maximale subsidie", contains=True)
+    c_yr = pick(d.columns, "Ingebruikname jaar", "Ingebruikname", contains=True)
+    c_opst = pick(d.columns, "Opstelling zon-pv", "Opstelling", contains=True)
+    c_lt = pick(d.columns, "Looptijd [jr.]", "Looptijd", contains=True)
+    mw = pd.to_numeric(d[c_mw], errors="coerce") if c_mw else pd.Series(np.nan, index=d.index)
     if c_mw and "kw" in str(c_mw).lower():
         mw = mw / 1000
     a = pd.DataFrame({"round": d[c_round].astype(str) if c_round else "na",
                       "category": d[c_cat].astype(str) if c_cat else "na",
-                      "status": d[c_st].astype(str) if c_st else "na",
-                      "size": size_class(mw * 1000), "mw": mw})
-    g = a.groupby(["round", "category", "status", "size"]).agg(mw=("mw", "sum"), projects=("mw", "size")).reset_index()
-    META["totals"]["nl"] = dict(projects=int(len(d)), mw=round(float(mw.sum()), 1), col_round=str(c_round),
+                      "realised": d[c_st].astype(str) if c_st else "na",
+                      "setup": d[c_opst].astype(str) if c_opst else "na",
+                      "in_use_year": pd.to_numeric(d[c_yr], errors="coerce").fillna(0).astype(int) if c_yr else 0,
+                      "term_y": pd.to_numeric(d[c_lt], errors="coerce").fillna(0).astype(int) if c_lt else 0,
+                      "mw": mw, "max_subsidy_eur": pd.to_numeric(d[c_eur], errors="coerce") if c_eur else np.nan})
+    a = a[a["round"].str.contains("SDE", na=False)]
+    g = a.groupby(["round", "category", "realised", "setup", "in_use_year", "term_y"], dropna=False).agg(
+        mw=("mw", "sum"), max_subsidy_eur=("max_subsidy_eur", "sum"), projects=("round", "size")).reset_index()
+    vc(d, [c for c in (c_opst, c_yr) if c], "nl_extra")
+    META["totals"]["nl"] = dict(projects=int(len(a)), mw=round(float(a.mw.sum()), 1), col_round=str(c_round),
                                 col_cat=str(c_cat), col_mw=str(c_mw), col_status=str(c_st), col_prov=str(c_prov))
     print(f"NL SDE: {META['totals']['nl']}", flush=True)
     return g
