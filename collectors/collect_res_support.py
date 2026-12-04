@@ -149,7 +149,8 @@ def de():
         META["columns"][f"de_{t}"] = cols
         want = ["EinheitMastrNummer", "Nettonennleistung", "Bruttoleistung", "Inbetriebnahmedatum",
                 "DatumEndgueltigeStilllegung", "EinheitBetriebsstatus", "FernsteuerbarkeitDv", "FernsteuerbarkeitNb",
-                "Einspeisungsart", "Lage", "Land", "EegMaStRNummer", "Batterietechnologie", "Technologie"]
+                "Einspeisungsart", "Lage", "WindAnLandOderAufSee", "Land", "EegMaStRNummer", "EegMastrNummer",
+                "Batterietechnologie", "Technologie"]
         use = [c for c in want if c in cols]
         u = pd.read_sql(f"SELECT {', '.join(use)} FROM {table}", db.engine)
         vc(u, ["FernsteuerbarkeitDv", "Einspeisungsart", "Lage", "EinheitBetriebsstatus", "Technologie",
@@ -162,7 +163,8 @@ def de():
         # EEG table: EEG commissioning date (counts for the support period) and tender award
         eeg_t = f"{t}_eeg"
         u["eeg_comm"], u["tender"] = pd.NaT, "na"
-        if eeg_t in tables and "EegMaStRNummer" in u:
+        ukey = pick(u.columns, "EegMaStRNummer", "EegMastrNummer")
+        if eeg_t in tables and ukey:
             ecols = pd.read_sql(f"SELECT * FROM {eeg_t} LIMIT 1", db.engine).columns.tolist()
             META["columns"][f"de_{eeg_t}"] = ecols
             key = pick(ecols, "EegMaStRNummer", "EegMastrNummer")
@@ -171,7 +173,7 @@ def de():
             sel = [c for c in (key, c_d, c_z) if c]
             if key:
                 e = pd.read_sql(f"SELECT {', '.join(sel)} FROM {eeg_t}", db.engine).drop_duplicates(key)
-                m = u[["EegMaStRNummer"]].merge(e, left_on="EegMaStRNummer", right_on=key, how="left")
+                m = u[[ukey]].merge(e.rename(columns={key: "_k"}), left_on=ukey, right_on="_k", how="left")
                 if c_d:
                     u["eeg_comm"] = pd.to_datetime(m[c_d].values, errors="coerce")
                 if c_z:
@@ -183,7 +185,8 @@ def de():
         comm = pd.to_datetime(u.Inbetriebnahmedatum, errors="coerce")
         eegc = pd.to_datetime(u.eeg_comm, errors="coerce")
         f = u.get("Einspeisungsart", pd.Series("", index=u.index)).astype(str).str.lower()
-        lage = u.get("Lage", pd.Series("", index=u.index)).astype(str)
+        lage = (u["WindAnLandOderAufSee"] if "WindAnLandOderAufSee" in u else
+                u.get("Lage", pd.Series("", index=u.index))).astype(str)
         d = pd.DataFrame({
             "tech": t, "kw": kw.values, "comm": comm.values,
             "end": pd.to_datetime(u.get("DatumEndgueltigeStilllegung"), errors="coerce").values,
