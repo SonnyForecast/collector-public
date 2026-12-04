@@ -35,6 +35,7 @@ jobs:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       PARTS: ${{ github.event.inputs.parts || matrix.part }}
       DIRS: data/res_support
+      HEAD_MSG: ${{ github.event.head_commit.message }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -60,6 +61,7 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$PARTS" = "de" ] && echo "$HEAD_MSG" | grep -q "\[skip-de\]"; then echo "de skipped"; exit 0; fi
           if [ "$PARTS" = "inspect" ]; then python $GITHUB_WORKSPACE/collectors/collect_res_support.py inspect; exit $?; fi
           rc=0
           python $GITHUB_WORKSPACE/collectors/collect_res_support.py build $PARTS || rc=$?

@@ -294,26 +294,27 @@ def nl():
     xl = pd.ExcelFile(io.BytesIO(raw))
     META["columns"]["nl_sheets"] = xl.sheet_names
     best = None
+    keys = ("vermogen", "capaciteit", " mw", "(mw)", "categorie", "regeling", "ronde", "techn", "productie")
     for sh in xl.sheet_names:
-        d0 = pd.read_excel(xl, sh, header=None, nrows=30)
-        for i in range(len(d0)):
-            row = " ".join(map(str, d0.iloc[i].tolist())).lower()
-            if ("vermogen" in row or "mw" in row) and ("categorie" in row or "ronde" in row or "regeling" in row):
-                d = pd.read_excel(xl, sh, header=i)
-                if best is None or len(d) > len(best):
-                    best = d
-                break
-    if best is None:
-        raise ValueError("no project table found")
+        d0 = pd.read_excel(xl, sh, header=None, nrows=40)
+        META["value_counts"][f"nl_head_{sh}"] = d0.head(8).astype(str).values.tolist()
+        nstr = d0.apply(lambda r: sum(isinstance(v, str) for v in r), axis=1)
+        hit = [i for i in range(len(d0)) if nstr[i] >= 3 and any(k in " ".join(map(str, d0.iloc[i].tolist())).lower() for k in keys)]
+        i = hit[0] if hit else int(nstr.idxmax())
+        d = pd.read_excel(xl, sh, header=i)
+        if best is None or len(d) > len(best):
+            best = d
     d = best
     cols = [str(c) for c in d.columns]
     META["columns"]["nl"] = cols
     c_round = pick(d.columns, "Ronde", "Regeling", "Jaar", "Subsidieronde", contains=True)
     c_cat = pick(d.columns, "Categorie", "Technologie", contains=True)
-    c_mw = pick(d.columns, "Vermogen (MW)", "Vermogen", "MW", contains=True)
+    c_mw = pick(d.columns, "Vermogen (MW)", "Vermogen", "Capaciteit", "MW", contains=True)
     c_st = pick(d.columns, "Status", "Realisatie", contains=True)
     c_prov = pick(d.columns, "Provincie", contains=True)
     vc(d, [c for c in (c_round, c_cat, c_st) if c], "nl")
+    if c_mw is None:
+        raise ValueError(f"no capacity column in {cols[:20]}")
     mw = pd.to_numeric(d[c_mw], errors="coerce")
     if c_mw and "kw" in str(c_mw).lower():
         mw = mw / 1000
