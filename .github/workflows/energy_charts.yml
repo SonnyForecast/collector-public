@@ -2,19 +2,25 @@ name: Energy-Charts futures and generation, World Bank gas, EUA auctions, ENTSO-
 
 # Energy-Charts price futures, spot, BFE reservoirs; World Bank gas, EUA auction results, ECB EUR/USD; ENTSO-E actual
 # load and day-ahead load forecasts (secret ENTSOE_TOKEN); Energy-Charts hourly generation and installed capacity.
-# Saturdays 05:27 UTC.
+# Saturdays 05:27 UTC. Input parts=load (4 Dec 2026): only the ENTSO-E load fetch (CH + neighbours + ring), dispatched by
+# Modal prep_cron at 05:15 Zurich so actual load of D-2 is in HPFC-data before the 07:00 run's 06:13 bundle.
 # Code: this public repo. Data: written into the private data repo (checked out with the HPFC_DATA_TOKEN secret,
 # write access to that repo only) and pushed there. Logs show counts and dates only.
 on:
   schedule:
     - cron: "27 5 * * 6"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "empty = everything; load = ENTSO-E load only (fast, for the 07:00 run)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: energy_charts
+  group: energy_charts${{ github.event.inputs.parts == 'load' && '-load' || '' }}   # a load-only run never waits behind a full one
   cancel-in-progress: false
 
 jobs:
@@ -25,6 +31,7 @@ jobs:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
       DIRS: data/energy_charts data/bfe data/fuels data/entsoe
+      PARTS: ${{ github.event.inputs.parts }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -60,6 +67,12 @@ jobs:
           }
           C=$GITHUB_WORKSPACE/collectors
           rc=0
+          if [ "$PARTS" = "load" ]; then
+            python $C/collect_entsoe_load.py || rc=1
+            python $C/collect_entsoe_load.py --ring || rc=1
+            commit "entsoe load" || rc=1
+            exit $rc
+          fi
           python $C/collect_energy_charts.py || rc=1
           python $C/collect_fuels.py || rc=1
           python $C/collect_entsoe_load.py || rc=1
