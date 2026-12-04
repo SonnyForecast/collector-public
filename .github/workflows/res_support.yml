@@ -20,17 +20,20 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: res_support
-  cancel-in-progress: false
-
 jobs:
   collect:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["fr nl ch", "de"]
+    concurrency:
+      group: res_support-${{ matrix.part }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
-      PARTS: ${{ github.event.inputs.parts || 'fr nl ch de' }}
+      PARTS: ${{ github.event.inputs.parts || matrix.part }}
       DIRS: data/res_support
     steps:
       - uses: actions/checkout@v4

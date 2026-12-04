@@ -111,7 +111,8 @@ def stock(u, keys, dates):
     rows = []
     for d in dates:
         a = u[(u.comm.isna() | (u.comm <= d)) & (u.end.isna() | (u.end > d))]
-        g = a.groupby(keys, dropna=False).agg(mw=("kw", lambda x: x.sum() / 1000), units=("kw", "size")).reset_index()
+        g = a.groupby(keys, dropna=False, observed=True).agg(mw=("kw", "sum"), units=("kw", "size")).reset_index()
+        g["mw"] = g.mw / 1000
         g.insert(0, "asof", d.strftime("%Y-%m-%d"))
         rows.append(g[g.units > 0])
     return pd.concat(rows)
@@ -251,7 +252,8 @@ def fr_agg(d, snap):
                       "comm_year": dt.dt.year.fillna(0).astype(int), "kw": kw, "n": n})
     a = a[a.kw.notna() & (a.kw > 0)]
     g = a.groupby(["filiere", "technologie", "regime", "aggregated", "size", "comm_year"]).agg(
-        mw=("kw", lambda x: x.sum() / 1000), units=("n", "sum")).reset_index()
+        mw=("kw", "sum"), units=("n", "sum")).reset_index()
+    g["mw"] = g.mw / 1000
     g.insert(0, "snapshot", snap)
     META["totals"][f"fr_{snap}"] = {k: round(float(v), 1) for k, v in g.groupby("filiere").mw.sum().items()}
     print(f"FR {snap}: rows {len(d)}, MW by filiere {META['totals'][f'fr_{snap}']}", flush=True)
