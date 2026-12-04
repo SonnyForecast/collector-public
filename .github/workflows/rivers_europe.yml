@@ -85,7 +85,7 @@ jobs:
           if echo "$PARTS" | grep -qw energinet; then
             S="${{ github.event.inputs.energinet_start }}"
             python $GITHUB_WORKSPACE/collectors/collect_energinet.py ${S:+--start $S} || rc=1
-            python $GITHUB_WORKSPACE/collectors/collect_energinet.py --load ${S:+--start $S} || rc=1   # DK load backup (4 Dec 2026)
+            # DK load backup (--load) off since 4 Dec 2026: Energinet ElectricityBalanceNonv ends 6 Jan 2026
             commit "energinet" data/energinet || rc=1
           fi
           if echo "$PARTS" | grep -qw europe; then

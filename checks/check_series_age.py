@@ -57,7 +57,6 @@ SERIES = [
     ("NTC CH (ENTSO-E)", "entsoe/ntc_ch_*.csv", "ts_utc", None, 96, None, 0),
     ("generation Europe (ENTSO-E)", "entsoe/europe/gen_*.csv", "ts_utc", None, 84, 6, 14),
     ("DK1 / DK2 generation (Energinet)", "energinet/prodex_*.csv", "ts_utc", None, 36, 3, 14),
-    ("DK1 / DK2 load (Energinet, backup)", "energinet/load_*.csv", "ts_utc", None, 96, 3, 14),
     ("load Europe (ENTSO-E)", "entsoe/europe/load_*.csv", "ts_utc", None, 84, 6, 14),
     ("outage messages (ENTSO-E)", "entsoe/outages_*.csv.gz", "created_utc", None, 72, None, 0),
     ("reservoirs (ENTSO-E, weekly)", "entsoe/reservoirs_*.csv", "week_start_utc", None, 35 * 24, None, 0),
