@@ -1,5 +1,9 @@
 """Rules for the automated data-quality job (checks/dq_check.py, workflow data_quality.yml).
 
+Units and resolution (user, 4 Dec 2026): collectors check the units ENTSO-E declares (MW power, EUR/MWh) before
+storing (entsoe_api.check_units); the daily check flags a change of time step (15 / 30 / 60 min) and isolated
+x2 / x4 jumps (sub-hourly values summed instead of averaged, energy stored as power).
+
 Fix rule decided by the user on 2 Dec 2026 ("safe fixes only, flag the rest"):
 - Auto-fix only safe, reversible cases: re-fetch missing or late data from the original source (which also takes up
   official source revisions) and re-run a collector after a timeout or failed window.
@@ -33,6 +37,9 @@ UNIT_RATIO = 200.0                         # mean of the recent days vs the base
 ZONE_SHARE = 0.005                         # ignore values / columns below 0.5 % of the zone size
 FLAT_RUN = 48                              # identical non-zero values in a row (stuck feed)
 NEG_OK = re.compile(r"cons|pump|storage|battery|flow|net|import|export|cross|trad|>|balance|load", re.I)   # columns that may be negative
+SPIKE_LO, SPIKE_HI = 1.8, 5.0             # isolated jump vs the median of the 6 hours before (x2 = 30-min, x4 = 15-min)
+SPIKE_COLS = re.compile(r"actual_mw|forecast_mw|^load|consumption|nuclear", re.I)   # smooth series only (pumped
+                                           # storage, solar, wind ramps are real)
 PRICE_COL = re.compile(r"price|eur_mwh", re.I)
 
 # Series -> collector-public workflow and inputs that re-fetch it. `{zone}` / `{year}` are filled from the file
@@ -65,6 +72,8 @@ EUROPE_PART = {"gen": "gen", "load": "load", "price": "price"}
 # Flags the user has reviewed and accepted (problem id prefix, reason, date). They are reported as notes, not again
 # as problems. Added only on the user's choice.
 ACCEPTED = [
+    ("outlier:entsoe/europe/gen_SE_1.csv", "SE_1 'other' ~94 MW since 1 Dec, same at the source (ENTSO-E copy)",
+     "2026-12-04, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
@@ -114,6 +123,12 @@ OPTIONS = {
                                 "by workflow, only with your OK."),
         ("Deduplicate on read", "Leave the files; every reader keeps the last row per timestamp."),
         ("Accept as real", "Stop flagging (e.g. the source publishes revisions as extra rows on purpose)."),
+    ],
+    "resolution": [
+        ("* Fix the collector", "Make it average sub-hourly values into hourly power (MW), keep only complete hours, "
+                                "and re-fetch the affected window."),
+        ("Rule in readers", "Readers drop the affected rows (stored history unchanged)."),
+        ("Accept as real", "The source really changed its resolution or the jump is genuine."),
     ],
     "misaligned": [
         ("* Fix the collector", "Timestamps off the 15-min grid point to a time-zone or parsing bug; repair and "

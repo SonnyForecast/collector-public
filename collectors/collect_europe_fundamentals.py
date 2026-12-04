@@ -138,11 +138,13 @@ def collect(token, part, zone, eic, y):
         params.update(periodStart=ymdhm(q0), periodEnd=ymdhm(q1))
         try:
             raw = entsoe_api.fetch(token, params)
+            entsoe_api.check_units(raw, entsoe_api.PRICE_EUR if part == "price" else entsoe_api.POWER,
+                                   f"{part} {zone} {q0.date()}")      # raises: the quarter is not stored
             if part == "gen":
                 df = parse_by_type(raw)
                 df = df.resample("1h").mean() if len(df) else df
             elif part == "load":
-                s = entsoe_api.parse_series(raw); df = s.to_frame("actual_mw") if len(s) else pd.DataFrame()
+                s = entsoe_api.parse_series(raw, complete_hours=True); df = s.to_frame("actual_mw") if len(s) else pd.DataFrame()
             else:
                 s = parse_price(raw); df = s.to_frame("eur_mwh") if len(s) else pd.DataFrame()
             if len(df):
