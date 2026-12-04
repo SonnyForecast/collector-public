@@ -3,6 +3,9 @@
 fetch()        GET with retries (429, 5xx, 599 gateway timeouts); returns bytes, or None for "no matching data".
                Zip answers (outage documents) are returned as a list of XML byte strings.
 parse_series() TimeSeries/Period/Point documents (load, flows, capacities) -> hourly pd.Series (UTC, interval start).
+check_units()  the units a document declares (quantity_Measure_Unit / price_Measure_Unit / currency_Unit) against the
+               expected ones; raises on a mismatch so no value in a wrong unit is stored (user rule, 4 Dec 2026:
+               check units such as kW vs kWh / MW vs MWh when fetching).
 """
 import io
 import re
@@ -67,7 +70,36 @@ def children(el, name):
     return [x for x in el if local(x.tag) == name]
 
 
-def parse_series(xml_bytes) -> pd.Series:
+UNIT_TAGS = ("quantity_Measure_Unit.name", "price_Measure_Unit.name", "currency_Unit.name")
+POWER = {"quantity_Measure_Unit.name": {"MAW"}}                 # MW (mean power), not MWh / kW
+PRICE_EUR = {"price_Measure_Unit.name": {"MWH"}, "currency_Unit.name": {"EUR"}}
+
+
+def declared_units(xml_bytes):
+    """{unit tag: set of values} declared in a document (one entry per TimeSeries)."""
+    out = {}
+    if not xml_bytes:
+        return out
+    for x in ET.fromstring(xml_bytes).iter():
+        name = local(x.tag)
+        if name in UNIT_TAGS and x.text:
+            out.setdefault(name, set()).add(x.text.strip())
+    return out
+
+
+def check_units(xml_bytes, expect, what=""):
+    """Raise ValueError if the document declares a unit outside `expect` ({tag: allowed set}). A tag the document
+    does not declare is not an error (older documents)."""
+    for tag, got in declared_units(xml_bytes).items():
+        ok = expect.get(tag)
+        if ok is not None and not got <= ok:
+            raise ValueError(f"unexpected unit {tag}={sorted(got)} (expected {sorted(ok)}) {what}")
+
+
+def parse_series(xml_bytes, complete_hours=False) -> pd.Series:
+    """Hourly means of an A65-style document. complete_hours=True drops hours with fewer points than the resolution
+    implies (e.g. 1 of 4 quarters): the newest hour of a fetch can be incomplete and was stored 3-4x too high for
+    SE_1 / SE_2 load on 3 Dec 2026 (data-quality job). Default False keeps the old output."""
     if not xml_bytes:
         return pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
     root = ET.fromstring(xml_bytes)
@@ -82,4 +114,11 @@ def parse_series(xml_bytes) -> pd.Series:
                 q = find(p, "quantity")
                 vals[t] = float(q.text)
     s = pd.Series(vals, dtype=float).sort_index()
-    return s.resample("1h").mean() if len(s) else s
+    if not len(s):
+        return s
+    if complete_hours:
+        step_min = int(s.index.to_series().diff().min().total_seconds() // 60) if len(s) > 1 else 60
+        need = max(1, 60 // max(step_min, 1))
+        n = s.resample("1h").count()
+        return s.resample("1h").mean()[n >= need]
+    return s.resample("1h").mean()

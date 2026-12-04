@@ -133,6 +133,21 @@ def value_checks(stem, path, tcol, now):
     if off:
         out.append(("misaligned", min(off).strftime("%Y-%m-%d"),
                     f"{len(off)} timestamps off the 15-min grid since {min(off):%Y-%m-%d %H:%M} UTC"))
+    # time resolution (user rule, 4 Dec 2026): the step between stored rows must not change (15 / 30 / 60 min)
+    def step_mode(ts):
+        d = [int((b - a).total_seconds() // 60) for a, b in zip(ts, ts[1:]) if b > a]
+        return max(set(d), key=d.count) if d else None
+    all_ts = sorted(set(t for t, _ in rows))
+    base_ts, rec_ts = [t for t in all_ts if t < rec0], [t for t in all_ts if t >= rec0]
+    sb, sr = step_mode(base_ts), step_mode(rec_ts)
+    if sb and sr and sb != sr:
+        out.append(("resolution", f"step:{sr}", f"rows every {sr} min in the last {R.VALUE_RECENT_D} days, every "
+                                                f"{sb} min before (15-min / 30-min / hourly mix-up?)"))
+    elif sb:
+        odd = [b for a, b in zip(rec_ts, rec_ts[1:]) if 0 < (b - a).total_seconds() / 60 < sb]
+        if odd:
+            out.append(("resolution", f"mixed:{sb}", f"{len(odd)} rows closer than the usual {sb}-min step since "
+                                                     f"{min(odd):%Y-%m-%d %H:%M} UTC"))
     vol = [c for c in cols if not (R.PRICE_COL.search(c) or c == "price")]
     zone = sum(statistics.fmean(abs(d[c]) for t, d in rows if t < rec0 and d.get(c) is not None)
                for c in vol if any(t < rec0 and d.get(c) is not None for t, d in rows))
@@ -170,6 +185,26 @@ def value_checks(stem, path, tcol, now):
             if hi:
                 out.append(("outlier", c, f"{c}: {len(hi)} values far outside the range of the {R.VALUE_BASE_D} days "
                                           f"before, first {min(hi):%Y-%m-%d %H:%M} UTC"))
+        # isolated jump of ~2x (30-min) / ~4x (15-min) over the hours before: sub-hourly values summed instead of
+        # averaged, or energy stored as power (SE_1 / SE_2 load, 3 Dec 2026)
+        if R.SPIKE_COLS.search(c):
+            seq = [(t, d.get(c)) for t, d in rows if d.get(c) is not None]
+            idx = {t: i for i, (t, _) in enumerate(seq)}
+            jumps = []
+            for t, v in rec:
+                i = idx[t]
+                prev = [x for _, x in seq[max(0, i - 6):i]]
+                if len(prev) < 3:
+                    continue
+                ref = statistics.median(prev)
+                nxt = seq[i + 1][1] if i + 1 < len(seq) else None
+                if ref > floor and R.SPIKE_LO <= v / ref <= R.SPIKE_HI and (nxt is None or nxt < v / R.SPIKE_LO):
+                    jumps.append((t, v / ref))
+            if jumps:
+                t0, r0 = jumps[0]
+                out.append(("resolution", f"spike:{c}", f"{c}: {len(jumps)} isolated hour(s) {r0:.1f}x the hours "
+                                                        f"before, first {t0:%Y-%m-%d %H:%M} UTC (quarter-hours summed "
+                                                        f"instead of averaged, or energy stored as power?)"))
         if longest_run(vals) >= R.FLAT_RUN and longest_run(base) < R.FLAT_RUN:
             out.append(("flat", c, f"{c}: the same value repeated {longest_run(vals)} times in a row in the last "
                                    f"{R.VALUE_RECENT_D} days (frozen feed?)"))
@@ -298,8 +333,27 @@ def plan(items, state, now, info):
     return todo, log
 
 
+def merge_by_workflow(todo):
+    """One dispatch per workflow per run: GitHub keeps only one pending run per concurrency group and cancels the
+    rest (4 Dec 2026: rivers_europe.yml dispatched 3 times in one run). Inputs of the same key are joined into a
+    space-separated list (every collector input used in FIXES accepts lists: zones, years, parts, europe_parts, sets);
+    the re-fetch may cover a little more than needed (zones x parts), never less."""
+    merged = {}
+    for (wf, inp), pids in todo.items():
+        m = merged.setdefault(wf, ({}, []))
+        for k, v in json.loads(inp).items():
+            vals = m[0].setdefault(k, [])
+            for x in str(v).split():
+                if x not in vals:
+                    vals.append(x)
+        m[1].extend(pids)
+    return {(wf, json.dumps({k: " ".join(v) for k, v in d.items()}, sort_keys=True)): pids
+            for wf, (d, pids) in merged.items()}
+
+
 def run_fixes(todo, items, state, now, do_fix):
     log, n = [], 0
+    todo = merge_by_workflow(todo)
     for (wf, inp), pids in sorted(todo.items()):
         inputs = json.loads(inp)
         if n >= R.MAX_DISPATCH_PER_RUN:
@@ -348,7 +402,7 @@ def write_outputs(out, now, items, notes, info, state, log):
               "notes": notes}
     (out / "dq_report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     blocked = {it["series"] for it in items.values() if it["kind"] in
-               ("stale", "unreadable", "bounds", "unit_shift", "misaligned")}
+               ("stale", "unreadable", "bounds", "unit_shift", "misaligned", "resolution")}
     status = {"generated_utc": iso(now),
               "series": {s: {"status": "blocked" if s in blocked else "ok", **v} for s, v in sorted(info.items())}}
     (out / "dq_status.json").write_text(json.dumps(status, indent=1) + "\n", encoding="utf-8")
