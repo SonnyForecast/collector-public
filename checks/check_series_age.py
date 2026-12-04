@@ -83,6 +83,7 @@ SERIES = [
 # A stale series or a hole inside [from, to] is reported as a note, not a problem. Remove an entry when it is resolved.
 KNOWN = [
     ("gen_DK_1", "2026-11-04", None, "ENTSO-E stopped publishing DK_1 generation; backup data/energinet/prodex_DK1"),
+    ("gen_DK_2", "2026-11-04", None, "ENTSO-E stopped publishing DK_2 generation (4 Nov 07:45 UTC, same as DK_1; user 4 Dec); backup data/energinet/prodex_DK2"),
     ("price_FR", "2026-11-20", "2026-11-22", "21 Nov empty at the source (Energy-Charts and ENTSO-E)"),
     ("price_NL", "2026-11-20", "2026-11-22", "21 Nov empty at the source"),
     ("price_HU", "2026-11-20", "2026-11-22", "21 Nov empty at the source"),
