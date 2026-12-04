@@ -1,0 +1,82 @@
+name: Hugging Face data migration (runs here on free public minutes)
+
+# Runs HPFC-data tools/hf_migrate.py (dry run, cut-over, delta, verify, rollback of the move of HPFC-data's data to the
+# PRIVATE Hugging Face dataset SonnyCrockettWeather/hpfc-data) here instead of in the private repo, whose December
+# Actions minutes are short (Dec 2026). Start: a commit to HPFC-data migration/request.txt whose first line is the mode,
+# as before; this job checks every 10 min and runs a request whose content is new (HPFC-data migration/done.txt holds
+# the last handled one, with its result). The data goes from the GitHub checkout straight to Hugging Face; no data is
+# stored here. Public log: counts, sizes, timings, commit ids and file paths only (as the script prints them).
+on:
+  schedule:
+    - cron: "3-59/10 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hf-migration
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Read the request (two small files only)
+        uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: req
+          fetch-depth: 1
+          sparse-checkout: |
+            migration
+            .github/workflows/hf_migrate.yml
+          sparse-checkout-cone-mode: false
+      - name: New request?
+        id: m
+        working-directory: req
+        run: |
+          if grep -q 'migration/request.txt' .github/workflows/hf_migrate.yml; then
+            echo "HPFC-data still starts its own migration runs - nothing to do here"; exit 0; fi
+          [ -f migration/request.txt ] || { echo "no request file"; exit 0; }
+          id=$(git hash-object migration/request.txt)
+          if [ "$(head -1 migration/done.txt 2>/dev/null | tr -d '[:space:]')" = "$id" ]; then echo "no new request"; exit 0; fi
+          mode=$(head -1 migration/request.txt | tr -d '[:space:]')
+          case "$mode" in dryrun|cutover|delta|verify|rollback|none) ;; *) echo "::warning::unknown mode - recorded as invalid"; mode=none;; esac
+          echo "id=$id" >> "$GITHUB_OUTPUT"; echo "mode=$mode" >> "$GITHUB_OUTPUT"; echo "new request: $mode"
+      - name: Check out HPFC-data with the data
+        if: steps.m.outputs.mode != '' && steps.m.outputs.mode != 'none'
+        uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          ref: main
+          fetch-depth: 1
+      - name: Run
+        id: run
+        if: steps.m.outputs.mode != '' && steps.m.outputs.mode != 'none'
+        working-directory: data-repo
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          git lfs version
+          python3 tools/hf_migrate.py "${{ steps.m.outputs.mode }}"
+      - name: Record the result (HPFC-data migration/done.txt)
+        if: always() && steps.m.outputs.id != ''
+        working-directory: req
+        run: |
+          git config user.name hpfc-data-migration
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          res="${{ steps.run.outcome }}"; [ "${{ steps.m.outputs.mode }}" = none ] && res=skipped
+          for i in 1 2 3 4 5 6; do
+            git fetch -q --depth 1 origin main && git reset -q --hard origin/main
+            printf '%s\n%s %s %s run %s\n' "${{ steps.m.outputs.id }}" "${{ steps.m.outputs.mode }}" "$res" \
+              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${{ github.run_id }}" > migration/done.txt
+            git add migration/done.txt && git commit -qm "Migration request handled: ${{ steps.m.outputs.mode }} $res" \
+              && git push -q origin HEAD:main && { echo "recorded: $res"; exit 0; }
+            sleep $((i * 10))
+          done
+          echo "::error::could not record the result"; exit 1
