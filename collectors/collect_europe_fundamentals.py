@@ -80,12 +80,8 @@ def parse_by_type(xml_bytes) -> pd.DataFrame:
             name += "_cons"
         vals = {}
         for per in entsoe_api.children(ts, "Period"):
-            start = pd.Timestamp(entsoe_api.find(per, "start").text)
-            res = entsoe_api.find(per, "resolution").text
-            step = pd.Timedelta(days=365) if res == "P1Y" else pd.Timedelta(minutes=int(res[2:-1]))
-            for p in entsoe_api.children(per, "Point"):
-                t = start + (int(entsoe_api.find(p, "position").text) - 1) * step
-                vals[t] = float(entsoe_api.find(p, "quantity").text)
+            for t, v in entsoe_api.period_points(ts, per):      # A03 runs of equal values filled (4 Dec 2026)
+                vals[t] = v
         s = pd.Series(vals, dtype=float)
         cols[name] = s if name not in cols else pd.concat([cols[name], s])
     df = pd.DataFrame({k: v[~v.index.duplicated(keep="last")] for k, v in cols.items()}).sort_index()

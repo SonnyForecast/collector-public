@@ -70,6 +70,31 @@ def children(el, name):
     return [x for x in el if local(x.tag) == name]
 
 
+def period_points(ts, per, value_tag="quantity"):
+    """[(timestamp, value)] of one Period. Curve type A03 ("variable sized block"): a position without a Point repeats
+    the previous value up to the next Point, so runs of equal values are not lost. Fixed 4 Dec 2026:
+    PL load forecast 22 Nov 2026 16-18 UTC (constant at the source) was stored as missing hours. Other curve types:
+    the Points as listed."""
+    start = pd.Timestamp(find(per, "start").text)
+    res = find(per, "resolution").text
+    step = pd.Timedelta(days=365) if res == "P1Y" else pd.Timedelta(minutes=int(res[2:-1]))
+    pts = {int(find(p, "position").text): float(find(p, value_tag).text)
+           for p in children(per, "Point")}
+    ct = find(ts, "curveType")
+    end_el = find(per, "end")
+    if ct is None or ct.text != "A03" or end_el is None or not pts or res == "P1Y":
+        return [(start + (i - 1) * step, v) for i, v in sorted(pts.items())]
+    # fill between Points only: after the last Point the period end may lie beyond what is published so far (newest
+    # realised data), so a trailing run is left as before rather than extended into unpublished hours
+    n = min(int((pd.Timestamp(end_el.text) - start) / step), max(pts))
+    out, last = [], None
+    for i in range(1, n + 1):
+        last = pts.get(i, last)
+        if last is not None:
+            out.append((start + (i - 1) * step, last))
+    return out
+
+
 UNIT_TAGS = ("quantity_Measure_Unit.name", "price_Measure_Unit.name", "currency_Unit.name")
 POWER = {"quantity_Measure_Unit.name": {"MAW"}}                 # MW (mean power), not MWh / kW
 PRICE_EUR = {"price_Measure_Unit.name": {"MWH"}, "currency_Unit.name": {"EUR"}}
@@ -105,14 +130,9 @@ def parse_series(xml_bytes, complete_hours=False) -> pd.Series:
     root = ET.fromstring(xml_bytes)
     vals = {}
     for ts in children(root, "TimeSeries"):
-        for per in children(ts, "Period"):
-            start = pd.Timestamp(find(per, "start").text)
-            res = find(per, "resolution").text                    # PT15M / PT30M / PT60M
-            step = pd.Timedelta(minutes=int(res[2:-1]))
-            for p in children(per, "Point"):
-                t = start + (int(find(p, "position").text) - 1) * step
-                q = find(p, "quantity")
-                vals[t] = float(q.text)
+        for per in children(ts, "Period"):                         # PT15M / PT30M / PT60M
+            for t, v in period_points(ts, per):
+                vals[t] = v
     s = pd.Series(vals, dtype=float).sort_index()
     if not len(s):
         return s
