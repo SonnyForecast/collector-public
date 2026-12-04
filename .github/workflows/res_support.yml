@@ -1,0 +1,75 @@
+name: RES support fleets (plant registers by scheme attributes and vintage, DE / FR / NL / CH)
+
+# Fleets by the attributes that set their support scheme and negative-price behaviour (size, commissioning year,
+# direct-marketer remote control, tender award, feed-in type), from open registers: MaStR (DE), ODRÉ / data.gouv
+# register snapshots (FR), RVO SDE project list (NL), BFE plant list (CH). collectors/collect_res_support.py ->
+# HPFC-data data/res_support/ (< 5 MB). Raw downloads stay on the runner. Monthly, 5th at 04:23 UTC.
+on:
+  schedule:
+    - cron: "23 4 5 * *"
+  push:
+    branches: [res-support]
+    paths: [collectors/collect_res_support.py, .github/workflows/res_support.yml]
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "space-separated subset of: fr nl ch de (or 'inspect')"
+        required: false
+        default: "fr nl ch de"
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["fr nl ch", "de"]
+    concurrency:
+      group: res_support-${{ matrix.part }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      PARTS: ${{ github.event.inputs.parts || matrix.part }}
+      DIRS: data/res_support
+      HEAD_MSG: ${{ github.event.head_commit.message }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "open-mastr>=1.1" pandas requests openpyxl
+      - name: Free disk space for the MaStR export
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; df -h / | tail -1
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ "$PARTS" = "de" ] && echo "$HEAD_MSG" | grep -q "\[skip-de\]"; then echo "de skipped"; exit 0; fi
+          if [ "$PARTS" = "inspect" ]; then python $GITHUB_WORKSPACE/collectors/collect_res_support.py inspect; exit $?; fi
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_res_support.py build $PARTS || rc=$?
+          [ -e "$DIRS" ] && git add $DIRS
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "res support fleets $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep 15
+          done
+          echo "::error::could not push"; exit 1
