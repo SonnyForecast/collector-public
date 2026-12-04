@@ -95,6 +95,11 @@ KNOWN = [
     ("FR", "2026-11-20", "2026-11-22", "21 Nov empty at the source (Energy-Charts)"),
     ("NL", "2026-11-20", "2026-11-22", "21 Nov empty at the source (Energy-Charts)"),
     ("gen_IT_NORTH", "2026-11-19", "2026-11-20", "19 Nov 10–22 UTC empty at the source"),
+    ("price_GR", "2026-11-20", "2026-11-22", "21 Nov empty at the source (ENTSO-E copy checked 4 Dec)"),
+    ("price_HR", "2026-11-20", "2026-11-22", "21 Nov empty at the source (ENTSO-E copy checked 4 Dec)"),
+    ("price_RO", "2026-11-20", "2026-11-22", "21 Nov empty at the source (ENTSO-E copy checked 4 Dec)"),
+    ("load_DK_1", "2026-12-02", "2026-12-02", "actual load 2 Dec 19-21 UTC empty at the source (ENTSO-E copy checked 4 Dec)"),
+    ("load_DK_2", "2026-12-02", "2026-12-02", "actual load 2 Dec 19-21 UTC empty at the source (ENTSO-E copy checked 4 Dec)"),
 ]
 
 
