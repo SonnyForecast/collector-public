@@ -4,6 +4,10 @@ Units and resolution (user, 4 Dec 2026): collectors check the units ENTSO-E decl
 storing (entsoe_api.check_units); the daily check flags a change of time step (15 / 30 / 60 min) and isolated
 x2 / x4 jumps (sub-hourly values summed instead of averaged, energy stored as power).
 
+Time zones (user, 4 Dec 2026): every series is stored in UTC; the daily check flags non-UTC offsets, wrong row counts
+on DST days, hour shifts (solar timing, lag against a second copy) and price holes off the CET delivery day
+(checks/dq_time.py).
+
 Fix rule decided by the user on 2 Dec 2026 ("safe fixes only, flag the rest"):
 - Auto-fix only safe, reversible cases: re-fetch missing or late data from the original source (which also takes up
   official source revisions) and re-run a collector after a timeout or failed window.
@@ -137,6 +141,13 @@ OPTIONS = {
                                                "window and let readers use the forecast or another source there."),
         ("Re-fetch the window", "If the independent copy differs, re-fetch from the source and compare again."),
         ("Accept as real", "The load really differed from the forecast (e.g. an outage or a holiday)."),
+    ],
+    "timezone": [
+        ("* Fix the collector", "Convert to UTC at collection (or read the source's UTC field) and re-fetch the "
+                                "affected window."),
+        ("Rule in readers", "Readers shift or drop the affected rows (stored history unchanged)."),
+        ("Accept as the source's timing", "The source itself publishes it this way (checked against an independent "
+                                          "copy); listed as known, readers decide."),
     ],
     "misaligned": [
         ("* Fix the collector", "Timestamps off the 15-min grid point to a time-zone or parsing bug; repair and "

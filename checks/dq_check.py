@@ -3,7 +3,8 @@
 
 Builds on check_series_age.py (same series list, limits and known source gaps) and adds:
 1. value checks on hourly series: prices outside the SDAC limits, robust outliers in volumes, unit shifts, frozen
-   feeds, duplicate timestamps, timestamps off the 15-min grid (newest data only: the last 7 days);
+   feeds, duplicate timestamps, timestamps off the 15-min grid (newest data only: the last 7 days); time zones
+   (dq_time.py: UTC offsets, DST days, hour shifts against solar noon and a second copy, SDAC delivery days);
 2. safe fixes (rule decided by the user, 2 Dec 2026; see dq_rules.py): a stale series or a short hole whose collector
    is known gets that collector's workflow re-run (re-fetch from the original source), at most MAX_ATTEMPTS times;
    nothing in stored history is ever changed by this job;
@@ -31,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_series_age as sa  # noqa: E402
 import dq_rules as R  # noqa: E402
+import dq_time  # noqa: E402
 
 UTC = timezone.utc
 REPO = os.environ.get("COLLECTOR_REPO", "SonnyForecast/collector-public")
@@ -230,6 +232,9 @@ def value_checks(stem, path, tcol, now):
         if longest_run(vals) >= R.FLAT_RUN and longest_run(base) < R.FLAT_RUN:
             out.append(("flat", c, f"{c}: the same value repeated {longest_run(vals)} times in a row in the last "
                                    f"{R.VALUE_RECENT_D} days (frozen feed?)"))
+    # time zones (user, 4 Dec 2026): UTC offsets, DST days, hour shifts, SDAC delivery days (checks/dq_time.py)
+    rel = Path(path).relative_to(sa.DATA).as_posix() if Path(path).is_absolute() else str(path)
+    out += dq_time.time_checks(path, tcol, rel, rows, cols, sa.DATA, rec0 - timedelta(days=R.VALUE_BASE_D))
     return out
 
 
@@ -424,7 +429,8 @@ def write_outputs(out, now, items, notes, info, state, log):
               "notes": notes}
     (out / "dq_report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     blocked = {it["series"] for it in items.values() if it["kind"] in
-               ("stale", "unreadable", "bounds", "unit_shift", "misaligned", "resolution", "load_ratio")}
+               ("stale", "unreadable", "bounds", "unit_shift", "misaligned", "resolution", "load_ratio",
+                "timezone")}
     status = {"generated_utc": iso(now),
               "series": {s: {"status": "blocked" if s in blocked else "ok", **v} for s, v in sorted(info.items())}}
     (out / "dq_status.json").write_text(json.dumps(status, indent=1) + "\n", encoding="utf-8")
