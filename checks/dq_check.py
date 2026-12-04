@@ -156,7 +156,7 @@ def value_checks(stem, path, tcol, now):
             h = t.replace(minute=0)
             per_hour[h] = per_hour.get(h, 0) + 1
         newest = max(per_hour) if per_hour else None
-        part = sorted(h for h, n in per_hour.items() if n < 4 and h != newest)
+        part = sorted(h for h, n in per_hour.items() if n < 4 and h != newest and h >= rec0)   # first hour of the window is cut
         if part:
             out.append(("resolution", "quarters", f"{len(part)} hour(s) with only 1-3 of 4 quarter-hours stored, "
                                                   f"first {part[0]:%Y-%m-%d %H:%M} UTC"))
