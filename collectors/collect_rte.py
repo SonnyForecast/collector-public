@@ -9,9 +9,11 @@ Writes to DATA_ROOT/data/rte/:
   tempo_days.csv         Tempo colour per day since Sep 2014 from RTE's services portal (services-rte.com, season
                          files): day, colour, key (the portal also lists "<day>-fallback" entries, kept as is)
   tempo_jourtempo.csv    same from Jour Tempo (cross-check): date, couleur, saison
-  eco2mix_load_fc.csv    France consumption and RTE's forecasts at eCO2mix resolution since 2012: ts_local
-                         (Europe/Paris wall clock as in the file), consumption, fc_d1 ("Prévision J-1"), fc_d
-                         ("Prévision J"), src (definitive > consolidated > real-time). Final published values.
+  eco2mix_load_fc.csv    France consumption and RTE's forecasts at eCO2mix resolution since 2012: ts_utc (interval
+                         start, UTC; since 4 Dec 2026), ts_local (Europe/Paris wall clock as in the file, kept for
+                         French calendar-day features; the autumn DST hour appears twice), consumption, fc_d1
+                         ("Prévision J-1"), fc_d ("Prévision J"), src (definitive > consolidated > real-time). Rows in
+                         the skipped spring DST hour (filler copies in the source) are dropped. Final published values.
   signal_log.csv         first-seen log of the day-ahead signals (Tempo of tomorrow, peak day of tomorrow / the day
                          after) from every snapshot run: fetched_utc, source, target_day, field, value. A row is added
                          only when (source, target_day, field, value) is new, so fetched_utc is an upper bound on the
@@ -193,8 +195,23 @@ def read_eco2mix(b, src):
             d[c] = pd.to_numeric(d[c], errors="coerce")
         d = d.dropna(subset=["consumption", "fc_d1", "fc_d"], how="all")
         d["src"] = src
-        out.append(d[["ts_local", "consumption", "fc_d1", "fc_d", "src"]])
+        d["ts_utc"] = paris_to_utc(d.ts_local)
+        nx = int(d.ts_utc.isna().sum())
+        if nx:        # wall-clock times that do not exist (spring DST hour): filler rows in the file, dropped
+            print(f"   {n}: {nx} rows in the skipped spring DST hour dropped")
+        d = d.dropna(subset=["ts_utc"])
+        out.append(d[["ts_utc", "ts_local", "consumption", "fc_d1", "fc_d", "src"]])
     return pd.concat(out) if out else pd.DataFrame()
+
+
+def paris_to_utc(ts_local):
+    """Europe/Paris wall-clock strings (file order) -> UTC strings "YYYY-MM-DD HH:MM:SS+00:00". The repeated autumn hour
+    (02:00-02:59 twice) is summer time at its first occurrence and winter time at the second; times in the skipped
+    spring hour become NaN. Added 4 Dec 2026 (user: everything in UTC)."""
+    t = pd.to_datetime(ts_local, format="%Y-%m-%d %H:%M")
+    first = (t.groupby(t).cumcount() == 0).to_numpy()          # first occurrence of a wall-clock time = DST
+    u = t.dt.tz_localize("Europe/Paris", ambiguous=first, nonexistent="NaT").dt.tz_convert("UTC")
+    return u.dt.strftime("%Y-%m-%d %H:%M:%S+00:00").where(u.notna())
 
 
 def eco2mix(first_year=2012):
@@ -213,9 +230,9 @@ def eco2mix(first_year=2012):
     df = pd.concat(parts)
     rank = {"definitive": 0, "consolidated": 1, "realtime": 2}
     df["_r"] = df.src.map(rank)
-    df = df.sort_values(["ts_local", "_r"]).drop_duplicates("ts_local").drop(columns="_r")
+    df = df.sort_values(["ts_utc", "_r"]).drop_duplicates("ts_utc").drop(columns="_r")
     df.to_csv(OUT / "eco2mix_load_fc.csv.gz", index=False)
-    print(f"eco2mix_load_fc: {len(df)} rows {df.ts_local.min()} .. {df.ts_local.max()}, "
+    print(f"eco2mix_load_fc: {len(df)} rows {df.ts_utc.min()} .. {df.ts_utc.max()} UTC, "
           f"fc_d1 non-null {int(df.fc_d1.notna().sum())}, by source {df.src.value_counts().to_dict()}")
 
 
