@@ -21,6 +21,8 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
+from zoneinfo import ZoneInfo
+
 import yaml
 from croniter import croniter
 
@@ -29,6 +31,10 @@ WF_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github
 MAX_AGE_H = 20
 # started elsewhere: Modal dispatches them at fixed times (CH/modal/app.py), or this workflow itself
 SKIP = {"dispatch_due.yml", "eex_day.yml", "live_probe.yml"}
+# Modal prep_cron starts these itself at 05:15 Zurich (energy_charts parts=load, eex_settlements) for the 07:00 run;
+# never start them here between 05:10 and 06:35 Zurich, so nothing queues in front of those runs
+QUIET = {"energy_charts.yml": ("05:10", "06:35"), "eex_settlements.yml": ("05:10", "06:35")}
+ZH = ZoneInfo("Europe/Zurich")
 # inputs for a dispatch that stands in for a given cron (default: the workflow's own defaults)
 INPUTS = {
     ("rte.yml", "17 5-20 * * *"): {"mode": "snapshot"},   # the dispatch default is history
@@ -67,6 +73,10 @@ def main():
         cs = crons(path)
         if wf in SKIP or not cs:
             continue
+        if wf in QUIET:
+            a, b = QUIET[wf]
+            if a <= now.astimezone(ZH).strftime("%H:%M") < b:
+                print(f"{wf}: quiet window {a}-{b} Zurich (Modal prep_cron starts it)"); continue
         fire, cron = max((croniter(c, now).get_prev(datetime), c) for c in cs)
         if now - fire > timedelta(hours=MAX_AGE_H):
             continue
