@@ -74,8 +74,10 @@ SERIES = [
     ("TSO wind/solar forecast snapshots (ENTSO-E)", "entsoe/wsfc_snapshots/*.csv.gz", "fetch_utc", None, 36, None, 0),
     ("live weather snapshots", "weather_fc/live/*/*.csv.gz", "fetched_utc", None, 36, None, 0),
     # France, rivers
-    ("RTE eCO2mix load + forecast", "rte/eco2mix_load_fc.csv.gz", "ts_local", "consumption", 72, None, 0),
-    ("Tempo colours (Jour Tempo)", "rte/tempo_jourtempo.csv", "date", None, 84, None, 0),
+    # these two files are rewritten only by rte.yml history mode (Saturdays 04:41 UTC + manual runs), not by the
+    # hourly snapshots: weekly cadence + 36 h (4 Dec 2026; was 72 / 84 h, red every Tue-Fri by design)
+    ("RTE eCO2mix load + forecast", "rte/eco2mix_load_fc.csv.gz", "ts_local", "consumption", 8 * 24 + 36, None, 0),
+    ("Tempo colours (Jour Tempo)", "rte/tempo_jourtempo.csv", "date", None, 8 * 24 + 36, None, 0),
     ("GloFAS discharge", "rivers/glofas_discharge_daily.csv", "date", None, 84, None, 0),
     ("Rhine gauges (Pegelonline)", "rivers/pegelonline_w_daily.csv", "date", None, 108, None, 0),
 ]
@@ -111,7 +113,10 @@ def known(name, a, b=None):
 # globs whose files are snapshots of ONE series (the newest file by name counts)
 SINGLE = {"weather_fc/live/*/*.csv.gz"}
 # glob matches that belong to another series
-EXCLUDE = {"entsoe/load_*.csv": re.compile(r"load_weekahead_")}
+EXCLUDE = {"entsoe/load_*.csv": re.compile(r"load_weekahead_"),
+           # since 1 Dec 2026 DE_LU / IT_NORTH / AT outages arrive daily in outages_live_<zone> (checked as its own
+           # series); the per-year files are only rebuilt by outages_history.yml, so their age says nothing
+           "entsoe/outages_*.csv.gz": re.compile(r"outages_(DE_LU|IT_NORTH|AT)_(19|20)\d\d\.")}
 
 
 def parse_ts(s):
