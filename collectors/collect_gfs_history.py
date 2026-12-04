@@ -86,7 +86,14 @@ def history(start, end):
             print(f"time limit of {MAX_MIN} min reached; the rest next run", flush=True); break
         mi = todo[todo.strftime("%Y-%m") == m]
         t1 = time.time()
-        sub = ds[list(have)].sel(init_time=mi, lead_time=lead).sel(latitude=lat, longitude=lon, method="nearest").load()
+        for k in range(3):                     # transient HTTP errors (4 Dec 2026: payload cut off mid-backfill)
+            try:
+                sub = ds[list(have)].sel(init_time=mi, lead_time=lead).sel(latitude=lat, longitude=lon, method="nearest").load()
+                break
+            except Exception as e:
+                if k == 2:
+                    raise
+                print(f"{m}: fetch failed ({type(e).__name__}), retry {k + 1}", flush=True); time.sleep(30 * (k + 1))
         frames = []
         for k, p in enumerate(pts.point):
             d = sub.isel(point=k).to_dataframe().reset_index()
