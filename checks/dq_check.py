@@ -148,6 +148,28 @@ def value_checks(stem, path, tcol, now):
         if odd:
             out.append(("resolution", f"mixed:{sb}", f"{len(odd)} rows closer than the usual {sb}-min step since "
                                                      f"{min(odd):%Y-%m-%d %H:%M} UTC"))
+    # incomplete hours in 15-min series: rows missing (not NaN), readers then build the hour from 1-3 quarters
+    # (Energy-Charts CH 30 Nov 22:00 UTC, input audit 4 Dec 2026)
+    if sb == 15:
+        per_hour = {}
+        for t in rec_ts:
+            h = t.replace(minute=0)
+            per_hour[h] = per_hour.get(h, 0) + 1
+        newest = max(per_hour) if per_hour else None
+        part = sorted(h for h, n in per_hour.items() if n < 4 and h != newest)
+        if part:
+            out.append(("resolution", "quarters", f"{len(part)} hour(s) with only 1-3 of 4 quarter-hours stored, "
+                                                  f"first {part[0]:%Y-%m-%d %H:%M} UTC"))
+    # actual vs day-ahead forecast load (CH actual 2.6-6 GW vs ~8 GW forecast on many Nov 2026 days, source error
+    # after the 15-min switch; input audit 4 Dec 2026)
+    if "actual_mw" in cols and "forecast_mw" in cols:
+        bad = [t for t, d in rows if t >= rec0 and d.get("actual_mw") is not None and d.get("forecast_mw")
+               and not (R.LOAD_RATIO[0] <= d["actual_mw"] / d["forecast_mw"] <= R.LOAD_RATIO[1])]
+        if len(bad) >= R.LOAD_RATIO_HOURS:
+            out.append(("load_ratio", "actual_vs_forecast",
+                        f"{len(bad)} hours in the last {R.VALUE_RECENT_D} days with actual load outside "
+                        f"{R.LOAD_RATIO[0]:.2f}-{R.LOAD_RATIO[1]:.2f} x the day-ahead forecast, first "
+                        f"{min(bad):%Y-%m-%d %H:%M} UTC"))
     vol = [c for c in cols if not (R.PRICE_COL.search(c) or c == "price")]
     zone = sum(statistics.fmean(abs(d[c]) for t, d in rows if t < rec0 and d.get(c) is not None)
                for c in vol if any(t < rec0 and d.get(c) is not None for t, d in rows))
@@ -402,7 +424,7 @@ def write_outputs(out, now, items, notes, info, state, log):
               "notes": notes}
     (out / "dq_report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     blocked = {it["series"] for it in items.values() if it["kind"] in
-               ("stale", "unreadable", "bounds", "unit_shift", "misaligned", "resolution")}
+               ("stale", "unreadable", "bounds", "unit_shift", "misaligned", "resolution", "load_ratio")}
     status = {"generated_utc": iso(now),
               "series": {s: {"status": "blocked" if s in blocked else "ok", **v} for s, v in sorted(info.items())}}
     (out / "dq_status.json").write_text(json.dumps(status, indent=1) + "\n", encoding="utf-8")

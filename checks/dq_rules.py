@@ -40,6 +40,8 @@ NEG_OK = re.compile(r"cons|pump|storage|battery|flow|net|import|export|cross|tra
 SPIKE_LO, SPIKE_HI = 1.8, 5.0             # isolated jump vs the median of the 6 hours before (x2 = 30-min, x4 = 15-min)
 SPIKE_COLS = re.compile(r"actual_mw|forecast_mw|^load|consumption|nuclear", re.I)   # smooth series only (pumped
                                            # storage, solar, wind ramps are real)
+LOAD_RATIO = (0.8, 1.25)                   # actual / day-ahead forecast load per hour
+LOAD_RATIO_HOURS = 12                      # flag when this many hours of the last 7 days fall outside
 PRICE_COL = re.compile(r"price|eur_mwh", re.I)
 
 # Series -> collector-public workflow and inputs that re-fetch it. `{zone}` / `{year}` are filled from the file
@@ -129,6 +131,12 @@ OPTIONS = {
                                 "and re-fetch the affected window."),
         ("Rule in readers", "Readers drop the affected rows (stored history unchanged)."),
         ("Accept as real", "The source really changed its resolution or the jump is genuine."),
+    ],
+    "load_ratio": [
+        ("* Compare with the independent copy", "If the source has the same values, it is a source error: mark the "
+                                               "window and let readers use the forecast or another source there."),
+        ("Re-fetch the window", "If the independent copy differs, re-fetch from the source and compare again."),
+        ("Accept as real", "The load really differed from the forecast (e.g. an outage or a holiday)."),
     ],
     "misaligned": [
         ("* Fix the collector", "Timestamps off the 15-min grid point to a time-zone or parsing bug; repair and "
