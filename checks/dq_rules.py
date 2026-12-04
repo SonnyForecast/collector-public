@@ -64,7 +64,7 @@ FIXES = [
     (re.compile(r"^weather_fc/history_gfs/"), "weather_gfs.yml", {}),
     (re.compile(r"^weather_fc/history_icon/"), "weather_icon.yml", {}),
     (re.compile(r"^weather_fc/(history|live)/"), "weather_ecmwf.yml", {}),
-    (re.compile(r"^rte/"), "rte.yml", {"mode": "snapshot"}),
+    (re.compile(r"^rte/"), "rte.yml", {"mode": "history"}),   # snapshot mode rewrites only signal_log.csv
     (re.compile(r"^mastr/"), "mastr_solar.yml", {}),
 ]
 EUROPE_PART = {"gen": "gen", "load": "load", "price": "price"}

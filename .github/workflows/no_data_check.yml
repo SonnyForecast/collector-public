@@ -23,6 +23,7 @@ jobs:
           elif [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then RANGE="$AFTER~1..$AFTER"
           elif ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then RANGE="$AFTER~1..$AFTER"   # force-push: old head gone
           else RANGE="$BEFORE..$AFTER"; fi
+          if ! git rev-list --quiet "$RANGE" 2>/dev/null; then RANGE="$AFTER~1..$AFTER"; fi   # e.g. branch re-pushed after a merge (2 Dec)
           CONFIG_DIRS='^(ring)/'                      # config folders allowed to hold small csv / json lists
           DATA_EXT='\.(csv|json|parquet|gz|zip|nc|grib2?|grb2?|xlsx?|feather|pkl|npy|npz|ipynb|h5|zarr)$'
           fail=0
