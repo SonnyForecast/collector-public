@@ -9,6 +9,10 @@ ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the scri
              type; consumption series such as pumped-storage pumping get the suffix "_cons")
   A65 / A16  actual total load                      -> data/entsoe/europe/load_<zone>_<year>.csv  (actual_mw)
   A44        day-ahead prices                       -> data/entsoe/europe/price_<zone>_<year>.csv (eur_mwh)
+  A69 / A01  TSO day-ahead wind / solar forecasts   -> data/entsoe/europe/wsfc_<zone>_<year>.csv (MW, columns solar,
+             wind_offshore, wind_onshore; part "wsfc", added 4 Dec 2026 as a benchmark for the multizone MW
+             forecasts; not in the default parts). Stored as ENTSO-E holds them now (latest version), so for a
+             benchmark only, not as a point-in-time model input.
   A68 / A33  installed capacity per type (yearly)   -> data/entsoe/europe/installed_<zone>.csv
   A71 / A33  installed capacity per production unit -> data/entsoe/europe/units_<zone>.csv (part "units", added 1 Dec
              2026 for the supply-margin input, task 77): one row per (year, unit), units >= 100 MW, columns year,
@@ -129,6 +133,8 @@ def collect(token, part, zone, eic, y):
             params = {"documentType": "A75", "processType": "A16", "in_Domain": eic}
         elif part == "load":
             params = {"documentType": "A65", "processType": "A16", "outBiddingZone_Domain": eic}
+        elif part == "wsfc":
+            params = {"documentType": "A69", "processType": "A01", "in_Domain": eic}
         else:
             params = {"documentType": "A44", "in_Domain": eic, "out_Domain": eic}
         params.update(periodStart=ymdhm(q0), periodEnd=ymdhm(q1))
@@ -136,7 +142,7 @@ def collect(token, part, zone, eic, y):
             raw = entsoe_api.fetch(token, params)
             entsoe_api.check_units(raw, entsoe_api.PRICE_EUR if part == "price" else entsoe_api.POWER,
                                    f"{part} {zone} {q0.date()}")      # raises: the quarter is not stored
-            if part == "gen":
+            if part in ("gen", "wsfc"):
                 df = parse_by_type(raw)
                 df = df.resample("1h").mean() if len(df) else df
             elif part == "load":
