@@ -1,0 +1,16 @@
+name: Hydro inflow probe (manual)
+# Free Swiss inflow / snow sources (FOEN, MeteoSwiss OGD, SLF, Open-Meteo): status codes, field names, counts only.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - run: python probes/hydro_inflow_probe.py
