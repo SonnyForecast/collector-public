@@ -19,6 +19,7 @@ on:
     inputs:
       parts: {description: "rivers europe (empty = schedule default)", required: false, default: ""}
       rivers_history: {description: "1 = GloFAS from 2015", required: false, default: "0"}
+      rivers_snap: {description: "1 = find each point's main-river GloFAS cell, then its history (snapped files)", required: false, default: "0"}
       years: {description: "europe: years, e.g. '2021 2022' (empty = default)", required: false, default: ""}
       zones: {description: "europe: zones (empty = all of the zone set)", required: false, default: ""}
       zone_set: {description: "europe: core (16 zones) / sdac (23 other SDAC zones) / all (empty = schedule default: all)", required: false, default: ""}
@@ -79,6 +80,7 @@ jobs:
           rc=0
           if echo "$PARTS" | grep -qw rivers; then
             H=""; [ "${{ github.event.inputs.rivers_history }}" = "1" ] && H="--history"
+            [ "${{ github.event.inputs.rivers_snap }}" = "1" ] && H="$H --snap"
             python $GITHUB_WORKSPACE/collectors/collect_rivers.py $H || rc=1
             commit "rivers" data/rivers || rc=1
           fi
