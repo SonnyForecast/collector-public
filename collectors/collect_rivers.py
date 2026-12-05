@@ -80,30 +80,33 @@ def _get(params, tries=6):
 
 
 def snap():
+    """Move each point to the GloFAS cell (within +-3 cells) whose discharge is closest to the station's mean.
+    One request per point with all 49 candidate cells and a 14-day window keeps it to ~800 weighted API calls
+    (the free API counts each location and each 2 weeks as one call; 10,000 a day)."""
     import numpy as np
     rows = []
     for n, (lat, lon) in POINTS.items():
+        cand = [(round(lat + 0.05 * i, 3), round(lon + 0.05 * k, 3), i, k) for i in range(-3, 4) for k in range(-3, 4)]
+        try:
+            j = _get({"latitude": ",".join(str(c[0]) for c in cand), "longitude": ",".join(str(c[1]) for c in cand),
+                      "daily": "river_discharge", "start_date": "2023-11-01", "end_date": "2023-11-14"}, tries=4)
+        except Exception as e:
+            print("  snap", n, "FAILED", type(e).__name__, flush=True); continue
+        j = j if isinstance(j, list) else [j]
         best = None
-        for i in range(-3, 4):
-            for k in range(-3, 4):
-                la, lo = round(lat + 0.05 * i, 3), round(lon + 0.05 * k, 3)
-                try:
-                    j = _get({"latitude": la, "longitude": lo, "daily": "river_discharge",
-                              "start_date": "2023-01-01", "end_date": "2023-12-31"}, tries=3)
-                    m = float(np.nanmean(np.array(j["daily"]["river_discharge"], dtype=float)))
-                except Exception:
-                    continue
-                if not m > 0:
-                    continue
-                score = abs(np.log(m / EXPECTED[n]))
-                if best is None or score < best[0]:
-                    best = (score, la, lo, i, k)
-                time.sleep(0.3)
+        for c, r in zip(cand, j):
+            m = float(np.nanmean(np.array(r["daily"]["river_discharge"], dtype=float)))
+            if not m > 0:
+                continue
+            score = abs(np.log(m / EXPECTED[n]))
+            if best is None or score < best[0]:
+                best = (score, c[0], c[1], c[2], c[3])
+        time.sleep(8)
         if best is None:
-            print("  snap", n, "no cell found"); continue
+            print("  snap", n, "no cell found", flush=True); continue
         rows.append({"point": n, "lat": best[1], "lon": best[2], "d_lat_cells": best[3], "d_lon_cells": best[4],
                      "within_factor_2": bool(best[0] < np.log(2))})
-        print("  snap", n, "offset", best[3], best[4], "within x2 of station mean:", best[0] < np.log(2))
+        print("  snap", n, "offset", best[3], best[4], "within x2 of station mean:", best[0] < np.log(2), flush=True)
     c = pd.DataFrame(rows)
     c.to_csv(OUT / "glofas_cells.csv", index=False)
     return c
@@ -131,7 +134,7 @@ def glofas(start, end, forecast_days=0, points=None):
         except Exception as e:
             print("  FAILED glofas", n, e); continue
         cols[n] = pd.Series(j["daily"]["river_discharge"], index=pd.to_datetime(j["daily"]["time"]), dtype=float)
-        time.sleep(1)
+        time.sleep(max(1, len(cols[n]) / 14 * 0.12))   # stay under the free API's 600 weighted calls a minute
     df = pd.DataFrame(cols); df.index.name = "date"
     return df
 
@@ -176,7 +179,7 @@ def main():
         if fs.exists() and not a.snap:
             d = d.combine_first(pd.read_csv(fs, index_col="date", parse_dates=["date"]))
         d.round(2).to_csv(fs)
-        print("glofas snapped", d.index.min().date(), d.index.max().date(), d.shape)
+        print("glofas snapped", d.index.min().date(), d.index.max().date(), d.shape, flush=True)
         fc = glofas(None, None, forecast_days=30, points=sp).stack().rename("discharge_m3s").reset_index()
         fc.columns = ["date", "point", "discharge_m3s"]; fc.insert(0, "issue_date", today.isoformat())
         fa = OUT / "glofas_forecast_archive_snapped.csv"
