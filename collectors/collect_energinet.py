@@ -27,7 +27,8 @@ count an ENTSO-E DK load hole as covered when these files have every hour of it.
 --balance (5 Dec 2026, user choice: replace the dead load backup): DK1 / DK2 load derived from the same 5-min
 ElectricityProdex5MinRealtime dataset as the default output: load_est_mw = production (wind + solar + plants
 < / >= 100 MW) + net imports (sum of the Exchange* columns and BornholmSE4; Energinet sign: positive = into the
-area). Output data/energinet/balance_<DK1|DK2>_<year>.csv: ts_utc, production_mw, net_import_mw, load_est_mw. Grid
+area). Output data/energinet/balance_<DK1|DK2>_<year>.csv: ts_utc, production_mw, net_import_mw, load_est_mw, ex_<line>
+(each exchange column). Grid
 losses and own use are not in it, so it is checked against ENTSO-E actual load (the run prints the share of hours
 within 10 %, counts only) before readers may use it. Default output unchanged.
 """
@@ -85,7 +86,10 @@ def fetch_month(area, m0, m1, load=False, balance=False):
         num = lambda c: pd.to_numeric(df[c], errors="coerce")
         prod = sum(num(c) for c in PROD_COLS)
         net = sum(num(c).fillna(0) for c in ex) if ex else float("nan")
-        df = pd.DataFrame({"production_mw": prod, "net_import_mw": net, "load_est_mw": prod + net}, index=df.index)
+        out = pd.DataFrame({"production_mw": prod, "net_import_mw": net, "load_est_mw": prod + net}, index=df.index)
+        for c in ex:                      # each interconnector kept for checks (MW, + = into the area)
+            out["ex_" + c.replace("Exchange", "").lower()] = num(c)
+        df = out
         df = df[(df.index >= m0) & (df.index < m1)]
         return df.resample("1h").mean().dropna(how="all")
     df = df.rename(columns=cols)[list(cols.values())].astype(float)
