@@ -80,6 +80,12 @@ EUROPE_PART = {"gen": "gen", "load": "load", "price": "price"}
 ACCEPTED = [
     ("outlier:entsoe/europe/gen_SE_1.csv", "SE_1 'other' ~94 MW since 1 Dec, same at the source (ENTSO-E copy)",
      "2026-12-04, user"),
+    ("timezone:entsoe/europe/gen_BG.csv", "BG 'solar' output after sunset since late 2025 (likely battery output "
+     "reported as solar), same in the independent ENTSO-E copy; not a time-zone shift", "2026-12-05, user"),
+    ("timezone:energinet/prodex_DK", "UTC 00:00 of the October clock-change day missing every year (2025, 2026), "
+     "1 hour per year; gap left empty", "2026-12-05, user"),
+    ("resolution:energy_charts/spot_years/CH", "Energy-Charts lacks CH 30 Nov 2026 22:15-22:45 UTC (ENTSO-E has them); "
+     "3 quarter-hours left empty", "2026-12-05, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
