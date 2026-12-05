@@ -21,7 +21,15 @@ settlement dataset; as model inputs use values of D-2 and older, as for the ENTS
 that are empty at the source too (~10 holes of 2-4 h in 14 days, Nov-Dec 2026). Backup from Energinet, dataset
 ElectricityBalanceNonv (hourly, non-validated, per price area), field TotalLoad (MWh per hour = mean MW). Output
 data/energinet/load_<DK1|DK2>_<year>.csv: ts_utc (hour start, from HourUTC), actual_mw. The freshness / quality checks
-count an ENTSO-E DK load hole as covered when these files have every hour of it.
+count an ENTSO-E DK load hole as covered when these files have every hour of it. The dataset has no rows after
+2026-01-06 12:00 UTC (backfill run 4 Dec 2026), so --load is no longer run daily.
+
+--balance (5 Dec 2026, user choice: replace the dead load backup): DK1 / DK2 load derived from the same 5-min
+ElectricityProdex5MinRealtime dataset as the default output: load_est_mw = production (wind + solar + plants
+< / >= 100 MW) + net imports (sum of the Exchange* columns and BornholmSE4; Energinet sign: positive = into the
+area). Output data/energinet/balance_<DK1|DK2>_<year>.csv: ts_utc, production_mw, net_import_mw, load_est_mw. Grid
+losses and own use are not in it, so it is checked against ENTSO-E actual load (the run prints the share of hours
+within 10 %, counts only) before readers may use it. Default output unchanged.
 """
 import argparse
 import os
@@ -45,13 +53,18 @@ STALE_HOURS = 24
 LOAD_API = "https://api.energidataservice.dk/dataset/ElectricityBalanceNonv"
 LOAD_COLS = {"TotalLoad": "actual_mw"}
 LOAD_STALE_HOURS = 72
+PROD_COLS = list(COLS)
+BALANCE_STALE_HOURS = 24
 
 
-def fetch_month(area, m0, m1, load=False):
-    """One area, one window [m0, m1) in UTC; returns hourly means (generation, or total load with load=True)."""
+def fetch_month(area, m0, m1, load=False, balance=False):
+    """One area, one window [m0, m1) in UTC; returns hourly means (generation, total load with load=True, or the
+    production / exchange balance with balance=True)."""
     tcol, cols, api = ("HourUTC", LOAD_COLS, LOAD_API) if load else ("Minutes5UTC", COLS, API)
     params = {"start": m0.strftime("%Y-%m-%dT%H:%M"), "end": m1.strftime("%Y-%m-%dT%H:%M"), "timezone": "UTC",
               "filter": '{"PriceArea":["%s"]}' % area, "columns": f"{tcol}," + ",".join(cols), "limit": 0}
+    if balance:
+        params.pop("columns")             # all columns: the exchange columns differ between DK1 and DK2
     for attempt in range(4):
         try:
             r = requests.get(api, params=params, timeout=120)
@@ -67,9 +80,40 @@ def fetch_month(area, m0, m1, load=False):
         return pd.DataFrame()
     df = pd.DataFrame(recs)
     df.index = pd.to_datetime(df.pop(tcol)).dt.tz_localize("UTC")
+    if balance:
+        ex = [c for c in df.columns if c.startswith("Exchange") or c == "BornholmSE4"]
+        num = lambda c: pd.to_numeric(df[c], errors="coerce")
+        prod = sum(num(c) for c in PROD_COLS)
+        net = sum(num(c).fillna(0) for c in ex) if ex else float("nan")
+        df = pd.DataFrame({"production_mw": prod, "net_import_mw": net, "load_est_mw": prod + net}, index=df.index)
+        df = df[(df.index >= m0) & (df.index < m1)]
+        return df.resample("1h").mean().dropna(how="all")
     df = df.rename(columns=cols)[list(cols.values())].astype(float)
     df = df[(df.index >= m0) & (df.index < m1)]
     return df.resample("1h").mean().dropna(how="all")
+
+
+def compare_entsoe(area, new):
+    """Share of hours where the derived load is within 10 % of ENTSO-E actual load (public log: counts only)."""
+    z = {"DK1": "DK_1", "DK2": "DK_2"}[area]
+    parts = []
+    for y in sorted(set(new.index.year)):
+        f = DATA_HOME / "data" / "entsoe" / f"load_{z}_{y}.csv"
+        if f.exists():
+            parts.append(pd.read_csv(f, index_col="ts_utc", parse_dates=["ts_utc"])["actual_mw"])
+    if not parts:
+        print(f"balance {area}: no ENTSO-E load file to compare"); return
+    e = pd.concat(parts)
+    e = e[~e.index.duplicated()]
+    j = pd.concat([new.load_est_mw, e], axis=1, keys=["est", "entsoe"]).dropna()
+    j = j[j.entsoe > 0]
+    if not len(j):
+        print(f"balance {area}: no common hours with ENTSO-E"); return
+    r = j.est / j.entsoe
+    lag = {k: round(float(j.est.diff().corr(j.entsoe.diff().shift(k))), 2) for k in (-1, 0, 1)}
+    print(f"balance {area} vs ENTSO-E actual load: {len(j)} common hours, {100 * ((r - 1).abs() <= 0.10).mean():.0f} % "
+          f"within 10 %, {100 * ((r - 1).abs() <= 0.05).mean():.0f} % within 5 %, hourly-change correlation by lag "
+          f"(-1/0/+1 h) {lag}")
 
 
 def months(start, end):
@@ -84,8 +128,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--start", help="UTC date to fetch from (default: 1st of the previous month)")
     ap.add_argument("--load", action="store_true", help="DK1 / DK2 total load (ElectricityBalanceNonv) instead")
+    ap.add_argument("--balance", action="store_true", help="DK1 / DK2 load derived from production + net imports")
     a = ap.parse_args()
-    prefix, stale_h = ("load", LOAD_STALE_HOURS) if a.load else ("prodex", STALE_HOURS)
+    prefix, stale_h = (("load", LOAD_STALE_HOURS) if a.load else ("balance", BALANCE_STALE_HOURS) if a.balance
+                       else ("prodex", STALE_HOURS))
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     start = (datetime.fromisoformat(a.start).replace(tzinfo=timezone.utc) if a.start
              else (now.replace(day=1, hour=0) - timedelta(days=1)).replace(day=1))
@@ -95,7 +141,7 @@ def main():
         frames = []
         for m0, m1 in months(start, now + timedelta(hours=1)):
             try:
-                df = fetch_month(area, m0, m1, load=a.load)
+                df = fetch_month(area, m0, m1, load=a.load, balance=a.balance)
                 if len(df):
                     frames.append(df)
             except RuntimeError as e:
@@ -111,6 +157,8 @@ def main():
             df.index.name = "ts_utc"
             df.sort_index().round(1).to_csv(f)
             print(f"{prefix} {area} {y}: {len(df)} hours, {df.index.min():%Y-%m-%d} .. {df.index.max():%Y-%m-%d %H:%M} UTC")
+        if a.balance and len(new):
+            compare_entsoe(area, new)
         last = new.index.max() if len(new) else None
         if last is None or (now - last).total_seconds() / 3600 > stale_h:
             print(f"::error::STALE energinet {prefix} {area}: last hour {last}"); rc = 1
