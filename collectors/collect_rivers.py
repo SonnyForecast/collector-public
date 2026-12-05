@@ -16,6 +16,15 @@ before use (a wrong cell shows up as a mean far from the river's).
 
     python collect_rivers.py                  # daily: GloFAS last 120 days + forecast archive, Pegelonline 31 days
     python collect_rivers.py --history        # GloFAS 2015-01-01 .. today
+    python collect_rivers.py --snap           # (5 Dec 2026) find each point's main-river cell, then its history
+
+Cell snapping (--snap, added 5 Dec 2026, multizone river tests): the fixed coordinates above land on side cells for
+most big rivers (Rhine, Danube, Rhône at Bugey / Tricastin, Garonne, Meuse, Po, Ticino: long-term means of 0–3 m3/s).
+--snap searches the 7 x 7 GloFAS cells (0.05°) around each point and keeps the one whose 2023 mean discharge is closest
+(log scale) to the station's known long-term mean (EXPECTED below), writes the choice to data/rivers/glofas_cells.csv
+and that cell's history 2015 → today to glofas_discharge_daily_snapped.csv. Once glofas_cells.csv exists, the daily run
+also updates the snapped file and archives the snapped forecasts (glofas_forecast_archive_snapped.csv). The original
+files and their points are unchanged. Logs print the chosen cell offsets only.
 """
 import argparse
 import os
@@ -48,6 +57,11 @@ POINTS = {   # name: (lat, lon) — why it matters
     "po_piacenza": (45.05, 9.70),          # Italian thermal cooling and hydro
     "ticino_bellinzona": (46.19, 9.02),    # Swiss Ticino hydro
 }
+EXPECTED = {   # long-term mean discharge at the station, m3/s (published gauge statistics, rounded)
+    "rhine_basel": 1050, "aare_brugg": 310, "rhine_maxau": 1260, "rhine_kaub": 1650, "rhine_koeln": 2100,
+    "inn_passau": 730, "danube_vienna": 1900, "rhone_chancy": 340, "rhone_bugey": 450, "rhone_tricastin": 1500,
+    "loire_chinon": 400, "garonne_golfech": 400, "moselle_cattenom": 120, "meuse_chooz": 140, "po_piacenza": 950,
+    "ticino_bellinzona": 70}
 GAUGES = ["KAUB", "MAXAU", "KÖLN", "DUISBURG-RUHRORT", "MANNHEIM", "BINGEN"]
 
 
@@ -65,10 +79,48 @@ def _get(params, tries=6):
     raise RuntimeError(f"Open-Meteo flood API: gave up ({last})")
 
 
-def glofas(start, end, forecast_days=0):
+def snap():
+    import numpy as np
+    rows = []
+    for n, (lat, lon) in POINTS.items():
+        best = None
+        for i in range(-3, 4):
+            for k in range(-3, 4):
+                la, lo = round(lat + 0.05 * i, 3), round(lon + 0.05 * k, 3)
+                try:
+                    j = _get({"latitude": la, "longitude": lo, "daily": "river_discharge",
+                              "start_date": "2023-01-01", "end_date": "2023-12-31"}, tries=3)
+                    m = float(np.nanmean(np.array(j["daily"]["river_discharge"], dtype=float)))
+                except Exception:
+                    continue
+                if not m > 0:
+                    continue
+                score = abs(np.log(m / EXPECTED[n]))
+                if best is None or score < best[0]:
+                    best = (score, la, lo, i, k)
+                time.sleep(0.3)
+        if best is None:
+            print("  snap", n, "no cell found"); continue
+        rows.append({"point": n, "lat": best[1], "lon": best[2], "d_lat_cells": best[3], "d_lon_cells": best[4],
+                     "within_factor_2": bool(best[0] < np.log(2))})
+        print("  snap", n, "offset", best[3], best[4], "within x2 of station mean:", best[0] < np.log(2))
+    c = pd.DataFrame(rows)
+    c.to_csv(OUT / "glofas_cells.csv", index=False)
+    return c
+
+
+def snapped_points():
+    f = OUT / "glofas_cells.csv"
+    if not f.exists():
+        return None
+    c = pd.read_csv(f)
+    return {r.point: (r.lat, r.lon) for r in c.itertuples()}
+
+
+def glofas(start, end, forecast_days=0, points=None):
     """One request per point (all points at once times out on long periods)."""
     cols = {}
-    for n, (lat, lon) in POINTS.items():
+    for n, (lat, lon) in (points or POINTS).items():
         p = {"latitude": lat, "longitude": lon, "daily": "river_discharge"}
         if forecast_days:
             p.update(past_days=0, forecast_days=forecast_days)
@@ -106,9 +158,34 @@ def pegelonline():
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--history", action="store_true"); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--history", action="store_true")
+    ap.add_argument("--snap", action="store_true"); a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     today = date.today()
+    if a.snap:
+        snap()
+    sp = snapped_points()
+    if sp:
+        fs = OUT / "glofas_discharge_daily_snapped.csv"
+        s0 = date(2015, 1, 1) if a.snap or not fs.exists() else today - timedelta(days=120)
+        parts, s = [], s0
+        while s <= today:
+            e = min(today, date(s.year + 2, 12, 31)); parts.append(glofas(s, e, points=sp)); s = e + timedelta(days=1)
+            time.sleep(2)
+        d = pd.concat(parts)
+        if fs.exists() and not a.snap:
+            d = d.combine_first(pd.read_csv(fs, index_col="date", parse_dates=["date"]))
+        d.round(2).to_csv(fs)
+        print("glofas snapped", d.index.min().date(), d.index.max().date(), d.shape)
+        fc = glofas(None, None, forecast_days=30, points=sp).stack().rename("discharge_m3s").reset_index()
+        fc.columns = ["date", "point", "discharge_m3s"]; fc.insert(0, "issue_date", today.isoformat())
+        fa = OUT / "glofas_forecast_archive_snapped.csv"
+        if fa.exists():
+            old = pd.read_csv(fa); fc = pd.concat([old[old.issue_date != today.isoformat()], fc])
+        fc.round(2).to_csv(fa, index=False)
+        print("glofas snapped forecast archive", fc.issue_date.nunique(), "issues")
+        if a.snap:
+            return 0
     f = OUT / "glofas_discharge_daily.csv"
     start = date(2015, 1, 1) if a.history or not f.exists() else today - timedelta(days=120)
     parts = []
