@@ -41,6 +41,7 @@ COLS = {"OffshoreWindPower": "offshore_wind", "OnshoreWindPower": "onshore_wind"
 STALE_HOURS = 24
 
 
+# ElectricityBalanceNonv has no data after 2026-01-06 12:00 UTC (backfill run 4 Dec 2026), so --load is not run daily.
 LOAD_API = "https://api.energidataservice.dk/dataset/ElectricityBalanceNonv"
 LOAD_COLS = {"TotalLoad": "actual_mw"}
 LOAD_STALE_HOURS = 72
