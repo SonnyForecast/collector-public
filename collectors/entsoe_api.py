@@ -70,7 +70,7 @@ def children(el, name):
     return [x for x in el if local(x.tag) == name]
 
 
-def period_points(ts, per, value_tag="quantity"):
+def period_points(ts, per, value_tag="quantity", full_period=False):
     """[(timestamp, value)] of one Period. Curve type A03 ("variable sized block"): a position without a Point repeats
     the previous value up to the next Point, so runs of equal values are not lost. Fixed 4 Dec 2026:
     PL load forecast 22 Nov 2026 16-18 UTC (constant at the source) was stored as missing hours. Other curve types:
@@ -85,8 +85,12 @@ def period_points(ts, per, value_tag="quantity"):
     if ct is None or ct.text != "A03" or end_el is None or not pts or res == "P1Y":
         return [(start + (i - 1) * step, v) for i, v in sorted(pts.items())]
     # fill between Points only: after the last Point the period end may lie beyond what is published so far (newest
-    # realised data), so a trailing run is left as before rather than extended into unpublished hours
-    n = min(int((pd.Timestamp(end_el.text) - start) / step), max(pts))
+    # realised data), so a trailing run is left as before rather than extended into unpublished hours.
+    # full_period=True (documents published for a whole period at once, e.g. A61 day-ahead capacities): the last value
+    # holds to the period end (5 Dec 2026: CH>DE_LU for 6 Dec had one Point at 07:00 and was stored for 1 of 17 hours)
+    n = int((pd.Timestamp(end_el.text) - start) / step)
+    if not full_period:
+        n = min(n, max(pts))
     out, last = [], None
     for i in range(1, n + 1):
         last = pts.get(i, last)
@@ -121,17 +125,18 @@ def check_units(xml_bytes, expect, what=""):
             raise ValueError(f"unexpected unit {tag}={sorted(got)} (expected {sorted(ok)}) {what}")
 
 
-def parse_series(xml_bytes, complete_hours=False) -> pd.Series:
+def parse_series(xml_bytes, complete_hours=False, full_period=False) -> pd.Series:
     """Hourly means of an A65-style document. complete_hours=True drops hours with fewer points than the resolution
     implies (e.g. 1 of 4 quarters): the newest hour of a fetch can be incomplete and was stored 3-4x too high for
-    SE_1 / SE_2 load on 3 Dec 2026 (data-quality job). Default False keeps the old output."""
+    SE_1 / SE_2 load on 3 Dec 2026 (data-quality job). Default False keeps the old output.
+    full_period=True: see period_points (A03 curves published for the whole period, e.g. A61 capacities)."""
     if not xml_bytes:
         return pd.Series(dtype=float, index=pd.DatetimeIndex([], tz="UTC"))
     root = ET.fromstring(xml_bytes)
     vals = {}
     for ts in children(root, "TimeSeries"):
         for per in children(ts, "Period"):                         # PT15M / PT30M / PT60M
-            for t, v in period_points(ts, per):
+            for t, v in period_points(ts, per, full_period=full_period):
                 vals[t] = v
     s = pd.Series(vals, dtype=float).sort_index()
     if not len(s):
