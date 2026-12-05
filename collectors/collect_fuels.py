@@ -6,7 +6,13 @@
   ECB reference rate EUR/USD, monthly average (EXR M.USD.EUR.SP00.A)            -> appended to data/fuels/eurusd_monthly.csv
      (completed months after the last one in the file only: the existing rows are never rewritten, so backtests
      stay reproducible)
-The World Bank file URL carries a hash that changes monthly, so it is read from the commodity-markets page."""
+The World Bank file URL carries a hash that changes monthly, so it is read from the commodity-markets page.
+
+  Daily front-month futures (added 5 Dec 2026, multizone step 2 fuel inputs), Yahoo Finance chart API, from 2017:
+     ICE Dutch TTF natural gas (TTF=F, EUR/MWh) and ICE Rotterdam coal API2 (MTF=F, USD/t)
+     -> data/fuels/futures_daily.csv (trade_date, symbol, open, high, low, close, volume). Rows already stored are kept
+     as they are (only new trade dates are added), so backtests stay reproducible. Personal, non-commercial use
+     (Yahoo terms); the close of trade date t is known the evening of t."""
 import re
 import sys
 from datetime import date
@@ -71,10 +77,56 @@ def eurusd():
     print("eur/usd", "added " + ", ".join(new) if new else "nothing new after " + last)
 
 
+DAILY_SYMBOLS = ("TTF=F", "MTF=F")
+DAILY_FIRST_YEAR = 2017
+
+
+def futures_daily():
+    import csv
+    import datetime as dt
+    f = OUT / "futures_daily.csv"
+    fields = ["trade_date", "symbol", "open", "high", "low", "close", "volume"]
+    have = {}
+    if f.exists():
+        for r in csv.DictReader(f.open(encoding="utf-8")):
+            have[(r["trade_date"], r["symbol"])] = r
+    today = date.today()
+    for sym in DAILY_SYMBOLS:
+        last = max((k[0] for k in have if k[1] == sym), default=None)
+        y0 = int(last[:4]) if last else DAILY_FIRST_YEAR
+        added = 0
+        for y in range(y0, today.year + 1):
+            p1 = int(dt.datetime(y, 1, 1, tzinfo=dt.timezone.utc).timestamp())
+            p2 = int(dt.datetime(y + 1, 1, 1, tzinfo=dt.timezone.utc).timestamp())
+            r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}",
+                             params={"period1": p1, "period2": p2, "interval": "1d"},
+                             headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
+            if r.status_code != 200:
+                print("futures daily", sym, y, "status", r.status_code); continue
+            res = (r.json().get("chart", {}).get("result") or [None])[0]
+            if not res or not res.get("timestamp"):
+                print("futures daily", sym, y, "no rows"); continue
+            q = res["indicators"]["quote"][0]
+            for i, t in enumerate(res["timestamp"]):
+                d = dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%d")
+                c = (q.get("close") or [None] * len(res["timestamp"]))[i]
+                if c is None or d >= today.isoformat() or (d, sym) in have:
+                    continue           # today's bar is not settled yet; stored rows are never rewritten
+                have[(d, sym)] = {"trade_date": d, "symbol": sym, "volume": q.get("volume", [None])[i] or "",
+                                  **{k: round(q[k][i], 4) if q.get(k) and q[k][i] is not None else ""
+                                     for k in ("open", "high", "low", "close")}}
+                added += 1
+        n = sum(1 for k in have if k[1] == sym)
+        print(f"futures daily {sym}: +{added} rows, {n} stored")
+    rows = sorted(have.values(), key=lambda r: (r["symbol"], r["trade_date"]))
+    with f.open("w", encoding="utf-8", newline="") as h:
+        w = csv.DictWriter(h, fieldnames=fields); w.writeheader(); w.writerows(rows)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     ok = True
-    for f in (worldbank, eua, eurusd):
+    for f in (worldbank, eua, eurusd, futures_daily):
         try:
             f()
         except Exception as e:  # keep the other source even if one fails
