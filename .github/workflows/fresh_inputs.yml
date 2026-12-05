@@ -6,8 +6,6 @@ name: On-time live inputs (fetch + quality gate, test and timing probe)
 # each source publishes; the live runs call the same script on Modal (spot-ensemble CH/modal/app.py).
 # Logs show names, counts, times and states only (public repository).
 on:
-  push:
-    branches: [fresh-inputs]          # test runs from the PR branch (learn the schemas); removed before merge
   workflow_dispatch:
     inputs:
       issue: {description: "0700 | 1030", required: false, default: "0700"}
@@ -15,22 +13,17 @@ on:
       until: {description: "poll until this Zurich time HH:MM (empty = one round)", required: false, default: ""}
       every: {description: "seconds between rounds", required: false, default: "180"}
       learn: {description: "store the schema of sources without one (prints it for review)", required: false, default: "false"}
+      refetch: {description: "run the EEX collector even if the settlement is stored (test)", required: false, default: "false"}
 
 permissions:
   contents: read
 
 concurrency:
-  group: fresh_inputs-${{ github.event.inputs.issue || 'push' }}
+  group: fresh_inputs-${{ github.event.inputs.issue }}
   cancel-in-progress: false
 
 jobs:
   probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        issue: ["${{ github.event.inputs.issue || '0700' }}", "${{ github.event_name == 'push' && '1030' || 'none' }}"]
-        exclude:
-          - issue: none
     runs-on: ubuntu-latest
     timeout-minutes: 340
     env:
@@ -63,15 +56,15 @@ jobs:
       - name: Fetch and check
         env:
           DATA_ROOT: ${{ github.workspace }}/data-repo
-          ISSUE: ${{ matrix.issue }}
+          ISSUE: ${{ github.event.inputs.issue }}
           DAY: ${{ github.event.inputs.day }}
           UNTIL: ${{ github.event.inputs.until }}
           EVERY: ${{ github.event.inputs.every }}
-          LEARN: ${{ github.event_name == 'push' && 'true' || github.event.inputs.learn }}
+          LEARN: ${{ github.event.inputs.learn }}
         run: |
           args="--issue ${ISSUE:-0700} --every ${EVERY:-180} --status $RUNNER_TEMP/status.json"
           [ -n "$DAY" ] && args="$args --day $DAY"
           [ -n "$UNTIL" ] && args="$args --until $UNTIL"
           [ "$LEARN" = "true" ] && args="$args --learn"
-          [ "${{ github.event_name }}" = "push" ] && args="$args --refetch"
+          [ "${{ github.event.inputs.refetch }}" = "true" ] && args="$args --refetch"
           python collectors/fresh_inputs.py $args || echo "::warning::some inputs not ok at the end (see the log)"

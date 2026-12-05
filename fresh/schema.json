@@ -1,4 +1,17 @@
 {
+ "eex_settlements": {
+  "columns": [
+   "trade_date",
+   "area",
+   "product",
+   "maturity_type",
+   "delivery",
+   "short_code",
+   "settlement",
+   "volume_mwh",
+   "open_interest_lots"
+  ]
+ },
  "ens_history_points": {
   "columns": [
    "ghi_wm2_ctl",
