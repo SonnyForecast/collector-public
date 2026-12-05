@@ -73,4 +73,5 @@ jobs:
           [ -n "$DAY" ] && args="$args --day $DAY"
           [ -n "$UNTIL" ] && args="$args --until $UNTIL"
           [ "$LEARN" = "true" ] && args="$args --learn"
+          [ "${{ github.event_name }}" = "push" ] && args="$args --refetch"
           python collectors/fresh_inputs.py $args || echo "::warning::some inputs not ok at the end (see the log)"

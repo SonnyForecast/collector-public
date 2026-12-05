@@ -291,7 +291,7 @@ def last_trading_day(before: date):
             return d
 
 
-def eex_settlements(D: date, schema, learn, learned, written):
+def eex_settlements(D: date, schema, learn, learned, written, refetch=False):
     res = {"state": "ok", "detail": []}
     want = last_trading_day(D - timedelta(days=1)).isoformat()
     res["want_trade_date"] = want
@@ -304,7 +304,7 @@ def eex_settlements(D: date, schema, learn, learned, written):
         with f.open(newline="", encoding="utf-8") as fh:
             return any(r["trade_date"] == want and r["area"] == "CH" for r in csv.DictReader(fh))
 
-    if not have():
+    if refetch or not have():
         if not script.exists():
             res.update(state="skipped", detail=["collect_eex.py not in the data copy"]); return res
         bak = f.with_suffix(".csv.bak")
@@ -407,12 +407,12 @@ def apply_overlay(overlay: Path):
     say("overlay:", n, "file(s) applied")
 
 
-def one_round(D, issue, todo, schema, learn, learned, written):
+def one_round(D, issue, todo, schema, learn, learned, written, refetch=False):
     out = {}
     if {"load_actual", "load_forecast"} & set(todo):
         out.update({k: v for k, v in entsoe_load(D, issue, schema, learn, learned, written).items() if k in todo})
     if "eex_settlements" in todo:
-        out["eex_settlements"] = eex_settlements(D, schema, learn, learned, written)
+        out["eex_settlements"] = eex_settlements(D, schema, learn, learned, written, refetch)
     if "ens_d2" in todo:
         out["ens_d2"] = ens_d2(D, schema, learn, learned)
     return out
@@ -428,6 +428,7 @@ def main():
     ap.add_argument("--overlay", default=None, help="apply files saved by an earlier round first")
     ap.add_argument("--save-overlay", default=None, help="copy every file this run wrote here")
     ap.add_argument("--learn", action="store_true", help="store the schema of sources without one (bootstrap)")
+    ap.add_argument("--refetch", action="store_true", help="run the EEX collector even if the settlement is stored")
     a = ap.parse_args()
     D = date.fromisoformat(a.day) if a.day else (datetime.now(TZ) + timedelta(days=1)).date()
     schema, learned, written = load_schema(), {}, set()
@@ -442,7 +443,7 @@ def main():
     k = 0
     while True:
         k += 1
-        res = one_round(D, a.issue, todo, schema, a.learn, learned, written)
+        res = one_round(D, a.issue, todo, schema, a.learn, learned, written, a.refetch and k == 1)
         t = f"{now_utc():%Y-%m-%d %H:%M}"
         for name, r in res.items():
             r["checked_utc"] = t
