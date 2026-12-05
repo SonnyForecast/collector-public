@@ -56,9 +56,17 @@ def parse(xml_bytes) -> pd.Series:
     return entsoe_api.parse_series(xml_bytes)
 
 
+# ENTSOE_LOAD_DAYS=N: fetch only the last N days (merged into the stored year files, older values kept). Unset = full
+# current and previous year as before.
+RECENT_DAYS = int(os.environ.get("ENTSOE_LOAD_DAYS", "0") or 0)
+
+
 def year(token, zone, eic, y):
     # the API allows at most one year per request: [Jan 1 00:00 UTC, Jan 1 00:00 UTC next year)
     start = datetime(y, 1, 1, tzinfo=timezone.utc)
+    if RECENT_DAYS:                     # fast refresh (energy_charts.yml parts=load): only the last N days
+        start = max(start, (datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)).replace(
+            hour=0, minute=0, second=0, microsecond=0))
     end = min(datetime(y + 1, 1, 1, tzinfo=timezone.utc),
               datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) + timedelta(days=2))
     cols = {}
@@ -69,6 +77,9 @@ def year(token, zone, eic, y):
             q1 = min(end, datetime(y + (m == 10), 1 if m == 10 else m + 3, 1, tzinfo=timezone.utc))
             if q0 >= q1:
                 break
+            if q1 <= start:
+                continue
+            q0 = max(q0, start)
             try:
                 parts.append(parse(fetch(token, eic, proc, q0, q1)))
             except Exception as e:  # keep the other quarters and series; the merge below keeps older values
@@ -115,6 +126,9 @@ def main(years, zones=None):
         return 0
     OUT.mkdir(parents=True, exist_ok=True)
     this = date.today().year
+    if RECENT_DAYS:
+        first = (datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)).year
+        years = [y for y in years if y >= first]
     for y in years:
         for zone, eic in zones.items():
             f = OUT / f"load_{zone}_{y}.csv"

@@ -68,8 +68,9 @@ jobs:
           C=$GITHUB_WORKSPACE/collectors
           rc=0
           if [ "$PARTS" = "load" ]; then
-            python $C/collect_entsoe_load.py || rc=1
-            python $C/collect_entsoe_load.py --ring || rc=1
+            # last 10 days only (29 min for two full years on 5 Dec); full refresh stays in the default run
+            ENTSOE_LOAD_DAYS=10 python $C/collect_entsoe_load.py || rc=1
+            ENTSOE_LOAD_DAYS=10 python $C/collect_entsoe_load.py --ring || rc=1
             commit "entsoe load" || rc=1
             exit $rc
           fi
