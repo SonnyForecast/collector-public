@@ -34,7 +34,7 @@ jobs:
     strategy:   # push (test) runs: one job per part in parallel, each to its own test branch
       fail-fast: false
       matrix:
-        part: ${{ github.event_name == 'push' && fromJSON('["foen","fcst","snow","slf","era5"]') || fromJSON('["all"]') }}
+        part: ${{ github.event_name == 'push' && fromJSON('["foen","era5"]')) || fromJSON('["all"]') }}
     timeout-minutes: 180
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo

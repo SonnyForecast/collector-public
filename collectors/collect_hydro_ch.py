@@ -21,12 +21,14 @@ Added 5 Dec 2026 (thread "Collect Swiss inflow and snowmelt data"). All sources 
          (cm); study plots HS, HN_1D, new-snow water equivalent HNW_1D (mm). The API serves only recent days, so the
          archive starts now (history: measurement-data.slf.ch file download, not collected yet).
            data/hydro_ch/slf_imis_daily_snow.csv, data/hydro_ch/slf_study_plot_daily.csv
-  era5   ERA5-Land (Copernicus, CC BY 4.0) via the Open-Meteo archive API (free tier, non-commercial; same terms as
-         the rivers collector) at reservoir catchment points, daily: snow water equivalent (m of water, value at
-         00 UTC), snowfall (cm), precipitation (mm), 2 m mean temperature (°C). Plus the Open-Meteo 10-day forecast
-         of the same variables archived with its issue time (no look-ahead for later tests).
-           data/hydro_ch/era5land_<var>_daily.csv      date (UTC), one column per point
-           data/hydro_ch/snow_forecast_archive.csv     issue_utc, point, date, swe_mm, snowfall_cm, precip_mm, t2m_c
+  era5   Copernicus reanalysis (CC BY 4.0) via the Open-Meteo archive API (free tier, non-commercial; same terms as
+         the rivers collector) at reservoir catchment points, daily (UTC days): ERA5-Land mean snow depth (m) and 2 m
+         mean temperature (°C); ERA5 snowfall (cm) and precipitation (mm) — Open-Meteo serves no ERA5-Land SWE,
+         snowfall or precipitation. ERA5T latency ~5 days. Plus the Open-Meteo 10-day forecast (best-match models:
+         SWE mm at 00 UTC, mean snow depth m, snowfall, precipitation, temperature) archived with its issue time.
+           data/hydro_ch/era5land_{snowdepth,t2m}_daily.csv, era5_{snowfall,precip}_daily.csv  one column per point
+           data/hydro_ch/snow_forecast_archive.csv     issue_utc, point, date, snowfall_cm, precip_mm, t2m_c, swe_mm,
+                                                       snowdepth_m
            data/hydro_ch/points.csv                    point, region, lat, lon (reservoir catchments)
 
 Each run appends to data/hydro_ch/availability.csv: run_utc, part, last date with data (publication-time record).
@@ -169,13 +171,21 @@ def foen(history, start):
     if history:
         a = f"{start}T00:00:00Z"
         b = (NOW + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
+        t0, t1 = pd.Timestamp(a), pd.Timestamp(b)
+        q1, mid, q3 = [(t0 + (t1 - t0) * f).strftime("%Y-%m-%dT00:00:00Z") for f in (0.25, 0.5, 0.75)]
         for k, no in enumerate(active):   # one station per query: < 10 000 rows each from 2000 on
             if k % 25 == 0:
                 print(f"  FOEN history: station {k}/{len(active)}", flush=True)
-            try:
-                x = _q_rows(gql(Q_DAILY % (",$s:String!", "station:{no:{_eq:$s}},"), {"a": a, "b": b, "s": no}))
-            except RuntimeError as e:
-                print("  FAILED station", no, str(e)[:80]); continue
+            x = None
+            for win in ([(a, b)], [(a, mid), (mid, b)], [(a, q1), (q1, mid), (mid, q3), (q3, b)]):
+                try:   # stations with several Q series exceed the 10 000-row cap: split the period
+                    x = pd.concat([_q_rows(gql(Q_DAILY % (",$s:String!", "station:{no:{_eq:$s}},"),
+                                               {"a": u, "b": v, "s": no})) for u, v in win])
+                    break
+                except RuntimeError as e:
+                    err = str(e)[:60]
+            if x is None:
+                print("  FAILED station", no, err); continue
             if len(x):
                 rows.append(x)
             time.sleep(0.3)
@@ -187,7 +197,11 @@ def foen(history, start):
     if x.empty:
         print("  FOEN: no rows"); return
     x["value"] = pd.to_numeric(x["value"], errors="coerce")
-    w = x.pivot_table(index="date", columns="station", values="value", aggfunc="last")
+    dup = x.groupby(["date", "station"]).size()
+    if (dup > 1).any():   # a few stations serve two Q series (e.g. two channels): keep their daily maximum, report
+        multi = dup[dup > 1].reset_index().station.unique()
+        print(f"  FOEN stations with >1 Q value per day: {len(multi)} {sorted(multi)[:10]}")
+    w = x.pivot_table(index="date", columns="station", values="value", aggfunc="max")
     w = merge_wide(OUT / "foen_q_daily.csv", w)
     print(f"  FOEN Q daily: {x.station.nunique()} stations, {x.date.nunique()} days, {x.date.min()} .. {x.date.max()}; "
           f"file {w.shape}")
@@ -364,8 +378,10 @@ def slf():
 
 
 # ---------------------------------------------------------------- ERA5-Land and snow forecasts (Open-Meteo)
-ERA_VARS = {"swe": "snow_depth_water_equivalent", "snowfall": "snowfall_sum", "precip": "precipitation_sum",
-            "t2m": "temperature_2m_mean"}
+ERA_VARS = {   # name: (Open-Meteo model, daily variable). ERA5-Land on Open-Meteo has snow depth but no snow water
+    # equivalent, snowfall or precipitation (all null, probe 5 Dec 2026): those come from ERA5 (0.25°).
+    "snowdepth": ("era5_land", "snow_depth_mean"), "t2m": ("era5_land", "temperature_2m_mean"),
+    "snowfall": ("era5", "snowfall_sum"), "precip": ("era5", "precipitation_sum")}
 
 
 def era5(history, start):
@@ -375,34 +391,33 @@ def era5(history, start):
     e = date.today() - timedelta(days=1)
     cols = {k: {} for k in ERA_VARS}
     for n, (_, lat, lon) in POINTS.items():
-        try:
-            j = get("https://archive-api.open-meteo.com/v1/archive", params={
-                "latitude": lat, "longitude": lon, "start_date": s.isoformat(), "end_date": e.isoformat(),
-                "models": "era5_land", "hourly": ERA_VARS["swe"],
-                "daily": ",".join(v for k, v in ERA_VARS.items() if k != "swe"), "timezone": "GMT"}).json()
-        except RuntimeError as ex:
-            print("  FAILED era5", n, ex); continue
-        hr = pd.Series(j["hourly"][ERA_VARS["swe"]], index=pd.to_datetime(j["hourly"]["time"]), dtype=float)
-        cols["swe"][n] = hr[hr.index.hour == 0].set_axis(hr[hr.index.hour == 0].index.normalize())
-        for k, v in ERA_VARS.items():
-            if k != "swe":
-                cols[k][n] = pd.Series(j["daily"][v], index=pd.to_datetime(j["daily"]["time"]), dtype=float)
-        time.sleep(1.5 if history else 0.5)
+        for model in ("era5_land", "era5"):
+            names = [k for k, v in ERA_VARS.items() if v[0] == model]
+            try:
+                j = get("https://archive-api.open-meteo.com/v1/archive", params={
+                    "latitude": lat, "longitude": lon, "start_date": s.isoformat(), "end_date": e.isoformat(),
+                    "models": model, "daily": ",".join(ERA_VARS[k][1] for k in names), "timezone": "GMT"}).json()
+            except RuntimeError as ex:
+                print("  FAILED era5", n, model, ex); continue
+            for k in names:
+                cols[k][n] = pd.Series(j["daily"][ERA_VARS[k][1]], index=pd.to_datetime(j["daily"]["time"]), dtype=float)
+            time.sleep(1.0 if history else 0.3)
     last = None
     for k, c in cols.items():
         if not c:
             continue
         w = pd.DataFrame(c).dropna(how="all")
-        w = merge_wide(OUT / f"era5land_{k}_daily.csv", w)
-        last = w.dropna(how="all").index.max()
-        print(f"  ERA5-Land {k}: {len(c)} points, file {w.shape}, {w.index.min()} .. {last}")
+        w = merge_wide(OUT / f"era5land_{k}_daily.csv" if ERA_VARS[k][0] == "era5_land" else OUT / f"era5_{k}_daily.csv", w)
+        lk = w.dropna(how="all").index.max()
+        last = lk if last is None else min(last, lk)
+        print(f"  {ERA_VARS[k][0]} {k}: {len(c)} points, file {w.shape}, {w.index.min()} .. {lk}")
     availability("era5", last)
     # Forecast of the same drivers, archived with its issue time (Open-Meteo best-match models, 10 days)
     out = []
     for n, (_, lat, lon) in POINTS.items():
         try:
             j = get("https://api.open-meteo.com/v1/forecast", params={
-                "latitude": lat, "longitude": lon, "hourly": "snow_depth_water_equivalent",
+                "latitude": lat, "longitude": lon, "hourly": "snow_depth_water_equivalent,snow_depth",
                 "daily": "snowfall_sum,precipitation_sum,temperature_2m_mean", "forecast_days": 10,
                 "timezone": "GMT"}).json()
         except RuntimeError:
@@ -413,6 +428,8 @@ def era5(history, start):
                            "snowfall_cm": j["daily"]["snowfall_sum"], "precip_mm": j["daily"]["precipitation_sum"],
                            "t2m_c": j["daily"]["temperature_2m_mean"]})
         dd["swe_mm"] = dd["date"].map(hr[hr.index.hour == 0].rename(lambda t: t.strftime("%Y-%m-%d")))
+        sd = pd.Series(j["hourly"]["snow_depth"], index=pd.to_datetime(j["hourly"]["time"]), dtype=float)
+        dd["snowdepth_m"] = dd["date"].map(sd.groupby(sd.index.strftime("%Y-%m-%d")).mean())
         dd.insert(0, "point", n)
         dd.insert(0, "issue_utc", NOW_S)
         out.append(dd)
