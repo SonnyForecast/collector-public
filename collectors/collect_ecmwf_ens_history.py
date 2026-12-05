@@ -22,6 +22,12 @@ run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_
              regions DE_WINDCAP, DE_PVCAP, FR_WINDCAP, FR_PVCAP, CH_PVCAP: cells weighted by the installed capacity
              in operation on 1 Jan of the init's year (data/weather_fc/capacity_grid/, collect_capacity_grid.py), so
              the weights are point-in-time; same columns as regions/ (wind_cf for the wind areas, ghi for PV)
+  --set members / members_cap (5 Dec 2026, weather-ensemble price member): every one of the 51 members, not only the
+             statistics, for the regions a price model reads, leads 21-72 h only (the D+1 delivery day from the 00 UTC
+             runs of D-2 and D-1) -> data/weather_fc/history_ens_members/regions/<region>/<yyyy-mm>.csv.gz, columns
+             init_utc, lead_h, valid_utc, member (0 = control), wind_cf (4 decimals), ghi_wm2 (1), temp_c (2).
+             members: DE, FR, AT, CH, IT_N, CH_ALPS, DE_OFF_NORTH; members_cap: DE_WINDCAP, DE_PVCAP, FR_WINDCAP,
+             FR_PVCAP, CH_PVCAP (same capacity weights as --set cap).
 One file per init month, so the daily update rewrites only the current month (keeps the data repo's history small).
 Resumable by month (months stored for every point and region are skipped); stops after ENS_MAX_MIN minutes.
 """
@@ -63,16 +69,25 @@ SETS = {
                  sea={"NL_OFF": ((51.8, 54.2), (2.8, 6.4)), "BE_OFF": ((51.3, 51.75), (2.3, 3.3)),
                       "DK_OFF_NORTHSEA": ((55.3, 56.7), (6.5, 8.1)), "DK_OFF_BALTIC": ((54.6, 55.2), (11.8, 12.8)),
                       "PL_OFF": ((54.6, 55.3), (16.0, 19.0))}),
+    "members": dict(points=None, out="history_ens_members", members=True,
+                    countries={"DE": "Germany", "FR": "France", "AT": "Austria", "CH": "Switzerland", "IT": "Italy"},
+                    sub={"IT_N": ("IT", (43.8, 48.0), (6.0, 14.0)), "CH_ALPS": ("CH", (45.7, 46.85), (5.9, 10.6))},
+                    sea={"DE_OFF_NORTH": ((53.6, 55.6), (5.5, 8.6))}, keep={"DE", "FR", "AT", "CH"}),
+    "members_cap": dict(points=None, out="history_ens_members", members=True, countries={}, sub={}, sea={},
+                        cap={"DE_WINDCAP": ("DE", "wind"), "DE_PVCAP": ("DE", "pv"), "FR_WINDCAP": ("FR", "wind"),
+                             "FR_PVCAP": ("FR", "pv"), "CH_PVCAP": ("CH", "pv")}),
     "cap": dict(points=None, out="history_ens_cap", countries={}, sub={}, sea={},
                 cap={"DE_WINDCAP": ("DE", "wind"), "DE_PVCAP": ("DE", "pv"), "FR_WINDCAP": ("FR", "wind"),
                      "FR_PVCAP": ("FR", "pv"), "CH_PVCAP": ("CH", "pv")}),
 }
 CAP = None                                         # {region: (country, tech)} for --set cap
+MEMBERS = False                                    # --set members / members_cap: write every member, leads 21-72 h
+MEMBER_LEADS = pd.to_timedelta(np.arange(21, 73, 3), unit="h")
 
 
 def use_set(name):
     """Switch the module to a point / region set (keeps the core defaults when name == 'core')."""
-    global POINTS, OUT, COUNTRIES, SUBREGIONS, SEA, KEEP, CAP
+    global POINTS, OUT, COUNTRIES, SUBREGIONS, SEA, KEEP, CAP, MEMBERS, LEADS
     c = SETS[name]
     if name == "core":
         return
@@ -80,7 +95,9 @@ def use_set(name):
     POINTS = c["points"]
     OUT = DATA_HOME / "data" / "weather_fc" / c["out"]
     COUNTRIES, SUBREGIONS, SEA = c["countries"], c["sub"], c["sea"]
-    KEEP = set(c["sub"]) | set(c["sea"])          # helper country masks are not written
+    KEEP = set(c["sub"]) | set(c["sea"]) | set(c.get("keep", ()))   # helper country masks are not written
+    if c.get("members"):
+        MEMBERS, LEADS = True, MEMBER_LEADS
 
 
 KEEP = None
@@ -172,6 +189,15 @@ def one_init(sub, W, pts_idx, init):
     rfields = {"wind_cf": power_curve(ws), "ghi_wm2": fields["ghi_wm2"], "temp_c": fields["temp_c"],
                "precip_mmh": fields["precip_mmh"]}
     rrow = {}
+    if MEMBERS:                                                # every member, long format (lead x member rows)
+        nm = ws.shape[1]
+        for r, w in W.items():
+            d = {k: np.repeat(v, nm) for k, v in base.items()}
+            d["member"] = np.tile(np.arange(nm), nl)
+            for k in ("wind_cf", "ghi_wm2", "temp_c"):
+                d[k] = np.einsum("lmij,ij->lm", np.nan_to_num(rfields[k]), w).reshape(-1)
+            rrow[r] = pd.DataFrame(d)
+        return prow, rrow
     for r, w in W.items():
         d = dict(base)
         for k, f in rfields.items():
@@ -187,12 +213,16 @@ def one_init(sub, W, pts_idx, init):
 
 def append(path, new):
     path.parent.mkdir(parents=True, exist_ok=True)
+    key = ["init_utc", "lead_h", "member"] if "member" in new else ["init_utc", "lead_h"]
     if path.exists():
         old = pd.read_csv(path)
-        new = pd.concat([old, new]).drop_duplicates(["init_utc", "lead_h"], keep="last")
-    new = new.sort_values(["init_utc", "lead_h"])
-    num = new.select_dtypes("number").columns.drop("lead_h")
+        new = pd.concat([old, new]).drop_duplicates(key, keep="last")
+    new = new.sort_values(key)
+    num = new.select_dtypes("number").columns.drop(["lead_h", "member"], errors="ignore")
     new[num] = new[num].round(4)
+    if "member" in new:                                        # members: 3 decimals (wind_cf 4) to keep the files small
+        for c in ("ghi_wm2", "temp_c"):
+            new[c] = new[c].round(1 if c == "ghi_wm2" else 2)
     new.to_csv(path, index=False, compression={"method": "gzip", "mtime": 0})
 
 
