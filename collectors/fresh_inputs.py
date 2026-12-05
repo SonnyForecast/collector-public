@@ -89,9 +89,8 @@ def xml_schema(xml_bytes):
     root = ET.fromstring(xml_bytes)
     loc = entsoe_api.local
     s = {"root": loc(root.tag), "ts_fields": set(), "period_fields": set(), "point_fields": set(), "units": set(),
-         "resolution": set(), "curve_type": set(), "business_type": set(), "time_zone": set(), "zones": set(), "n_series": 0}
+         "resolution": set(), "curve_type": set(), "business_type": set(), "time_zone": set(), "zones": set()}
     for ts in entsoe_api.children(root, "TimeSeries"):
-        s["n_series"] += 1
         for x in ts:
             n = loc(x.tag)
             if n == "Period":
@@ -367,17 +366,22 @@ def ens_d2(D: date, schema, learn, learned):
         res.update(state="skipped", detail=["no history_ens in the data copy"]); return res
     init = pd.Timestamp(D - timedelta(days=2), tz="UTC")
     aD, bD = local_day_utc(D)
-    newest = max(files, key=lambda p: p.stat().st_mtime)
-    hdr = pd.read_csv(newest, nrows=0).columns.tolist()
-    d = diff_schema("ens_history", {"columns": hdr}, schema, learn, learned)
+    d, miss, folders = [], 0, sorted({p.parent for p in files})
+    for kind in sorted({fo.parent.name for fo in folders}):            # points / regions: one schema each
+        hdrs = {tuple(pd.read_csv(sorted(fo.glob("*.csv.gz"))[-1], nrows=0).columns) for fo in folders
+                if fo.parent.name == kind}
+        if len(hdrs) > 1:
+            d.append(f"ens_history_{kind}: {len(hdrs)} different column sets across the folders")
+        d += diff_schema(f"ens_history_{kind}", {"columns": sorted(set().union(*hdrs))}, schema, learn, learned)
     if d:
         res.update(state="schema_changed", detail=d); return res
-    # sample: the newest file of each kind/name folder that should hold the run
-    miss = 0
-    folders = sorted({p.parent for p in files})
-    for fo in folders:
-        fs = sorted(fo.glob("*.csv.gz"))
-        x = pd.read_csv(fs[-1], usecols=["init_utc", "valid_utc"], parse_dates=["init_utc", "valid_utc"])
+    for fo in folders:                       # the monthly file (init month) of every point / region must hold the run
+        fm = fo / f"{init:%Y-%m}.csv.gz"
+        if not fm.exists():
+            miss += 1; continue
+        x = pd.read_csv(fm, usecols=["init_utc", "valid_utc"])
+        x["init_utc"] = pd.to_datetime(x.init_utc, utc=True)            # stored as naive UTC strings
+        x["valid_utc"] = pd.to_datetime(x.valid_utc, utc=True)
         x = x[x.init_utc == init]
         if not len(x) or x.valid_utc.max() < bD - pd.Timedelta(hours=1):
             miss += 1
@@ -469,6 +473,7 @@ def main():
         Path(a.status).parent.mkdir(parents=True, exist_ok=True)
         Path(a.status).write_text(json.dumps(status, indent=1, sort_keys=True))
     bad = [n for n, r in status["inputs"].items() if r["state"] not in DONE]
+    say("files written:", len(written))
     say("done:", "all inputs ok" if not bad else f"not ok: {bad}")
     return 1 if bad else 0
 
