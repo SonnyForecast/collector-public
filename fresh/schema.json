@@ -1,0 +1,364 @@
+{
+ "eex_settlements": {
+  "columns": [
+   "trade_date",
+   "area",
+   "product",
+   "maturity_type",
+   "delivery",
+   "short_code",
+   "settlement",
+   "volume_mwh",
+   "open_interest_lots"
+  ]
+ },
+ "ens_history_points": {
+  "columns": [
+   "ghi_wm2_ctl",
+   "ghi_wm2_mean",
+   "ghi_wm2_sd",
+   "init_utc",
+   "lead_h",
+   "precip_mmh_ctl",
+   "precip_mmh_mean",
+   "temp_c_ctl",
+   "temp_c_mean",
+   "temp_c_sd",
+   "valid_utc",
+   "wind100_ms_ctl",
+   "wind100_ms_mean",
+   "wind100_ms_sd"
+  ]
+ },
+ "ens_history_regions": {
+  "columns": [
+   "ghi_wm2_ctl",
+   "ghi_wm2_mean",
+   "ghi_wm2_p10",
+   "ghi_wm2_p90",
+   "ghi_wm2_sd",
+   "init_utc",
+   "lead_h",
+   "precip_mmh_ctl",
+   "precip_mmh_mean",
+   "precip_mmh_p10",
+   "precip_mmh_p90",
+   "precip_mmh_sd",
+   "temp_c_ctl",
+   "temp_c_mean",
+   "temp_c_p10",
+   "temp_c_p90",
+   "temp_c_sd",
+   "valid_utc",
+   "wind_cf_ctl",
+   "wind_cf_mean",
+   "wind_cf_p10",
+   "wind_cf_p90",
+   "wind_cf_sd"
+  ]
+ },
+ "entsoe_A65_A01_CH": {
+  "business_type": [
+   "A04"
+  ],
+  "curve_type": [
+   "A03"
+  ],
+  "period_fields": [
+   "Point",
+   "resolution",
+   "timeInterval"
+  ],
+  "point_fields": [
+   "position",
+   "quantity"
+  ],
+  "resolution": [
+   "PT60M"
+  ],
+  "root": "GL_MarketDocument",
+  "time_zone": [
+   "UTC"
+  ],
+  "ts_fields": [
+   "businessType",
+   "curveType",
+   "mRID",
+   "objectAggregation",
+   "outBiddingZone_Domain.mRID",
+   "quantity_Measure_Unit.name"
+  ],
+  "units": [
+   "quantity_Measure_Unit.name=MAW"
+  ],
+  "zones": [
+   "10YCH-SWISSGRIDZ"
+  ]
+ },
+ "entsoe_A65_A01_DE_LU": {
+  "business_type": [
+   "A04"
+  ],
+  "curve_type": [
+   "A03"
+  ],
+  "period_fields": [
+   "Point",
+   "resolution",
+   "timeInterval"
+  ],
+  "point_fields": [
+   "position",
+   "quantity"
+  ],
+  "resolution": [
+   "PT15M"
+  ],
+  "root": "GL_MarketDocument",
+  "time_zone": [
+   "UTC"
+  ],
+  "ts_fields": [
+   "businessType",
+   "curveType",
+   "mRID",
+   "objectAggregation",
+   "outBiddingZone_Domain.mRID",
+   "quantity_Measure_Unit.name"
+  ],
+  "units": [
+   "quantity_Measure_Unit.name=MAW"
+  ],
+  "zones": [
+   "10Y1001A1001A82H"
+  ]
+ },
+ "entsoe_A65_A01_FR": {
+  "business_type": [
+   "A04"
+  ],
+  "curve_type": [
+   "A03"
+  ],
+  "period_fields": [
+   "Point",
+   "resolution",
+   "timeInterval"
+  ],
+  "point_fields": [
+   "position",
+   "quantity"
+  ],
+  "resolution": [
+   "PT15M"
+  ],
+  "root": "GL_MarketDocument",
+  "time_zone": [
+   "UTC"
+  ],
+  "ts_fields": [
+   "businessType",
+   "curveType",
+   "mRID",
+   "objectAggregation",
+   "outBiddingZone_Domain.mRID",
+   "quantity_Measure_Unit.name"
+  ],
+  "units": [
+   "quantity_Measure_Unit.name=MAW"
+  ],
+  "zones": [
+   "10YFR-RTE------C"
+  ]
+ },
+ "entsoe_A65_A01_IT_NORTH": {
+  "business_type": [
+   "A04"
+  ],
+  "curve_type": [
+   "A03"
+  ],
+  "period_fields": [
+   "Point",
+   "resolution",
+   "timeInterval"
+  ],
+  "point_fields": [
+   "position",
+   "quantity"
+  ],
+  "resolution": [
+   "PT15M"
+  ],
+  "root": "GL_MarketDocument",
+  "time_zone": [
+   "UTC"
+  ],
+  "ts_fields": [
+   "businessType",
+   "curveType",
+   "mRID",
+   "objectAggregation",
+   "outBiddingZone_Domain.mRID",
+   "quantity_Measure_Unit.name"
+  ],
+  "units": [
+   "quantity_Measure_Unit.name=MAW"
+  ],
+  "zones": [
+   "10Y1001A1001A73I"
+  ]
+ },
+ "entsoe_A65_A16_CH": {
+  "business_type": [
+   "A04"
+  ],
+  "curve_type": [
+   "A03"
+  ],
+  "period_fields": [
+   "Point",
+   "resolution",
+   "timeInterval"
+  ],
+  "point_fields": [
+   "position",
+   "quantity"
+  ],
+  "resolution": [
+   "PT60M"
+  ],
+  "root": "GL_MarketDocument",
+  "time_zone": [
+   "UTC"
+  ],
+  "ts_fields": [
+   "businessType",
+   "curveType",
+   "mRID",
+   "objectAggregation",
+   "outBiddingZone_Domain.mRID",
+   "quantity_Measure_Unit.name"
+  ],
+  "units": [
+   "quantity_Measure_Unit.name=MAW"
+  ],
+  "zones": [
+   "10YCH-SWISSGRIDZ"
+  ]
+ },
+ "entsoe_A65_A16_DE_LU": {
+  "business_type": [
+   "A04"
+  ],
+  "curve_type": [
+   "A03"
+  ],
+  "period_fields": [
+   "Point",
+   "resolution",
+   "timeInterval"
+  ],
+  "point_fields": [
+   "position",
+   "quantity"
+  ],
+  "resolution": [
+   "PT15M"
+  ],
+  "root": "GL_MarketDocument",
+  "time_zone": [
+   "UTC"
+  ],
+  "ts_fields": [
+   "businessType",
+   "curveType",
+   "mRID",
+   "objectAggregation",
+   "outBiddingZone_Domain.mRID",
+   "quantity_Measure_Unit.name"
+  ],
+  "units": [
+   "quantity_Measure_Unit.name=MAW"
+  ],
+  "zones": [
+   "10Y1001A1001A82H"
+  ]
+ },
+ "entsoe_A65_A16_FR": {
+  "business_type": [
+   "A04"
+  ],
+  "curve_type": [
+   "A03"
+  ],
+  "period_fields": [
+   "Point",
+   "resolution",
+   "timeInterval"
+  ],
+  "point_fields": [
+   "position",
+   "quantity"
+  ],
+  "resolution": [
+   "PT15M"
+  ],
+  "root": "GL_MarketDocument",
+  "time_zone": [
+   "UTC"
+  ],
+  "ts_fields": [
+   "businessType",
+   "curveType",
+   "mRID",
+   "objectAggregation",
+   "outBiddingZone_Domain.mRID",
+   "quantity_Measure_Unit.name"
+  ],
+  "units": [
+   "quantity_Measure_Unit.name=MAW"
+  ],
+  "zones": [
+   "10YFR-RTE------C"
+  ]
+ },
+ "entsoe_A65_A16_IT_NORTH": {
+  "business_type": [
+   "A04"
+  ],
+  "curve_type": [
+   "A03"
+  ],
+  "period_fields": [
+   "Point",
+   "resolution",
+   "timeInterval"
+  ],
+  "point_fields": [
+   "position",
+   "quantity"
+  ],
+  "resolution": [
+   "PT15M"
+  ],
+  "root": "GL_MarketDocument",
+  "time_zone": [
+   "UTC"
+  ],
+  "ts_fields": [
+   "businessType",
+   "curveType",
+   "mRID",
+   "objectAggregation",
+   "outBiddingZone_Domain.mRID",
+   "quantity_Measure_Unit.name"
+  ],
+  "units": [
+   "quantity_Measure_Unit.name=MAW"
+  ],
+  "zones": [
+   "10Y1001A1001A73I"
+  ]
+ }
+}
