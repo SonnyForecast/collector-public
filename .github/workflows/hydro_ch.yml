@@ -1,0 +1,76 @@
+name: Swiss inflow and snow
+
+# Added 5 Dec 2026 (thread "Collect Swiss inflow and snowmelt data"): collectors/collect_hydro_ch.py.
+#   foen  FOEN daily mean discharge at all active stations (+ first-seen record for no-look-ahead tests)
+#   fcst  FOEN hydrological forecasts (hydrodaten.admin.ch), archive from 5 Dec 2026
+#   snow  MeteoSwiss OGD daily snow depth / new snow / precipitation / temperature, alpine stations >= 1000 m
+#   slf   SLF IMIS + study-plot daily snow (archive from 5 Dec 2026)
+#   era5  ERA5-Land SWE / snowfall / precipitation / temperature at 27 reservoir catchments + 10-day forecast archive
+# 05:25 UTC all parts (before the 07:00 run); 09:05 UTC foen + fcst again (before the 10:30 run).
+# Data go to the private data repo; logs show counts and dates only.
+on:
+  schedule:
+    - cron: "25 5 * * *"
+    - cron: "5 9 * * *"
+  workflow_dispatch:
+    inputs:
+      parts: {description: "foen fcst snow slf era5 (empty = all)", required: false, default: ""}
+      history: {description: "1 = backfill from start", required: false, default: "0"}
+      start: {description: "history start date", required: false, default: "2010-01-01"}
+  push:   # test runs from the development branch write to a test branch of the data repo, never to main
+    branches: [claude/hydro-inflow-probe]
+    paths: [collectors/collect_hydro_ch.py, .github/workflows/hydro_ch.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hydro_ch
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        if: github.event_name != 'push'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          PARTS="${{ github.event.inputs.parts }}"; H=""; START="${{ github.event.inputs.start }}"
+          [ "${{ github.event.inputs.history }}" = "1" ] && H="--history"
+          if [ "${{ github.event_name }}" = "push" ]; then
+            git checkout -q -b claude/hydro-ch-test; H="--history"; START="2010-01-01"
+          elif [ -z "$PARTS" ] && [ "${{ github.event.schedule }}" = "5 9 * * *" ]; then PARTS="foen fcst"; fi
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_hydro_ch.py ${PARTS:+--parts $PARTS} $H ${START:+--start $START} || rc=1
+          git add data/hydro_ch
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "hydro_ch $(date -u +%Y-%m-%d) (collector-public)"
+          du -sh data/hydro_ch; ls -la data/hydro_ch | awk '{print $5, $9}'
+          if [ "${{ github.event_name }}" = "push" ]; then git push -q -f origin claude/hydro-ch-test && echo "pushed test branch"; exit $rc; fi
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed hydro_ch"; exit $rc; fi
+            sleep 15
+          done
+          echo "::error::could not push"; exit 1
