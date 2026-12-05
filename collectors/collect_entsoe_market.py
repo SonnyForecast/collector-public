@@ -332,7 +332,7 @@ def _fetch_border(token, kind, a, b, t0, t1):
          "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)}
     p.update({"documentType": "A11"} if kind == "flows" else
              {"documentType": "A61", "contract_MarketAgreement.Type": "A01"})
-    return entsoe_api.parse_series(entsoe_api.fetch(token, p))
+    return entsoe_api.parse_series(entsoe_api.fetch(token, p), full_period=(kind == "ntc"))   # A61: whole day published
 
 
 def border_series(token, kind, a, b, y0, y1):
