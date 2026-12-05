@@ -102,7 +102,7 @@ def merge_wide(path, new, index_name="date"):
         old = pd.read_csv(path, index_col=0, dtype={0: str})
         old.columns = old.columns.astype(str)
         new = new.combine_first(old) if len(new) else old   # new values win, old rows kept
-    new = new.sort_index()
+    new = new.groupby(level=0).last().sort_index()   # one row per date
     new = new[sorted(new.columns, key=str)]
     new.to_csv(path, float_format="%.4g")
     return new
@@ -331,7 +331,7 @@ def meteoswiss(history, start):
         if not dfs:
             continue
         x = pd.concat(dfs)
-        x["date"] = pd.to_datetime(x["reference_timestamp"], format="%d.%m.%Y %H:%M")
+        x["date"] = pd.to_datetime(x["reference_timestamp"], format="%d.%m.%Y %H:%M").dt.normalize()   # a few rows carry a time
         x = x[x.date >= pd.Timestamp(start)].drop_duplicates("date", keep="last").set_index("date")
         for k, codes in MS_PARAMS.items():
             for code in codes:
