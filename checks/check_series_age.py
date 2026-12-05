@@ -54,6 +54,8 @@ SERIES = [
     ("actual load (ENTSO-E)", "entsoe/load_*.csv", "ts_utc", "actual_mw", 48, 2, 14),
     ("week-ahead load (ENTSO-E)", "entsoe/load_weekahead_*.csv", "ts_utc", None, 0, None, 0),
     ("physical flows CH (ENTSO-E)", "entsoe/flows_ch_*.csv", "ts_utc", None, 120, 3, 14),
+    ("DK1 / DK2 load from production + exchange (Energinet, backup)", "energinet/balance_*.csv", "ts_utc",
+     "load_est_mw", 48, 3, 14),
     ("NTC CH (ENTSO-E)", "entsoe/ntc_ch_*.csv", "ts_utc", None, 48, None, 0),   # daily 10:20 input of the 10:55 shadow since 5 Dec 2026
     ("generation Europe (ENTSO-E)", "entsoe/europe/gen_*.csv", "ts_utc", None, 84, 6, 14),
     ("DK1 / DK2 generation (Energinet)", "energinet/prodex_*.csv", "ts_utc", None, 36, 3, 14),
@@ -106,8 +108,11 @@ KNOWN = [
 # backup sources (user choice, 4 Dec 2026): a HOLE (not staleness) in these series is a note, not a problem, when the
 # backup file has a value for every hour of it. (series name, backup glob with {year}, backup value column)
 BACKUP = {
-    "load_DK_1": ("energinet/load_DK1_{year}.csv", "actual_mw"),
-    "load_DK_2": ("energinet/load_DK2_{year}.csv", "actual_mw"),
+    # 5 Dec 2026: load derived from Energinet production + net imports (collect_energinet.py --balance); the
+    # ElectricityBalanceNonv load files end 6 Jan 2026. Vs ENTSO-E (24 Nov - 5 Dec): DK2 99 % of hours within 5 %;
+    # DK1 runs ~300 MW high (readers subtract the median difference of the previous 7 days: MAE 159 MW, ~5 %).
+    "load_DK_1": ("energinet/balance_DK1_{year}.csv", "load_est_mw"),
+    "load_DK_2": ("energinet/balance_DK2_{year}.csv", "load_est_mw"),
 }
 
 
