@@ -1,0 +1,52 @@
+name: Telescope Energy CH benchmark (public API)
+# Added 5 Dec 2026 (thread "Switch CH runs to 09:00, 10:00 and 10:55", user approved a daily head-to-head): the
+# competitor's public CH 15-min forecast (10:55, after delivery) and its MAE per decision time (09:00 / 10:00 / 10:55)
+# per delivery day, for spot-ensemble live scoring. Public API without key; history only 14 days -> daily.
+# Data go to the private data repo; logs show counts and days only.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: telescope
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_telescope.py || rc=1
+          git add data/competitor 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "telescope $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep 15
+          done
+          echo "::error::could not push"; exit 1
