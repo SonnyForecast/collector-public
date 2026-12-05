@@ -54,7 +54,7 @@ SERIES = [
     ("actual load (ENTSO-E)", "entsoe/load_*.csv", "ts_utc", "actual_mw", 48, 2, 14),
     ("week-ahead load (ENTSO-E)", "entsoe/load_weekahead_*.csv", "ts_utc", None, 0, None, 0),
     ("physical flows CH (ENTSO-E)", "entsoe/flows_ch_*.csv", "ts_utc", None, 120, 3, 14),
-    ("NTC CH (ENTSO-E)", "entsoe/ntc_ch_*.csv", "ts_utc", None, 96, None, 0),
+    ("NTC CH (ENTSO-E)", "entsoe/ntc_ch_*.csv", "ts_utc", None, 48, None, 0),   # daily 10:20 input of the 10:55 shadow since 5 Dec 2026
     ("generation Europe (ENTSO-E)", "entsoe/europe/gen_*.csv", "ts_utc", None, 84, 6, 14),
     ("DK1 / DK2 generation (Energinet)", "energinet/prodex_*.csv", "ts_utc", None, 36, 3, 14),
     ("load Europe (ENTSO-E)", "entsoe/europe/load_*.csv", "ts_utc", None, 84, 6, 14),

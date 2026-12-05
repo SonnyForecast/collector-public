@@ -44,6 +44,9 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - name: History of the last days (run-input timing check, dq_timing.py)
+        working-directory: data-repo
+        run: git fetch -q --shallow-since="$(date -u -d '6 days ago' +%F)" origin HEAD || echo "history fetch failed (timing check will be skipped)"
       - name: Check, fix, report
         id: dq
         run: |

@@ -5,6 +5,7 @@ Builds on check_series_age.py (same series list, limits and known source gaps) a
 1. value checks on hourly series: prices outside the SDAC limits, robust outliers in volumes, unit shifts, frozen
    feeds, duplicate timestamps, timestamps off the 15-min grid (newest data only: the last 7 days); time zones
    (dq_time.py: UTC offsets, DST days, hour shifts against solar noon and a second copy, SDAC delivery days);
+   run-input timing (dq_timing.py: was each input in the repo before the 07:00 run read it; shadows as notes);
 2. safe fixes (rule decided by the user, 2 Dec 2026; see dq_rules.py): a stale series or a short hole whose collector
    is known gets that collector's workflow re-run (re-fetch from the original source), at most MAX_ATTEMPTS times;
    nothing in stored history is ever changed by this job;
@@ -33,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_series_age as sa  # noqa: E402
 import dq_rules as R  # noqa: E402
 import dq_time  # noqa: E402
+import dq_timing  # noqa: E402
 
 UTC = timezone.utc
 REPO = os.environ.get("COLLECTOR_REPO", "SonnyForecast/collector-public")
@@ -303,6 +305,14 @@ def scan(now):
                         add(f"{kind}:{fstem}", kind, label, fstem, rel, "; ".join(sums))
                 except (OSError, ValueError, EOFError) as e:
                     add(f"unreadable:{stem}", "unreadable", label, stem, rel, f"value check failed ({type(e).__name__})")
+    # input timing against the forecast runs (user, 5 Dec 2026)
+    try:
+        tprobs, tnotes = dq_timing.timing_checks(sa.ROOT, now)
+        notes += tnotes
+        for kind, key, label, rel, summary in tprobs:
+            add(f"{kind}:{key}", kind, f"run input timing: {label}", key, rel, summary)
+    except Exception as e:                                         # never let this check stop the others
+        notes.append(f"timing check failed ({type(e).__name__})")
     return items, notes, info
 
 

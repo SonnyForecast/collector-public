@@ -149,6 +149,13 @@ OPTIONS = {
         ("Accept as the source's timing", "The source itself publishes it this way (checked against an independent "
                                           "copy); listed as known, readers decide."),
     ],
+    "timing": [
+        ("* Collect it earlier", "Start that collector from the Modal schedule before the run's bundle (as for the "
+                                 "EEX settlements and actual load since 4 Dec); Live thread."),
+        ("Fetch it in the run", "The run fetches the input itself at run time, as it does for prices and weather."),
+        ("Use an older value", "Change the input's rule to the last value that is reliably in time (e.g. D−3), in "
+                               "the backtest too, so live and backtest match."),
+    ],
     "misaligned": [
         ("* Fix the collector", "Timestamps off the 15-min grid point to a time-zone or parsing bug; repair and "
                                 "re-fetch."),
