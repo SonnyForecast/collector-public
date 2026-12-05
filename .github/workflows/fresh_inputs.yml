@@ -1,0 +1,76 @@
+name: On-time live inputs (fetch + quality gate, test and timing probe)
+
+# collectors/fresh_inputs.py on a copy of HPFC-data: fetches the inputs of one live run (issue 0700 / 1030) straight
+# from the sources, checks schema, units, time zone, completeness and values, and polls until they are all there or
+# until `until` (Zurich time). Read-only: nothing is pushed. Used to test the gate on real data and to measure when
+# each source publishes; the live runs call the same script on Modal (spot-ensemble CH/modal/app.py).
+# Logs show names, counts, times and states only (public repository).
+on:
+  push:
+    branches: [fresh-inputs]          # test runs from the PR branch (learn the schemas); removed before merge
+  workflow_dispatch:
+    inputs:
+      issue: {description: "0700 | 1030", required: false, default: "0700"}
+      day: {description: "delivery day D (empty = tomorrow, Zurich)", required: false, default: ""}
+      until: {description: "poll until this Zurich time HH:MM (empty = one round)", required: false, default: ""}
+      every: {description: "seconds between rounds", required: false, default: "180"}
+      learn: {description: "store the schema of sources without one (prints it for review)", required: false, default: "false"}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fresh_inputs-${{ github.event.inputs.issue || 'push' }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        issue: ["${{ github.event.inputs.issue || '0700' }}", "${{ github.event_name == 'push' && '1030' || 'none' }}"]
+        exclude:
+          - issue: none
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            collect_eex.py
+            check_data_health.py
+            tools
+            DATA_BACKEND
+            data/entsoe
+            data/eex
+            data/swissgrid
+            data/weather_fc/history_ens
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Fetch and check
+        env:
+          DATA_ROOT: ${{ github.workspace }}/data-repo
+          ISSUE: ${{ matrix.issue }}
+          DAY: ${{ github.event.inputs.day }}
+          UNTIL: ${{ github.event.inputs.until }}
+          EVERY: ${{ github.event.inputs.every }}
+          LEARN: ${{ github.event_name == 'push' && 'true' || github.event.inputs.learn }}
+        run: |
+          args="--issue ${ISSUE:-0700} --every ${EVERY:-180} --status $RUNNER_TEMP/status.json"
+          [ -n "$DAY" ] && args="$args --day $DAY"
+          [ -n "$UNTIL" ] && args="$args --until $UNTIL"
+          [ "$LEARN" = "true" ] && args="$args --learn"
+          python collectors/fresh_inputs.py $args || echo "::warning::some inputs not ok at the end (see the log)"
