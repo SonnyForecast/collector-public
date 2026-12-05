@@ -80,6 +80,8 @@ EUROPE_PART = {"gen": "gen", "load": "load", "price": "price"}
 ACCEPTED = [
     ("outlier:entsoe/europe/gen_SE_1.csv", "SE_1 'other' ~94 MW since 1 Dec, same at the source (ENTSO-E copy)",
      "2026-12-04, user"),
+    ("timezone:entsoe/europe/gen_BG.csv", "BG 'solar' output after sunset since late 2025 (likely battery output "
+     "reported as solar), same in the independent ENTSO-E copy; not a time-zone shift", "2026-12-05, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
