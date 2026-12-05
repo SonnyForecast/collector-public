@@ -310,8 +310,14 @@ def eex_settlements(D: date, schema, learn, learned, written, refetch=False):
         bak = f.with_suffix(".csv.bak")
         if f.exists():
             shutil.copy2(f, bak)
-        r = subprocess.run([sys.executable, str(script), "--days", "4"], cwd=ROOT, capture_output=True, text=True,
-                           timeout=900)
+        # only the contracts the run reads (CH month / week futures, THE gas, EUA): ~90 requests, ~2 min, instead of
+        # the ~15 min of the whole list; the GitHub collector fills the rest later the same way (same file, same keys)
+        code = ("import collect_eex as ce\n"
+                "full = ce.jobs\n"
+                "ce.jobs = lambda today: [j for j in full(today) if (j[2] in ('CH', 'THE') and j[5] in "
+                "('Month', 'Week', None)) or j[2] == 'EU']\n"
+                "ce.collect(4)\n")
+        r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=900)
         say("eex:", (r.stdout.strip().splitlines() or ["(no output)"])[-1][:200], "exit", r.returncode)
         if not have():
             if bak.exists():
@@ -324,10 +330,12 @@ def eex_settlements(D: date, schema, learn, learned, written, refetch=False):
         prev = dates[-1] if dates else None
         got = {"columns": csv_header(f),
                "area_product": sorted({f"{r['area']}/{r['product']}/{r['maturity_type']}" for r in rows
-                                       if r["trade_date"] == want})}
+                                       if r["trade_date"] == want and r["area"] in ("CH", "THE", "EU")
+                                       and r["maturity_type"] in ("Month", "Week", "Spot")})}
         d = diff_schema("eex_settlements", {"columns": got["columns"]}, schema, learn, learned)
         if prev:
-            before = {f"{r['area']}/{r['product']}/{r['maturity_type']}" for r in rows if r["trade_date"] == prev}
+            before = {f"{r['area']}/{r['product']}/{r['maturity_type']}" for r in rows if r["trade_date"] == prev
+                      and r["area"] in ("CH", "THE", "EU") and r["maturity_type"] in ("Month", "Week", "Spot")}
             gone, new = sorted(before - set(got["area_product"])), sorted(set(got["area_product"]) - before)
             if gone:
                 d.append(f"eex_settlements: products missing on {want} that {prev} had: {gone}")
