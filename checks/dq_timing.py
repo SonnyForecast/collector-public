@@ -13,13 +13,14 @@ tested for what the run needs (e.g. all hours of D−2 for actual load). Needs t
 Inputs the runs fetch themselves at run time (day-ahead prices, Open-Meteo weather) are not read from the data repo and
 are not checked here. Public log: names, days and times only, never values.
 """
+import csv
+import gzip
 import io
 import subprocess
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-import pandas as pd
 
 ZH = ZoneInfo("Europe/Zurich")
 UTC = timezone.utc
@@ -88,12 +89,26 @@ def last_ts(repo, sha, path, col):
     b = repo.read(sha, path)
     if b is None:
         return None
-    d = pd.read_csv(io.BytesIO(b), usecols=["ts_utc", col])
-    d = d[d[col].notna()]
-    if d.empty:
-        return None
-    t = pd.Timestamp(d.ts_utc.max())
-    return (t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")).to_pydatetime()
+    best = None
+    for r in _rows(b):
+        if (r.get(col) or "").strip() not in ("", "nan") and r.get("ts_utc"):
+            t = _parse(r["ts_utc"])
+            if best is None or t > best:
+                best = t
+    return best
+
+
+def _rows(b, gz=False):
+    return csv.DictReader(io.StringIO((gzip.decompress(b) if gz else b).decode("utf-8")))
+
+
+def _parse(s):
+    t = datetime.fromisoformat(s.strip().replace("Z", "+00:00"))
+    return t.replace(tzinfo=UTC) if t.tzinfo is None else t.astimezone(UTC)
+
+
+def _max_col(b, col, gz=False):
+    return max((r[col] for r in _rows(b, gz) if r.get(col)), default="")
 
 
 def csv_upto(path_fmt, col, need):
@@ -115,7 +130,7 @@ def settlements():
         b = repo.read(sha, "data/eex/settlements.csv")
         if b is None:
             return False
-        return pd.read_csv(io.BytesIO(b), usecols=["trade_date"]).trade_date.max() >= \
+        return _max_col(b, "trade_date") >= \
             str(_last_weekday(I - timedelta(days=1)))
     return paths, ok
 
@@ -129,7 +144,7 @@ def ens_init(day_of):
         b = repo.read(sha, paths(I)[0])
         if b is None:
             return False
-        return pd.read_csv(io.BytesIO(b), compression="gzip", usecols=["init_utc"]).init_utc.max() >= \
+        return _max_col(b, "init_utc", gz=True) >= \
             f"{day_of(I)} 00:00"
     return paths, ok
 
