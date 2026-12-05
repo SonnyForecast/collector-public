@@ -87,7 +87,7 @@ def get(url, tries=5, **kw):
                 break
         except requests.RequestException as e:
             last = type(e).__name__
-        time.sleep(10 * (i + 1))
+        time.sleep(60 * (i + 1) if last == "429" else 10 * (i + 1))
     raise RuntimeError(f"gave up ({last})")
 
 
@@ -169,7 +169,9 @@ def foen(history, start):
     if history:
         a = f"{start}T00:00:00Z"
         b = (NOW + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
-        for no in active:   # one station per query: < 10 000 rows each from 2000 on
+        for k, no in enumerate(active):   # one station per query: < 10 000 rows each from 2000 on
+            if k % 25 == 0:
+                print(f"  FOEN history: station {k}/{len(active)}", flush=True)
             try:
                 x = _q_rows(gql(Q_DAILY % (",$s:String!", "station:{no:{_eq:$s}},"), {"a": a, "b": b, "s": no}))
             except RuntimeError as e:
@@ -300,7 +302,9 @@ def meteoswiss(history, start):
     st[[c for c in keep if c in st.columns]].to_csv(OUT / "meteoswiss_stations.csv", index=False)
     print(f"  MeteoSwiss alpine stations >= 1000 m: {len(st)}")
     frames = {k: {} for k in MS_PARAMS}
-    for r in st.itertuples():
+    for k, r in enumerate(st.itertuples()):
+        if k % 25 == 0:
+            print(f"  MeteoSwiss: station {k}/{len(st)}", flush=True)
         a = r.station_abbr.lower()
         parts = ["d_historical", "d_recent"] if history else ["d_recent"]
         dfs = []
@@ -428,6 +432,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     rc = 0
     for p in a.parts:
+        t0 = time.time()
         print(f"== {p}", flush=True)
         try:
             {"foen": lambda: foen(a.history, a.start), "fcst": fcst,
@@ -436,6 +441,7 @@ def main():
         except Exception as e:   # one source down must not stop the others
             print(f"::error::{p} failed: {type(e).__name__} {str(e)[:160]}")
             rc = 1
+        print(f"   {p}: {time.time() - t0:.0f} s", flush=True)
     raise SystemExit(rc)
 
 
