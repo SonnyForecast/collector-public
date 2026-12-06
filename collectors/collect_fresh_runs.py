@@ -412,9 +412,9 @@ def icon_eu_dwd():
 
 def inspect_dwd():
     """Print what DWD open data serves for ICON-EU now: status of the listing pages and a few file names (no data)."""
-    base = os.environ.get("DWD_PROBE", "https://opendata.dwd.de/weather/nwp/v1/")
+    base = os.environ.get("DWD_PROBE", "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/T_2M/r/")
     seen = [base]
-    while len(seen) < 8:                       # walk the first sub-folders (names and counts only)
+    while len(seen) < 6:                       # walk the first sub-folders (names and counts only)
         url = seen[-1]
         try:
             r = requests.get(url, headers=UA, timeout=60)
