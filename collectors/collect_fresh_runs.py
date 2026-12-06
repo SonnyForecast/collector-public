@@ -459,7 +459,8 @@ def icon_eu_dwd():
             for v in ("ASWDIR_S", "ASWDIFD_S"):
                 rad[v] = None if n == 0 else n * vals[(v, n)] - (n - 1) * vals[(v, n - 1)]
             for k, p in enumerate(pts.point):
-                ghi = None if n == 0 else float(rad["ASWDIR_S"][k] + rad["ASWDIFD_S"][k])   # stored as computed
+                ghi = None if n == 0 else max(0.0, float(rad["ASWDIR_S"][k] + rad["ASWDIFD_S"][k]))  # de-averaging
+                # leaves night values of about -0.2 W/m2 (rounding of the averages); 0 there, as the GFS reader does
                 rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
                              vals[("T_2M", n)][k] - 273.15, float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
                              ghi, vals[("CLCT", n)][k]))
