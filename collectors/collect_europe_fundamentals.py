@@ -20,6 +20,11 @@ ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the scri
              for year Y about a week before Y starts, so the current and the next year are refreshed every run.
              first_seen_utc = first run that saw the row (for years backfilled on 1 Dec 2026 that is the backfill
              date, not the publication date). Rows dropped by ENTSO-E later are kept.
+  A73 / A16  actual generation per generation unit -> data/entsoe/europe/unitgen_<zone>_<year>.csv (part "unitgen",
+             added 6 Dec 2026 for the plant-bids thread: revealed bid thresholds per unit / owner for the PyPSA member;
+             not in the default parts). Hourly mean MW, one column per generation-unit EIC (suffix "_cons" for pumping
+             consumption series); unit names and types in unitgen_names_<zone>_<year>.csv (eic, name, psr, type, first_seen).
+             The API serves at most one day per request, so a year is ~365 requests; run per zone for a backfill.
 Past years are fetched once; the current and previous year are refreshed every run (realised data get revised for a
 few weeks; for point-in-time model inputs use only values of D-2 and older).
 
@@ -28,6 +33,7 @@ few weeks; for point-in-time model inputs use only values of D-2 and older).
     python collect_europe_fundamentals.py --years 2023 --zones SI --parts gen --force   # repair a gap in a past year
     python collect_europe_fundamentals.py --zone-set sdac --parts gen load price installed   # other SDAC zones
     python collect_europe_fundamentals.py --parts units --years 2021 2022 2023 2024 2025 2026 2027   # unit backfill
+    python collect_europe_fundamentals.py --parts unitgen --zones CH --years 2026        # per-unit output, one zone
 """
 import argparse
 import os
@@ -164,6 +170,92 @@ def collect(token, part, zone, eic, y):
     return df.round(1)
 
 
+def days(y):
+    """One-day windows of year y (UTC midnights) up to now; A73 is served for at most one day per request."""
+    d = datetime(y, 1, 1, tzinfo=timezone.utc)
+    end = min(datetime(y + 1, 1, 1, tzinfo=timezone.utc), datetime.now(timezone.utc))
+    while d < end:
+        yield d, min(d + timedelta(days=1), end)
+        d += timedelta(days=1)
+
+
+def parse_unitgen(xml_bytes, names):
+    """A73 document: one TimeSeries per generation unit (MktPSRType/PowerSystemResources mRID + name, psrType).
+    Returns {column: pd.Series}; fills names[eic] = (name, psr). Consumption series (pumping) get the suffix _cons."""
+    cols = {}
+    if not xml_bytes:
+        return cols
+    for ts in entsoe_api.children(ET.fromstring(xml_bytes), "TimeSeries"):
+        res = entsoe_api.find(ts, "PowerSystemResources")
+        eic = getattr(entsoe_api.find(res, "mRID"), "text", None) if res is not None else None
+        if eic is None:
+            eic = getattr(entsoe_api.find(ts, "registeredResource.mRID"), "text", None)
+        if eic is None:
+            continue
+        psr = getattr(entsoe_api.find(ts, "psrType"), "text", None)
+        names.setdefault(eic, (getattr(entsoe_api.find(res, "name"), "text", None) if res is not None else None, psr))
+        col = eic + ("_cons" if entsoe_api.find(ts, "outBiddingZone_Domain.mRID") is not None else "")
+        vals = {}
+        for per in entsoe_api.children(ts, "Period"):
+            for t, v in entsoe_api.period_points(ts, per):
+                vals[t] = v
+        s = pd.Series(vals, dtype=float)
+        cols[col] = s if col not in cols else pd.concat([cols[col], s])
+    return cols
+
+
+# A73 is published per control area: zones made of several control areas are queried area by area (6 Dec 2026:
+# DE_LU under its bidding-zone code returned no data for 2023-26).
+UNITGEN_DOMAINS = {"DE_LU": ["10YDE-EON------1", "10YDE-VE-------2", "10YDE-RWENET---I", "10YDE-ENBW-----N"]}
+
+
+def collect_unitgen(token, zone, eic, y, names):
+    """Hourly mean MW per generation unit for year y, one request per day and domain (failed days are skipped and logged)."""
+    frames, failed = [], 0
+    for d0, d1 in days(y):
+        cols = {}
+        try:
+            for dom in UNITGEN_DOMAINS.get(zone, [eic]):
+                p = {"documentType": "A73", "processType": "A16", "in_Domain": dom,
+                     "periodStart": ymdhm(d0), "periodEnd": ymdhm(d1)}
+                raw = entsoe_api.fetch(token, p)
+                entsoe_api.check_units(raw, entsoe_api.POWER, f"unitgen {zone} {d0.date()}")
+                for k, v in parse_unitgen(raw, names).items():
+                    cols[k] = v if k not in cols else pd.concat([cols[k], v])
+                time.sleep(0.3)
+            if cols:
+                df = pd.DataFrame({k: v[~v.index.duplicated(keep="last")] for k, v in cols.items()}).sort_index()
+                df.index = pd.DatetimeIndex(df.index).tz_convert("UTC")
+                frames.append(df.resample("1h").mean())
+        except Exception as e:
+            failed += 1
+            print("  FAILED unitgen", zone, d0.date(), str(e)[:200])
+        time.sleep(0.3)
+    print(f"  unitgen {zone} {y}: {len(frames)} days with data, {failed} failed")
+    if not frames:
+        return pd.DataFrame()
+    df = pd.concat(frames).sort_index()
+    df = df.T.groupby(level=0).last().T if df.columns.duplicated().any() else df
+    df = df[~df.index.duplicated(keep="last")]
+    df.index.name = "ts_utc"
+    return df.round(0)
+
+
+def store_unitgen_names(zone, y, names):
+    """Per zone and year (parallel backfill jobs of one zone must not write the same file)."""
+    if not names:
+        return
+    f = OUT / f"unitgen_names_{zone}_{y}.csv"
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    df = pd.DataFrame([dict(eic=k, name=v[0], psr=v[1], type=PSR.get(v[1], v[1]), first_seen_utc=today)
+                       for k, v in names.items()])
+    if f.exists():
+        prev = pd.read_csv(f)
+        df = pd.concat([prev, df]).drop_duplicates("eic", keep="first") if len(df) else prev
+    if len(df):
+        df.sort_values(["type", "eic"]).to_csv(f, index=False)
+
+
 def installed(token, zone, eic, years):
     rows = []
     for y in years:
@@ -268,7 +360,27 @@ def main():
                 f = OUT / f"{part}_{zone}_{y}.csv"
                 if f.exists() and y < this - 1 and not a.force:
                     continue
-                df = collect(token, part, zone, eic, y)
+                if part == "unitnames":          # names only: one day per month (cheap; fills unitgen_names_<zone>_<year>)
+                    names = {}
+                    for m in range(1, 13):
+                        d0 = datetime(y, m, 1, tzinfo=timezone.utc)
+                        if d0 > datetime.now(timezone.utc):
+                            break
+                        try:
+                            for dom in UNITGEN_DOMAINS.get(zone, [eic]):
+                                parse_unitgen(entsoe_api.fetch(token, {"documentType": "A73", "processType": "A16", "in_Domain": dom,
+                                                                       "periodStart": ymdhm(d0), "periodEnd": ymdhm(d0 + timedelta(days=1))}), names)
+                        except Exception as e:
+                            print("  FAILED unitnames", zone, d0.date(), str(e)[:200])
+                    store_unitgen_names(zone, y, names)
+                    print("unitnames", zone, y, len(names), "units")
+                    continue
+                if part == "unitgen":
+                    names = {}
+                    df = collect_unitgen(token, zone, eic, y, names)
+                    store_unitgen_names(zone, y, names)
+                else:
+                    df = collect(token, part, zone, eic, y)
                 if f.exists():
                     prev = pd.read_csv(f, index_col="ts_utc", parse_dates=["ts_utc"])
                     df = df.combine_first(prev) if len(df) else prev
@@ -304,7 +416,7 @@ def stale_check(parts, zones, this):
     now = pd.Timestamp.now(tz="UTC")
     stale = []
     for zone in zones:
-        for part in [p for p in parts if p not in YEARLY]:
+        for part in [p for p in parts if p not in YEARLY and p != "unitnames"]:
             f = OUT / f"{part}_{zone}_{this}.csv"
             last = pd.read_csv(f, usecols=["ts_utc"])["ts_utc"].max() if f.exists() else None
             age = (now - pd.Timestamp(last)).total_seconds() / 3600 if last else None
