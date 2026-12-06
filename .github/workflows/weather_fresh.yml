@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "snapshot | icon_eu | icon_eu_dwd | inspect_icon"
+        description: "snapshot | icon_eu | icon_eu_dwd | inspect_icon | inspect_dwd"
         required: false
         default: "snapshot"
       start:
@@ -70,6 +70,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           C=$GITHUB_WORKSPACE/collectors/collect_fresh_runs.py
           if [ "$MODE" = "inspect_icon" ]; then python $C inspect_icon; exit $?; fi
+          if [ "$MODE" = "inspect_dwd" ]; then python $C inspect_dwd; exit $?; fi
           rc=0
           if [ "$MODE" = "snapshot" ]; then
             python $C availability || rc=1

@@ -410,6 +410,17 @@ def icon_eu_dwd():
     return rc
 
 
+def inspect_dwd():
+    """Print what DWD open data serves for ICON-EU now: status of the listing pages and a few file names (no data)."""
+    for url in ("https://opendata.dwd.de/weather/nwp/", f"{DWD_EU}/", f"{DWD_EU}/00/", f"{DWD_EU}/00/t_2m/"):
+        try:
+            r = requests.get(url, headers=UA, timeout=60)
+            names = re.findall(r'href="([^"?/][^"]*)"', r.text)
+            print(url, r.status_code, len(names), "entries:", names[:6], "...", names[-3:], flush=True)
+        except requests.RequestException as e:
+            print(url, "failed", type(e).__name__, flush=True)
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "availability"
     if cmd == "availability":
@@ -420,6 +431,8 @@ if __name__ == "__main__":
         icon_eu(_arg("--start", "2024-01-01"))
     elif cmd == "inspect_icon":
         inspect_icon()
+    elif cmd == "inspect_dwd":
+        inspect_dwd()
     elif cmd == "icon_eu_dwd":
         sys.exit(icon_eu_dwd())
     else:
