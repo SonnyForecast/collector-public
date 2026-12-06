@@ -25,6 +25,8 @@ Quality gate (user, 5 Dec 2026: "when the data is fetched we should check its qu
     1–3 of 4 quarters, unit shifts, outliers, x2 / x4 spikes, frozen feed, UTC offsets, DST row counts, hour shifts)
     run on the file before and after the merge; a problem that only appears after the merge blocks it and the old
     file is kept (safe fixes only: the next round re-fetches).
+  * gross values — a load value in the fetched window outside 0.4–2.5 × the column's 28-day median is blanked (the run
+    reads it as missing) and reported ("suspect"); stored hours the source no longer gives as complete are dropped too.
   * load ratio — hours of D−2 with actual / day-ahead forecast load outside 0.8–1.25 (source error seen for CH in
     Nov 2026) are reported as "suspect"; the run's own LOAD_MASK decides what to do with them.
 
@@ -60,6 +62,8 @@ LOAD_ZONES = {"CH": "10YCH-SWISSGRIDZ", "DE_LU": "10Y1001A1001A82H", "FR": "10YF
               "IT_NORTH": "10Y1001A1001A73I"}
 LOAD_RATIO = (0.8, 1.25)
 SUSPECT_HOURS = 6                                   # hours of D−2 outside LOAD_RATIO before a zone is "suspect"
+GROSS = (0.4, 2.5)          # a load value outside this multiple of its 28-day median is a gross source error (6 Dec:
+                            # ENTSO-E CH actual 20 836 580 MW on 3 Dec 23:00 UTC): blanked in the window the run reads
 
 
 def now_utc():
@@ -194,9 +198,10 @@ def entsoe_load(D: date, issue: str, schema, learn, learned, written):
     aD, bD = local_day_utc(D)
     start, end = a2 - pd.Timedelta(days=1), bD
     for zone, eic in LOAD_ZONES.items():
-        cols, bad = {}, []
+        cols, bad, span = {}, [], {}
         for col, proc in (("forecast_mw", "A01"), ("actual_mw", "A16")):
             stop = min(end, pd.Timestamp(now_utc()).floor("h") + pd.Timedelta(hours=1)) if proc == "A16" else end
+            span[col] = (start, stop)
             try:
                 xml = entsoe_api.fetch(tok, {"documentType": "A65", "processType": proc, "outBiddingZone_Domain": eic,
                                              "periodStart": start.strftime("%Y%m%d%H%M"),
@@ -231,8 +236,30 @@ def entsoe_load(D: date, issue: str, schema, learn, learned, written):
                 mine["state"] = "schema_changed"; ok = False; continue
             merged = part.reindex(columns=["forecast_mw", "actual_mw"])
             if old is not None:
+                old = old.copy()
+                old.index = pd.DatetimeIndex(old.index, tz="UTC") if old.index.tz is None else old.index.tz_convert("UTC")
+                for c, (s0, s1) in span.items():         # in the fetched window the source decides, also by absence
+                    if new[c].notna().any():               # (an hour it now drops as incomplete is not kept from old)
+                        w = (old.index >= s0) & (old.index < s1)
+                        gone = int((old.loc[w, c].notna() & part[c].reindex(old.index[w]).isna()).sum())
+                        if gone:
+                            mine["detail"].append(f"{zone} {c}: {gone} stored hour(s) the source no longer gives "
+                                                  f"complete dropped")
+                        old.loc[w, c] = float("nan")
                 merged = merged.combine_first(old)      # newest source values win in the window (source revisions)
             merged = merged.sort_index(); merged.index.name = "ts_utc"
+            for c, (s0, s1) in span.items():             # gross source errors in the window: blank, report
+                ref = merged[c][(merged.index >= s0 - pd.Timedelta(days=28)) & (merged.index < s0)].median()
+                if not ref > 0:
+                    continue
+                w = merged[c][(merged.index >= s0) & (merged.index < s1)]
+                g = w.index[(w < GROSS[0] * ref) | (w > GROSS[1] * ref)]
+                if len(g):
+                    merged.loc[g, c] = float("nan")
+                    mine["detail"].append(f"{zone} {c}: {len(g)} hour(s) outside {GROSS[0]}-{GROSS[1]} x the 28-day "
+                                          f"median blanked (gross source error), first {g[0]:%Y-%m-%d %H:%M} UTC")
+                    mine.setdefault("gross_hours", {})[zone] = mine.get("gross_hours", {}).get(zone, []) + \
+                        [f"{t:%Y-%m-%d %H:%M}" for t in g]
             if old is not None and merged.equals(old.sort_index()):
                 continue
             if write_checked(f, merged, mine, f.name):
@@ -248,7 +275,12 @@ def entsoe_load(D: date, issue: str, schema, learn, learned, written):
         hD = pd.date_range(aD, bD, freq="h", inclusive="left")
         act = st.actual_mw.reindex(h2)
         fc = st.forecast_mw.reindex(hD)
-        if act.notna().all():
+        gross = set(res_a.get("gross_hours", {}).get(zone, [])) | set(res_f.get("gross_hours", {}).get(zone, []))
+        if gross:                                       # blanked on purpose: complete, but suspect
+            (res_a if need_act else res_f).setdefault("suspect_zones", []).append(zone)
+        has_a = act.notna() | act.index.strftime("%Y-%m-%d %H:%M").isin(gross)
+        has_f = fc.notna() | fc.index.strftime("%Y-%m-%d %H:%M").isin(gross)
+        if has_a.all():
             res_a["zones_ok"].append(zone)
             r = (act / st.forecast_mw.reindex(h2)).dropna()
             n_out = int(((r < LOAD_RATIO[0]) | (r > LOAD_RATIO[1])).sum())
@@ -257,11 +289,11 @@ def entsoe_load(D: date, issue: str, schema, learn, learned, written):
                                        f"{LOAD_RATIO[0]}-{LOAD_RATIO[1]} (suspect at the source)")
                 res_a.setdefault("suspect_zones", []).append(zone)
         else:
-            res_a["detail"].append(f"{zone}: actual load of D-2 has {int(act.notna().sum())}/{len(h2)} hours")
-        if fc.notna().all():
+            res_a["detail"].append(f"{zone}: actual load of D-2 has {int(has_a.sum())}/{len(h2)} hours")
+        if has_f.all():
             res_f["zones_ok"].append(zone)
         else:
-            res_f["detail"].append(f"{zone}: load forecast of D has {int(fc.notna().sum())}/{len(hD)} hours")
+            res_f["detail"].append(f"{zone}: load forecast of D has {int(has_f.sum())}/{len(hD)} hours")
         if not ok or bad:
             mine["detail"] += bad
             mine["blocked"] = True
