@@ -2,7 +2,9 @@ name: Fresh weather runs and TSO forecasts (publication times, ICON-EU history)
 
 # For the 07:00 and 10:25 (Europe/Zurich) issues: which weather runs are really out (DWD ICON / ICON-EU / ICON-D2,
 # ECMWF open data HRES + ENS, NOAA GFS; HEAD requests only) and the ENTSO-E day-ahead wind / solar forecasts as they
-# stand, stored with the fetch time; plus the DWD ICON-EU history from dynamical.org (CC BY 4.0) once a day.
+# stand, stored with the fetch time; plus the DWD ICON-EU history (CC BY 4.0) twice a day (01:17 / 13:17): from
+# dynamical.org, then straight from DWD open data for the runs DWD still serves (6 Dec 2026: dynamical.org stopped
+# after 3 Dec 00 UTC; DWD keeps each run folder ~1 day, so two runs a day catch all four inits).
 # Crons in UTC run just before both issues in winter (CET) and in summer (CEST): 04:40 / 05:40 and 08:05 / 09:05.
 # Schedules had not fired by 3 Dec 13:25 UTC (manual runs fine): this commit re-registers them on main.
 # Public repo: free Actions minutes; the snapshot jobs take ~2 min, the ICON-EU job up to 5 h while backfilling.
@@ -13,10 +15,11 @@ on:
     - cron: "5 8 * * *"
     - cron: "5 9 * * *"
     - cron: "17 13 * * *"
+    - cron: "17 1 * * *"
   workflow_dispatch:
     inputs:
       mode:
-        description: "snapshot | icon_eu | inspect_icon"
+        description: "snapshot | icon_eu | icon_eu_dwd | inspect_icon | inspect_dwd"
         required: false
         default: "snapshot"
       start:
@@ -28,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: weather_fresh-${{ github.event.schedule == '17 13 * * *' && 'icon' || github.event.inputs.mode || 'snapshot' }}
+  group: weather_fresh-${{ (github.event.schedule == '17 13 * * *' || github.event.schedule == '17 1 * * *') && 'icon' || github.event.inputs.mode || 'snapshot' }}
   cancel-in-progress: false
 
 jobs:
@@ -37,7 +40,7 @@ jobs:
     timeout-minutes: 330
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
-      MODE: ${{ github.event.schedule == '17 13 * * *' && 'icon_eu' || github.event.inputs.mode || 'snapshot' }}
+      MODE: ${{ (github.event.schedule == '17 13 * * *' || github.event.schedule == '17 1 * * *') && 'icon_eu' || github.event.inputs.mode || 'snapshot' }}
       START: ${{ github.event.inputs.start || '2026-02-10' }}
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
       DIRS: data/weather_fc/availability data/entsoe/wsfc_snapshots data/weather_fc/history_icon_eu
@@ -59,7 +62,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q requests pandas
-      - run: pip install -q "dynamical-catalog>=0.8.0" "xarray>=2025.1.2" "zarr>=3.0.8" "dask[array]" fsspec aiohttp
+      - run: pip install -q "dynamical-catalog>=0.8.0" "xarray>=2025.1.2" "zarr>=3.0.8" "dask[array]" fsspec aiohttp "eccodes>=2.38"
       - name: Collect and push
         working-directory: data-repo
         run: |
@@ -67,13 +70,18 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           C=$GITHUB_WORKSPACE/collectors/collect_fresh_runs.py
           if [ "$MODE" = "inspect_icon" ]; then python $C inspect_icon; exit $?; fi
+          if [ "$MODE" = "inspect_dwd" ]; then python $C inspect_dwd; exit $?; fi
           rc=0
           if [ "$MODE" = "snapshot" ]; then
             python $C availability || rc=1
             python $C tso || rc=1
             msg="Fresh runs availability + TSO forecasts"
+          elif [ "$MODE" = "icon_eu_dwd" ]; then
+            python $C icon_eu_dwd || rc=1
+            msg="ICON-EU weather history (DWD)"
           else
             python $C icon_eu --start "$START" || rc=1
+            python $C icon_eu_dwd || rc=1
             msg="ICON-EU weather history"
           fi
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done
