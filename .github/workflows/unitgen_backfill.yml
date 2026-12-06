@@ -6,6 +6,8 @@ name: Per-unit generation backfill (ENTSO-E A73)
 # years for a backfill. IT_NORTH is left out: ENTSO-E serves no A73 data under its bidding-zone code (checked 2023-26).
 # Logs show counts and dates only.
 on:
+  push:
+    branches: [unitgen-backfill2]
   schedule:
     - cron: "40 2 * * 0"
   workflow_dispatch:
@@ -22,8 +24,8 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        zone: ${{ fromJSON(github.event.inputs.zones || '["CH","AT","FR","DE_LU"]') }}
-        year: ${{ fromJSON(github.event.inputs.years || '["cur","prev"]') }}
+        zone: ${{ fromJSON(github.event.inputs.zones || '["FR","DE_LU"]') }}
+        year: ${{ fromJSON(github.event.inputs.years || '[2023,2024,2025,"cur"]') }}
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
