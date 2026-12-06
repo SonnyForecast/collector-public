@@ -1,0 +1,65 @@
+name: Per-unit generation backfill (ENTSO-E A73)
+# Added 6 Dec 2026 (spot-ensemble plant-bids thread): actual generation per generation unit, hourly MW, for the PyPSA
+# zones, data/entsoe/europe/unitgen_<zone>_<year>.csv (+ unitgen_names_<zone>.csv). One job per zone-year (A73 serves
+# one day per request, ~85 min per zone-year). Runs on a push to branch unitgen-backfill or by dispatch once merged.
+# Logs show counts and dates only.
+on:
+  push:
+    branches: [unitgen-backfill]
+  workflow_dispatch:
+    inputs:
+      zones: {description: "JSON list of zones", required: false, default: '["CH","AT","IT_NORTH","FR","DE_LU"]'}
+      years: {description: "JSON list of years", required: false, default: '[2023,2024,2025,2026]'}
+permissions:
+  contents: read
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        zone: ${{ fromJSON(github.event.inputs.zones || '["CH","AT","IT_NORTH","FR","DE_LU"]') }}
+        year: ${{ fromJSON(github.event.inputs.years || '[2023,2024,2025,2026]') }}
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            tools
+            DATA_BACKEND
+            data/entsoe/europe
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          Z=${{ matrix.zone }}; Y=${{ matrix.year }}
+          f=data/entsoe/europe/unitgen_${Z}_${Y}.csv
+          if [ -f "$f" ] && [ "$Y" -lt "$(( $(date -u +%Y) - 1 ))" ]; then echo "already stored $Z $Y"; exit 0; fi
+          python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set all --zones $Z --years $Y --parts unitgen || true
+          git add data/entsoe/europe/unitgen_${Z}_* 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -q -m "unitgen $Z $Y $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5 6 7 8; do
+            if git pull -q --rebase && git push -q; then echo "pushed $Z $Y"; exit 0; fi
+            sleep $((10 + RANDOM % 30))
+          done
+          echo "::error::could not push $Z $Y"; exit 1
