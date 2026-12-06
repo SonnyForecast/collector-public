@@ -102,9 +102,6 @@ KNOWN = [
     ("price_RO", "2026-11-20", "2026-11-22", "21 Nov empty at the source (ENTSO-E copy checked 4 Dec)"),
     ("load_DK_1", "2026-12-02", "2026-12-02", "actual load 2 Dec 19-21 UTC empty at the source (ENTSO-E copy checked 4 Dec)"),
     ("load_DK_2", "2026-12-02", "2026-12-02", "actual load 2 Dec 19-21 UTC empty at the source (ENTSO-E copy checked 4 Dec)"),
-    # name ending in "*": every series whose name contains the text before it (6 Dec 2026)
-    ("history_icon_eu/*", "2026-12-03", "2026-12-09", "dynamical.org ICON-EU archive has no init after 3 Dec 00 UTC; "
-     "user 6 Dec: wait until 9 Dec, then decide (remove this entry then)"),
 ]
 
 
@@ -152,7 +149,7 @@ def known(name, a, b=None):
     if b is not None and backup_covers(name, a, b):
         return f"hole filled by the backup {BACKUP[name][0].split('/')[0]} file"
     for n, f, t, why in KNOWN:
-        if n != name and not (n.endswith("*") and n[:-1] in name):
+        if n != name:
             continue
         f = datetime.fromisoformat(f).replace(tzinfo=UTC)
         t = datetime.fromisoformat(t).replace(tzinfo=UTC) if t else None
