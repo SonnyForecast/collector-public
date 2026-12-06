@@ -28,7 +28,7 @@ SERIES = {
     "price_DE_LU":        (4169, E / "europe" / f"price_DE_LU_{Y}.csv", "eur_mwh"),
     "price_CH":           (259, E / "europe" / f"price_CH_{Y}.csv", "eur_mwh"),
     "load_actual":        (410, E / "europe" / f"load_DE_LU_{Y}.csv", "actual_mw"),
-    "load_forecast":      (6000411, E / f"load_DE_LU_{Y}.csv", "forecast_mw"),
+    "load_forecast":      ((411, 6000411, 6004359, 122), E / f"load_DE_LU_{Y}.csv", "forecast_mw"),
     "wind_onshore":       (4067, E / "europe" / f"gen_DE_LU_{Y}.csv", "wind_onshore"),
     "wind_offshore":      (1225, E / "europe" / f"gen_DE_LU_{Y}.csv", "wind_offshore"),
     "solar":              (4068, E / "europe" / f"gen_DE_LU_{Y}.csv", "solar"),
@@ -44,8 +44,17 @@ def get(url):
     return r.json() if r.status_code == 200 else None
 
 
-def smard(fid):
-    """Hourly mean series of the last ~3 weeks (UTC), the region and resolution used; None if not served."""
+def smard(fids):
+    """Hourly mean series of the last ~3 weeks (UTC), the region and resolution used; None if not served.
+    Volume series are energy per interval (MWh per quarter-hour / hour): converted to MW here."""
+    for fid in (fids if isinstance(fids, tuple) else (fids,)):
+        s, reg, res = _smard(fid)
+        if s is not None:
+            return s, reg, res, fid
+    return None, None, None, None
+
+
+def _smard(fid):
     for reg in REGIONS:
         for res in ("quarterhour", "hour"):
             idx = get(f"{BASE}/{fid}/{reg}/index_{res}.json")
@@ -57,6 +66,8 @@ def smard(fid):
                 pts += (j or {}).get("series", [])
             s = pd.Series({pd.Timestamp(t, unit="ms", tz="UTC"): v for t, v in pts if v is not None}, dtype=float)
             if len(s):
+                if fid not in (4169, 259):                        # prices stay EUR/MWh
+                    s = s * (4 if res == "quarterhour" else 1)    # MWh per 15 min -> MW
                 return s.sort_index(), reg, res
     return None, None, None
 
@@ -73,13 +84,13 @@ print(f"SMARD probe {NOW:%Y-%m-%d %H:%M} UTC")
 fails = 0
 for name, (fid, f, col) in SERIES.items():
     try:
-        s, reg, res = smard(fid)
+        s, reg, res, fid = smard(fid)
     except Exception as ex:
         print(f"{name}: FAIL - {type(ex).__name__}"); fails += 1; continue
     if s is None:
         print(f"{name}: not served (filter {fid})"); fails += 1; continue
     last = s.index.max()
-    msg = f"{name}: region {reg}, {res}, {len(s)} values, newest {last:%Y-%m-%d %H:%M} UTC ({(last - NOW).total_seconds() / 3600:+.0f} h from now)"
+    msg = f"{name}: filter {fid}, region {reg}, {res}, {len(s)} values, newest {last:%Y-%m-%d %H:%M} UTC ({(last - NOW).total_seconds() / 3600:+.0f} h from now)"
     e = entsoe(f, col)
     if e is not None and len(e):
         a = s.resample("h").mean()
