@@ -412,7 +412,23 @@ def icon_eu_dwd():
 
 def inspect_dwd():
     """Print what DWD open data serves for ICON-EU now: status of the listing pages and a few file names (no data)."""
-    for url in ("https://opendata.dwd.de/weather/nwp/", f"{DWD_EU}/", f"{DWD_EU}/00/", f"{DWD_EU}/00/t_2m/"):
+    base = os.environ.get("DWD_PROBE", "https://opendata.dwd.de/weather/nwp/v1/")
+    seen = [base]
+    while len(seen) < 8:                       # walk the first sub-folders (names and counts only)
+        url = seen[-1]
+        try:
+            r = requests.get(url, headers=UA, timeout=60)
+            names = re.findall(r'href="([^"?/][^"]*)"', r.text)
+            print(url, r.status_code, len(names), "entries:", names[:12], "...", names[-3:], flush=True)
+            sub = [n for n in names if n.endswith("/") and n != "../"]
+            pick = [n for n in sub if "icon" in n.lower() and "eu" in n.lower()] or \
+                   [n for n in sub if "icon" in n.lower()] or sub
+            if not pick:
+                break
+            seen.append(url + pick[0])
+        except requests.RequestException as e:
+            print(url, "failed", type(e).__name__, flush=True); break
+    for url in ():
         try:
             r = requests.get(url, headers=UA, timeout=60)
             names = re.findall(r'href="([^"?/][^"]*)"', r.text)
