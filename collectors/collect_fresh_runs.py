@@ -446,10 +446,11 @@ def icon_eu_dwd():
                 vals[(v, n)], units[v] = x, (g["units"], g["shortName"])
         except Exception as e:                                             # log the error class and reason only
             print(f"{key}: decode failed ({type(e).__name__}: {str(e)[:80]})", flush=True); rc = 1; continue
-        want = {"T_2M": "K", "U_10M": "m s**-1", "V_10M": "m s**-1", "CLCT": "%", "ASWDIR_S": "W m**-2",
-                "ASWDIFD_S": "W m**-2"}
+        wm2 = ("W m**-2", "W m-2")                                         # both spellings seen (v1: "W m-2")
+        want = {"T_2M": ("K",), "U_10M": ("m s**-1", "m s-1"), "V_10M": ("m s**-1", "m s-1"), "CLCT": ("%",),
+                "ASWDIR_S": wm2, "ASWDIFD_S": wm2}
         print(f"{key}: GRIB units / short names {units}", flush=True)       # names only
-        bad = {v: u for v, u in units.items() if u[0] != want[v]}
+        bad = {v: u for v, u in units.items() if u[0] not in want[v]}
         if bad:
             print(f"{key}: unexpected units {bad}; not written", flush=True); rc = 1; continue
         rows = []
