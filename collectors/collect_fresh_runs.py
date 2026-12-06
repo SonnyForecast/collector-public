@@ -16,8 +16,8 @@ Added 2 Dec 2026 (fresh-weather thread; spot-ensemble CH/results/fresh_weather_2
                 -> data/weather_fc/history_icon_eu/<point>/<yyyy-mm>.csv.gz. Product-safe ICON history (the
                 existing history_icon is Open-Meteo free tier, non-commercial). Resumable by init time.
   inspect_icon  print the dynamical.org ICON-EU dataset (variables, init range, leads) — run once first.
-  icon_eu_dwd   the same ICON-EU runs straight from DWD open data (opendata.dwd.de, CC BY 4.0, "Source: Deutscher
-                Wetterdienst"), for the inits DWD still serves (each run folder holds only its latest run, ~1 day):
+  icon_eu_dwd   the same ICON-EU runs straight from DWD open data (opendata.dwd.de v1 layout, CC BY 4.0, "Source:
+                Deutscher Wetterdienst"), for the inits DWD still serves (the last ~24 h of runs):
                 00/06/12/18 UTC, leads 0-72 h, same 37 points, same columns and files as icon_eu (added 6 Dec 2026,
                 user: dynamical.org stopped after 3 Dec). Nearest grid point of the native 0.0625 deg grid. T_2M K ->
                 deg C; U/V_10M -> speed (no 100 m wind in ICON-EU single-level, as in icon_eu); CLCT %; ASWDIR_S and
@@ -94,27 +94,24 @@ def _runs_to_check():
 
 
 def _dwd(model, init):
-    """URL of the step that covers the end of tomorrow (local) for a DWD run, or None if the run does not reach it."""
+    """URL of the step that covers the end of tomorrow (local) for a DWD run, or None if the run does not reach it.
+    DWD v1 layout since ~3 Dec 2026 (6 Dec: the old /grib/ paths answered 404 from 4 Dec, so availability showed 0)."""
     end = (pd.Timestamp(NOW).tz_convert(TZ).normalize() + pd.Timedelta(days=2)).tz_convert("UTC")
     step = int(np.ceil((end - init) / pd.Timedelta(hours=1)))
-    hh, ymdh = init.strftime("%H"), init.strftime("%Y%m%d%H")
     if model == "icon_eu":
         if (init.hour % 6 and step > 30) or step > 120:
             return None, step
         step = step if step <= 78 else int(np.ceil(step / 3) * 3)
-        return (f"https://opendata.dwd.de/weather/nwp/icon-eu/grib/{hh}/t_2m/"
-                f"icon-eu_europe_regular-lat-lon_single-level_{ymdh}_{step:03d}_T_2M.grib2.bz2"), step
+        return _dwd_v1("icon-eu", "T_2M", init, step), step
     if model == "icon":
         if init.hour % 6 or step > (180 if init.hour in (0, 12) else 120):
             return None, step
         step = step if step <= 78 else int(np.ceil(step / 3) * 3)
-        return (f"https://opendata.dwd.de/weather/nwp/icon/grib/{hh}/t_2m/"
-                f"icon_global_icosahedral_single-level_{ymdh}_{step:03d}_T_2M.grib2.bz2"), step
+        return _dwd_v1("icon", "T_2M", init, step), step
     if model == "icon_d2":
         if step > 48:
             return None, step
-        return (f"https://opendata.dwd.de/weather/nwp/icon-d2/grib/{hh}/t_2m/"
-                f"icon-d2_germany_regular-lat-lon_single-level_{ymdh}_{step:03d}_2d_t_2m.grib2.bz2"), step
+        return _dwd_v1("icon-d2", "T_2M", init, step), step
     raise ValueError(model)
 
 
@@ -304,16 +301,22 @@ def icon_eu(start):
 
 
 # ------------------------------------------------------------------ ICON-EU from DWD open data (6 Dec 2026)
-DWD_EU = "https://opendata.dwd.de/weather/nwp/icon-eu/grib"
+DWD_V1 = "https://opendata.dwd.de/weather/nwp/v1/m"       # layout since ~3 Dec 2026 (old /icon-eu/grib/ is gone)
+DWD_EU = f"{DWD_V1}/icon-eu/p"
+
+
+def _dwd_v1(model, var, init, step):
+    """URL of one step of one variable of a DWD run in the v1 open-data layout (uncompressed GRIB2)."""
+    return f"{DWD_V1}/{model}/p/{var}/r/{init:%Y-%m-%dT%H}%3A00/s/PT{step:03d}H00M.grib2"
 DWD_VARS = ["T_2M", "U_10M", "V_10M", "CLCT", "ASWDIR_S", "ASWDIFD_S"]
 DWD_LEADS = range(0, 73)
 
 
 def _grib_points(raw, pts):
-    """Values at the nearest grid points of a regular lat-lon GRIB2 message (bz2 bytes), plus the run / step keys."""
+    """Values at the nearest grid points of a regular lat-lon GRIB2 message (raw or bz2 bytes), plus the run keys."""
     import bz2
     import eccodes
-    h = eccodes.codes_new_from_message(bz2.decompress(raw))
+    h = eccodes.codes_new_from_message(bz2.decompress(raw) if raw[:3] == b"BZh" else raw)
     try:
         g = {k: eccodes.codes_get(h, k) for k in ("Ni", "Nj", "latitudeOfFirstGridPointInDegrees",
                                                    "longitudeOfFirstGridPointInDegrees", "iDirectionIncrementInDegrees",
@@ -366,9 +369,7 @@ def icon_eu_dwd():
         key = init.strftime("%Y-%m-%d %H:%M")
         if key in done:
             print(f"{key}: stored", flush=True); continue
-        ymdh, hh = init.strftime("%Y%m%d%H"), init.strftime("%H")
-        jobs = [(v, n, f"{DWD_EU}/{hh}/{v.lower()}/icon-eu_europe_regular-lat-lon_single-level_{ymdh}_{n:03d}_{v}"
-                       f".grib2.bz2") for v in DWD_VARS for n in DWD_LEADS]
+        jobs = [(v, n, _dwd_v1("icon-eu", v, init, n)) for v in DWD_VARS for n in DWD_LEADS]
         with ThreadPoolExecutor(16) as ex:
             raws = list(ex.map(lambda j: get(j[2]), jobs))
         miss = sum(r is None for r in raws)
