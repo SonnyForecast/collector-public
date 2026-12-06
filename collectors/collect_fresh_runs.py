@@ -330,7 +330,8 @@ def _grib_points(raw, pts):
                             "iDirectionIncrementInDegrees", "jDirectionIncrementInDegrees", "dataDate", "dataTime")
                 if g[k] is None]
         if need:
-            raise ValueError(f"keys missing: {need}")
+            raise ValueError(f"grid {g['gridType']}, {eccodes.codes_get_size(h, 'values')} values, keys missing: "
+                             f"{need[:2]}")
         if g["gridType"] not in ("regular_ll", None):
             raise ValueError(f"grid {g['gridType']}")
         v = eccodes.codes_get_values(h)
@@ -424,7 +425,13 @@ def icon_eu_dwd():
 
 def inspect_dwd():
     """Print what DWD open data serves for ICON-EU now: status of the listing pages and a few file names (no data)."""
-    base = os.environ.get("DWD_PROBE", "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/T_2M/r/")
+    for url in ("https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/", "https://opendata.dwd.de/weather/nwp/v1/"):
+        try:
+            r = requests.get(url, headers=UA, timeout=60)
+            print(url, r.status_code, re.findall(r'href="([^"?/][^"]*)"', r.text)[:40], flush=True)
+        except requests.RequestException as e:
+            print(url, "failed", type(e).__name__, flush=True)
+    base = os.environ.get("DWD_PROBE", "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/")
     seen = [base]
     while len(seen) < 6:                       # walk the first sub-folders (names and counts only)
         url = seen[-1]
