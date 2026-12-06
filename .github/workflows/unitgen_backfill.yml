@@ -1,15 +1,17 @@
 name: Per-unit generation backfill (ENTSO-E A73)
 # Added 6 Dec 2026 (spot-ensemble plant-bids thread): actual generation per generation unit, hourly MW, for the PyPSA
 # zones, data/entsoe/europe/unitgen_<zone>_<year>.csv (+ unitgen_names_<zone>.csv). One job per zone-year (A73 serves
-# one day per request, ~85 min per zone-year). Runs on a push to branch unitgen-backfill or by dispatch once merged.
+# one day per request, ~85 min per zone-year). Weekly (Sunday) it re-collects the current year (and in January the
+# previous one) so the per-unit history stays current (CH data appear ~5-6 days after delivery); dispatch with zones /
+# years for a backfill. IT_NORTH is left out: ENTSO-E serves no A73 data under its bidding-zone code (checked 2023-26).
 # Logs show counts and dates only.
 on:
-  push:
-    branches: [unitgen-backfill]
+  schedule:
+    - cron: "40 2 * * 0"
   workflow_dispatch:
     inputs:
-      zones: {description: "JSON list of zones", required: false, default: '["CH","AT","IT_NORTH","FR","DE_LU"]'}
-      years: {description: "JSON list of years", required: false, default: '[2023,2024,2025,2026]'}
+      zones: {description: "JSON list of zones", required: false, default: '["CH","AT","FR","DE_LU"]'}
+      years: {description: "JSON list of years (\"cur\" / \"prev\" = current / previous year)", required: false, default: '["cur"]'}
 permissions:
   contents: read
 jobs:
@@ -20,8 +22,8 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        zone: ${{ fromJSON(github.event.inputs.zones || '["CH","AT","IT_NORTH","FR","DE_LU"]') }}
-        year: ${{ fromJSON(github.event.inputs.years || '[2023,2024,2025,2026]') }}
+        zone: ${{ fromJSON(github.event.inputs.zones || '["CH","AT","FR","DE_LU"]') }}
+        year: ${{ fromJSON(github.event.inputs.years || '["cur","prev"]') }}
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
@@ -51,7 +53,12 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          Z=${{ matrix.zone }}; Y=${{ matrix.year }}
+          Z=${{ matrix.zone }}; Y=${{ matrix.year }}; CY=$(date -u +%Y)
+          if [ "$Y" = "cur" ]; then Y=$CY; fi
+          if [ "$Y" = "prev" ]; then
+            if [ "$(date -u +%m)" != "01" ]; then echo "previous year only re-collected in January"; exit 0; fi
+            Y=$((CY - 1))
+          fi
           f=data/entsoe/europe/unitgen_${Z}_${Y}.csv
           if [ -f "$f" ] && [ "$Y" -lt "$(( $(date -u +%Y) - 1 ))" ]; then echo "already stored $Z $Y"; exit 0; fi
           python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set all --zones $Z --years $Y --parts unitgen || true
