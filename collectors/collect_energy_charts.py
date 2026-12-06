@@ -73,6 +73,22 @@ def _spot_year_entsoe(zone, y, end):
     return {"unix_seconds": [int(t.timestamp()) for t in s.index], "price": [float(v) for v in s.values]}
 
 
+def _keep_dropped(new, old, label):
+    """Merge a fresh year response with the stored year file. Values the source still serves win (revisions are taken
+    up); timestamps the source no longer serves are kept from the stored file and counted in the log. Why (6 Dec 2026):
+    Energy-Charts stopped serving CH 30 Nov 2026 22:15–22:45 UTC between the 2 and 3 Dec runs, and the old full
+    overwrite dropped three quarter-hours from stored history. Logs: counts only (public repo)."""
+    have = dict(zip(new["unix_seconds"], new["price"]))       # nulls stay as served unless a stored value exists
+    kept = 0
+    for t, p in zip(old.get("unix_seconds") or [], old.get("price") or []):
+        if p is not None and have.get(t) is None:
+            have[t] = p; kept += 1
+    if kept:
+        print(f"  {label}: source no longer serves {kept} stored points; kept from the stored file")
+    ts = sorted(have)
+    return {"unix_seconds": ts, "price": [have[t] for t in ts]}
+
+
 def spot(first_year=2019):
     cache = EC / "spot_years"; cache.mkdir(parents=True, exist_ok=True)
     this = date.today().year
@@ -92,6 +108,8 @@ def spot(first_year=2019):
                         raise
                     print(f"  Energy-Charts failed ({e}); using ENTSO-E")
                     j = _spot_year_entsoe(z, y, end)
+                if f.exists():
+                    j = _keep_dropped(j, json.loads(f.read_text(encoding="utf-8")), f"{z} {y}")
                 f.write_text(json.dumps(j), encoding="utf-8"); time.sleep(4)
             ts += j["unix_seconds"]; px += j["price"]
             print("spot", z, y, len(j["unix_seconds"]), "points")
