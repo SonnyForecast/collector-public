@@ -318,21 +318,31 @@ def _grib_points(raw, pts):
     import eccodes
     h = eccodes.codes_new_from_message(bz2.decompress(raw) if raw[:3] == b"BZh" else raw)
     try:
-        g = {k: eccodes.codes_get(h, k) for k in ("Ni", "Nj", "latitudeOfFirstGridPointInDegrees",
-                                                   "longitudeOfFirstGridPointInDegrees", "iDirectionIncrementInDegrees",
-                                                   "jDirectionIncrementInDegrees", "jScansPositively", "dataDate",
-                                                   "dataTime", "units", "gridType")}
-        if g["gridType"] != "regular_ll":
+        g = {}
+        for k in ("Ni", "Nj", "latitudeOfFirstGridPointInDegrees", "longitudeOfFirstGridPointInDegrees",
+                  "iDirectionIncrementInDegrees", "jDirectionIncrementInDegrees", "jScansPositively", "dataDate",
+                  "dataTime", "units", "gridType", "shortName", "missingValue"):
+            try:
+                g[k] = eccodes.codes_get(h, k)
+            except eccodes.KeyValueNotFoundError:
+                g[k] = None
+        need = [k for k in ("Ni", "Nj", "latitudeOfFirstGridPointInDegrees", "longitudeOfFirstGridPointInDegrees",
+                            "iDirectionIncrementInDegrees", "jDirectionIncrementInDegrees", "dataDate", "dataTime")
+                if g[k] is None]
+        if need:
+            raise ValueError(f"keys missing: {need}")
+        if g["gridType"] not in ("regular_ll", None):
             raise ValueError(f"grid {g['gridType']}")
         v = eccodes.codes_get_values(h)
         lat0, lon0 = g["latitudeOfFirstGridPointInDegrees"], g["longitudeOfFirstGridPointInDegrees"]
-        dj = g["jDirectionIncrementInDegrees"] * (1 if g["jScansPositively"] else -1)
+        dj = g["jDirectionIncrementInDegrees"] * (-1 if g["jScansPositively"] == 0 else 1)
         j = np.rint((pts.lat.values - lat0) / dj).astype(int)
         i = np.rint(((pts.lon.values - lon0) % 360) / g["iDirectionIncrementInDegrees"]).astype(int)
         if (j < 0).any() or (j >= g["Nj"]).any() or (i < 0).any() or (i >= g["Ni"]).any():
             raise ValueError("point outside the grid")
         out = v[j * g["Ni"] + i]
-        out = np.where(out == eccodes.codes_get(h, "missingValue"), np.nan, out)
+        if g["missingValue"] is not None:
+            out = np.where(out == g["missingValue"], np.nan, out)
         return out, g
     finally:
         eccodes.codes_release(h)
@@ -382,12 +392,13 @@ def icon_eu_dwd():
                 x, g = _grib_points(raw, pts)
                 if f"{g['dataDate']}{g['dataTime']:04d}" != init.strftime("%Y%m%d%H%M"):
                     raise ValueError(f"{v} step {n}: run time in the file differs from the file name")
-                vals[(v, n)], units[v] = x, g["units"]
+                vals[(v, n)], units[v] = x, (g["units"], g["shortName"])
         except Exception as e:                                             # log the error class and reason only
             print(f"{key}: decode failed ({type(e).__name__}: {str(e)[:80]})", flush=True); rc = 1; continue
         want = {"T_2M": "K", "U_10M": "m s**-1", "V_10M": "m s**-1", "CLCT": "%", "ASWDIR_S": "W m**-2",
                 "ASWDIFD_S": "W m**-2"}
-        bad = {v: u for v, u in units.items() if u != want[v]}
+        print(f"{key}: GRIB units / short names {units}", flush=True)       # names only
+        bad = {v: u for v, u in units.items() if u[0] != want[v]}
         if bad:
             print(f"{key}: unexpected units {bad}; not written", flush=True); rc = 1; continue
         rows = []
