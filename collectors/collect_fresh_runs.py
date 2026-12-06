@@ -16,6 +16,14 @@ Added 2 Dec 2026 (fresh-weather thread; spot-ensemble CH/results/fresh_weather_2
                 -> data/weather_fc/history_icon_eu/<point>/<yyyy-mm>.csv.gz. Product-safe ICON history (the
                 existing history_icon is Open-Meteo free tier, non-commercial). Resumable by init time.
   inspect_icon  print the dynamical.org ICON-EU dataset (variables, init range, leads) — run once first.
+  icon_eu_dwd   the same ICON-EU runs straight from DWD open data (opendata.dwd.de, CC BY 4.0, "Source: Deutscher
+                Wetterdienst"), for the inits DWD still serves (each run folder holds only its latest run, ~1 day):
+                00/06/12/18 UTC, leads 0-72 h, same 37 points, same columns and files as icon_eu (added 6 Dec 2026,
+                user: dynamical.org stopped after 3 Dec). Nearest grid point of the native 0.0625 deg grid. T_2M K ->
+                deg C; U/V_10M -> speed (no 100 m wind in ICON-EU single-level, as in icon_eu); CLCT %; ASWDIR_S and
+                ASWDIFD_S are averages since the run start, turned into the mean of the hour ending at the lead
+                (n*A(n) - (n-1)*A(n-1)), GHI = direct + diffuse; lead 0 has no GHI (as icon_eu). A run is written only
+                when every step of every variable was read, so a run DWD is still uploading or replacing is skipped.
 
 Logs print counts, run times and status only (public repo). Licences: DWD open data CC BY 4.0 (source: Deutscher
 Wetterdienst); ECMWF open data CC BY 4.0 + ECMWF terms; NOAA GFS public domain; ENTSO-E A69 on the free re-use
@@ -25,6 +33,7 @@ list (cite ENTSO-E Transparency Platform). Only directory listings / HTTP HEAD a
     python collect_fresh_runs.py tso [--tag ...]
     python collect_fresh_runs.py icon_eu [--start 2026-02-10]   (the archive starts 10 Feb 2026)
     python collect_fresh_runs.py inspect_icon
+    python collect_fresh_runs.py icon_eu_dwd
 """
 import os
 import re
@@ -294,6 +303,113 @@ def icon_eu(start):
     print(f"done ({time.time() - t0:.0f} s)")
 
 
+# ------------------------------------------------------------------ ICON-EU from DWD open data (6 Dec 2026)
+DWD_EU = "https://opendata.dwd.de/weather/nwp/icon-eu/grib"
+DWD_VARS = ["T_2M", "U_10M", "V_10M", "CLCT", "ASWDIR_S", "ASWDIFD_S"]
+DWD_LEADS = range(0, 73)
+
+
+def _grib_points(raw, pts):
+    """Values at the nearest grid points of a regular lat-lon GRIB2 message (bz2 bytes), plus the run / step keys."""
+    import bz2
+    import eccodes
+    h = eccodes.codes_new_from_message(bz2.decompress(raw))
+    try:
+        g = {k: eccodes.codes_get(h, k) for k in ("Ni", "Nj", "latitudeOfFirstGridPointInDegrees",
+                                                   "longitudeOfFirstGridPointInDegrees", "iDirectionIncrementInDegrees",
+                                                   "jDirectionIncrementInDegrees", "jScansPositively", "dataDate",
+                                                   "dataTime", "units", "gridType")}
+        if g["gridType"] != "regular_ll":
+            raise ValueError(f"grid {g['gridType']}")
+        v = eccodes.codes_get_values(h)
+        lat0, lon0 = g["latitudeOfFirstGridPointInDegrees"], g["longitudeOfFirstGridPointInDegrees"]
+        dj = g["jDirectionIncrementInDegrees"] * (1 if g["jScansPositively"] else -1)
+        j = np.rint((pts.lat.values - lat0) / dj).astype(int)
+        i = np.rint(((pts.lon.values - lon0) % 360) / g["iDirectionIncrementInDegrees"]).astype(int)
+        if (j < 0).any() or (j >= g["Nj"]).any() or (i < 0).any() or (i >= g["Ni"]).any():
+            raise ValueError("point outside the grid")
+        out = v[j * g["Ni"] + i]
+        out = np.where(out == eccodes.codes_get(h, "missingValue"), np.nan, out)
+        return out, g
+    finally:
+        eccodes.codes_release(h)
+
+
+def icon_eu_dwd():
+    from concurrent.futures import ThreadPoolExecutor
+    t0 = time.time()
+    pts = pd.read_csv(POINTS)
+    done = None
+    for p in pts.point:
+        fs = sorted((ICON_OUT / p).glob("*.csv.gz"))[-2:]
+        s = set(pd.concat([pd.read_csv(f, usecols=["init_utc"]) for f in fs]).init_utc) if fs else set()
+        done = s if done is None else done & s
+    done = done or set()
+    sess = requests.Session()
+
+    def get(url):
+        for k in range(3):
+            try:
+                r = sess.get(url, headers=UA, timeout=60)
+                if r.status_code == 404:
+                    return None
+                r.raise_for_status()
+                return r.content
+            except requests.RequestException:
+                time.sleep(5 * (k + 1))
+        return None
+
+    last = pd.Timestamp(NOW).floor("6h")
+    inits = [last - pd.Timedelta(hours=6 * k) for k in range(5)]          # each run folder keeps its latest run
+    rc, wrote = 0, 0
+    for init in sorted(inits):
+        key = init.strftime("%Y-%m-%d %H:%M")
+        if key in done:
+            print(f"{key}: stored", flush=True); continue
+        ymdh, hh = init.strftime("%Y%m%d%H"), init.strftime("%H")
+        jobs = [(v, n, f"{DWD_EU}/{hh}/{v.lower()}/icon-eu_europe_regular-lat-lon_single-level_{ymdh}_{n:03d}_{v}"
+                       f".grib2.bz2") for v in DWD_VARS for n in DWD_LEADS]
+        with ThreadPoolExecutor(16) as ex:
+            raws = list(ex.map(lambda j: get(j[2]), jobs))
+        miss = sum(r is None for r in raws)
+        if miss:
+            print(f"{key}: {miss} of {len(jobs)} files not served (run incomplete or replaced), skipped", flush=True)
+            continue
+        vals, units = {}, {}
+        try:
+            for (v, n, _), raw in zip(jobs, raws):
+                x, g = _grib_points(raw, pts)
+                if f"{g['dataDate']}{g['dataTime']:04d}" != init.strftime("%Y%m%d%H%M"):
+                    raise ValueError(f"{v} step {n}: run time in the file differs from the file name")
+                vals[(v, n)], units[v] = x, g["units"]
+        except Exception as e:                                             # log the error class and reason only
+            print(f"{key}: decode failed ({type(e).__name__}: {str(e)[:80]})", flush=True); rc = 1; continue
+        want = {"T_2M": "K", "U_10M": "m s**-1", "V_10M": "m s**-1", "CLCT": "%", "ASWDIR_S": "W m**-2",
+                "ASWDIFD_S": "W m**-2"}
+        bad = {v: u for v, u in units.items() if u != want[v]}
+        if bad:
+            print(f"{key}: unexpected units {bad}; not written", flush=True); rc = 1; continue
+        rows = []
+        for n in DWD_LEADS:
+            rad = {}
+            for v in ("ASWDIR_S", "ASWDIFD_S"):
+                rad[v] = None if n == 0 else n * vals[(v, n)] - (n - 1) * vals[(v, n - 1)]
+            for k, p in enumerate(pts.point):
+                ghi = None if n == 0 else float(rad["ASWDIR_S"][k] + rad["ASWDIFD_S"][k])   # stored as computed
+                rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
+                             vals[("T_2M", n)][k] - 273.15, float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
+                             ghi, vals[("CLCT", n)][k]))
+        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
+                                        "cloud_pct"])
+        print(f"{key}: {len(jobs)} files, {len(pts)} points, {int(d.temp_c.notna().sum())} rows with values; units "
+              f"as expected", flush=True)                                  # counts only (public log)
+        for p, g in d.groupby("point"):
+            _append(ICON_OUT / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
+        wrote += 1
+    print(f"done: {wrote} runs written ({time.time() - t0:.0f} s)")
+    return rc
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "availability"
     if cmd == "availability":
@@ -304,5 +420,7 @@ if __name__ == "__main__":
         icon_eu(_arg("--start", "2024-01-01"))
     elif cmd == "inspect_icon":
         inspect_icon()
+    elif cmd == "icon_eu_dwd":
+        sys.exit(icon_eu_dwd())
     else:
         sys.exit(f"unknown command {cmd}")
