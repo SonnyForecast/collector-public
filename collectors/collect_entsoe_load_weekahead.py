@@ -62,8 +62,7 @@ def parse(xml_bytes, describe=False):
             pts = children(per, "Point")
             if describe and per is children(ts, "Period")[-1]:
                 print(f"   series {k} businessType {bt.text if bt is not None else '-'} res {res} "
-                      f"last period start {start} points {len(pts)} first values "
-                      f"{[find(p, 'quantity').text for p in pts[:4]]}")
+                      f"last period start {start} points {len(pts)}")            # counts only (public log)
             for p in pts:
                 rows.append((start + (int(find(p, "position").text) - 1) * step, k, res,
                              float(find(p, "quantity").text)))

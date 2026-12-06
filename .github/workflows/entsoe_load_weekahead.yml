@@ -1,7 +1,11 @@
 name: ENTSO-E week-ahead load (research)
 # Research job (29 Nov 2026): ENTSO-E week-ahead total load forecasts (A65/A31) for CH, DE_LU, FR, IT_NORTH, AT ->
 # HPFC-data data/entsoe/load_weekahead_<zone>.csv. Candidate 07:00 input in place of the load proxy.
+# Daily since 6 Dec 2026 (user): the scheduled run fetches from today (UTC) only, so rows of past days keep the
+# values stored before that day (no later revisions written over them).
 on:
+  schedule:
+    - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
       start: {description: "first day", required: false, default: "2023-01-01"}
@@ -37,10 +41,11 @@ jobs:
         working-directory: data-repo
         env:
           ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+          START: ${{ github.event.inputs.start }}
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          cd $GITHUB_WORKSPACE/collectors && python collect_entsoe_load_weekahead.py --start "${{ github.event.inputs.start }}"
+          cd $GITHUB_WORKSPACE/collectors && python collect_entsoe_load_weekahead.py --start "${START:-$(date -u +%F)}"
           cd $DATA_ROOT
           git add data/entsoe/load_weekahead_*.csv
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi

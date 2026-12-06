@@ -52,7 +52,7 @@ SERIES = [
     ("generation (Energy-Charts)", "energy_charts/fundamentals/gen_*.csv.gz", "ts_utc", None, 48, 2, 14),
     ("load forecast (ENTSO-E)", "entsoe/load_*.csv", "ts_utc", "forecast_mw", 36, 2, 14),
     ("actual load (ENTSO-E)", "entsoe/load_*.csv", "ts_utc", "actual_mw", 48, 2, 14),
-    ("week-ahead load (ENTSO-E)", "entsoe/load_weekahead_*.csv", "ts_utc", None, 0, None, 0),
+    ("week-ahead load (ENTSO-E)", "entsoe/load_weekahead_*.csv", "ts_utc", None, 48, None, 0),   # daily since 6 Dec 2026
     ("physical flows CH (ENTSO-E)", "entsoe/flows_ch_*.csv", "ts_utc", None, 120, 3, 14),
     ("DK1 / DK2 load from production + exchange (Energinet, backup)", "energinet/balance_*.csv", "ts_utc",
      "load_est_mw", 48, 3, 14),
