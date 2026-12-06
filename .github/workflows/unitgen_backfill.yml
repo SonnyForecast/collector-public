@@ -17,7 +17,7 @@ permissions:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 355     # DE_LU: 4 control areas per day, ~4 h per year
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -65,6 +65,9 @@ jobs:
           git add data/entsoe/europe/unitgen_${Z}_* data/entsoe/europe/unitgen_names_${Z}_* 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git commit -q -m "unitgen $Z $Y $(date -u +%Y-%m-%d) (collector-public)"
+          # anything else the collector touched (file names only in the log) must not block the rebase
+          git status --short | cut -c4- | head -5
+          git stash -u -q 2>/dev/null || true
           for i in 1 2 3 4 5 6 7 8; do
             if git pull -q --rebase && git push -q; then echo "pushed $Z $Y"; exit 0; fi
             sleep $((10 + RANDOM % 30))

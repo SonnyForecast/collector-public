@@ -204,16 +204,25 @@ def parse_unitgen(xml_bytes, names):
     return cols
 
 
+# A73 is published per control area: zones made of several control areas are queried area by area (6 Dec 2026:
+# DE_LU under its bidding-zone code returned no data for 2023-26).
+UNITGEN_DOMAINS = {"DE_LU": ["10YDE-EON------1", "10YDE-VE-------2", "10YDE-RWENET---I", "10YDE-ENBW-----N"]}
+
+
 def collect_unitgen(token, zone, eic, y, names):
-    """Hourly mean MW per generation unit for year y, one request per day (failed days are skipped and logged)."""
+    """Hourly mean MW per generation unit for year y, one request per day and domain (failed days are skipped and logged)."""
     frames, failed = [], 0
     for d0, d1 in days(y):
-        p = {"documentType": "A73", "processType": "A16", "in_Domain": eic,
-             "periodStart": ymdhm(d0), "periodEnd": ymdhm(d1)}
+        cols = {}
         try:
-            raw = entsoe_api.fetch(token, p)
-            entsoe_api.check_units(raw, entsoe_api.POWER, f"unitgen {zone} {d0.date()}")
-            cols = parse_unitgen(raw, names)
+            for dom in UNITGEN_DOMAINS.get(zone, [eic]):
+                p = {"documentType": "A73", "processType": "A16", "in_Domain": dom,
+                     "periodStart": ymdhm(d0), "periodEnd": ymdhm(d1)}
+                raw = entsoe_api.fetch(token, p)
+                entsoe_api.check_units(raw, entsoe_api.POWER, f"unitgen {zone} {d0.date()}")
+                for k, v in parse_unitgen(raw, names).items():
+                    cols[k] = v if k not in cols else pd.concat([cols[k], v])
+                time.sleep(0.3)
             if cols:
                 df = pd.DataFrame({k: v[~v.index.duplicated(keep="last")] for k, v in cols.items()}).sort_index()
                 df.index = pd.DatetimeIndex(df.index).tz_convert("UTC")
@@ -358,8 +367,9 @@ def main():
                         if d0 > datetime.now(timezone.utc):
                             break
                         try:
-                            parse_unitgen(entsoe_api.fetch(token, {"documentType": "A73", "processType": "A16", "in_Domain": eic,
-                                                                   "periodStart": ymdhm(d0), "periodEnd": ymdhm(d0 + timedelta(days=1))}), names)
+                            for dom in UNITGEN_DOMAINS.get(zone, [eic]):
+                                parse_unitgen(entsoe_api.fetch(token, {"documentType": "A73", "processType": "A16", "in_Domain": dom,
+                                                                       "periodStart": ymdhm(d0), "periodEnd": ymdhm(d0 + timedelta(days=1))}), names)
                         except Exception as e:
                             print("  FAILED unitnames", zone, d0.date(), str(e)[:200])
                     store_unitgen_names(zone, y, names)
