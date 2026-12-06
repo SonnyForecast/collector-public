@@ -14,4 +14,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q requests
-      - run: python python probes/gb_probe2.py
+      - run: python probes/gb_probe2.py
