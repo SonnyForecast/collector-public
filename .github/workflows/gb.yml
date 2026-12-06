@@ -1,0 +1,55 @@
+name: GB inputs (daily)
+# GB day-ahead price (Nord Pool N2EX, LCCC IMRP history), ECB EUR/GBP, NESO/Elexon wind and demand forecasts for the
+# multi-zone price model (6 Dec 2026). Runs after the GB auction (~10:00 UTC). Writes only into the data backend.
+on:
+  schedule:
+    - cron: "25 10 * * *"
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "fx imrp n2ex windfor ndfd dademand (space separated)"
+        default: "fx imrp n2ex windfor ndfd dademand"
+permissions:
+  contents: read
+concurrency:
+  group: gb-inputs
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      PARTS: ${{ github.event.inputs.parts || 'fx imrp n2ex windfor ndfd dademand' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_gb.py $PARTS || rc=1
+          git add -A data/gb
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "gb inputs $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep 15
+          done
+          echo "::error::could not push"; exit 1
