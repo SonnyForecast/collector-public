@@ -438,7 +438,7 @@ def inspect_dwd():
         try:
             r = requests.get(url, headers=UA, timeout=60)
             names = re.findall(r'href="([^"?/][^"]*)"', r.text)
-            print(url, r.status_code, len(names), "entries:", names[:12], "...", names[-3:], flush=True)
+            print(url, r.status_code, len(names), "entries:", names[:120], flush=True)
             sub = [n for n in names if n.endswith("/") and n != "../"]
             pick = [n for n in sub if "icon" in n.lower() and "eu" in n.lower()] or \
                    [n for n in sub if "icon" in n.lower()] or sub
