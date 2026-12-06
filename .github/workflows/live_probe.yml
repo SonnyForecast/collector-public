@@ -1,6 +1,7 @@
 name: Live data probe
-# Checks what the 07:00 live run can fetch (Open-Meteo previous-runs lead 2 for the next day). Manual, and at
-# 05:31 UTC (06:31 CET) until the live run exists.
+# Daily source probe before the CH live runs (05:31 UTC = 06:31 CET): every source the runs read answers with the
+# expected fields, units and a recent value (probes/source_probe.py). Red run = a source is down or changed: switch
+# to its backup (claude/input-fallback-findings.md). Public log: names, counts, times and states only.
 on:
   schedule:
     - cron: "31 5 * * *"
@@ -19,10 +20,13 @@ jobs:
           token: ${{ secrets.HPFC_DATA_TOKEN }}
           path: data-repo
           fetch-depth: 1
-          sparse-checkout: data/weather_fc/points.csv
+          sparse-checkout: |
+            data/weather_fc/points.csv
+            data/weather_fc/availability
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_LFS_INCLUDE: data/weather_fc/points.csv,data/weather_fc/availability
         working-directory: ${{ github.workspace }}
         run: |
           if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
@@ -30,4 +34,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q pandas requests
-      - run: python probes/live_weather_probe.py
+      - name: Source probe
+        env:
+          DATA_ROOT: data-repo
+          ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+        run: python probes/source_probe.py
