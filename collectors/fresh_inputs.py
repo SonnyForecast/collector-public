@@ -240,7 +240,12 @@ def entsoe_load(D: date, issue: str, schema, learn, learned, written):
                 old.index = pd.DatetimeIndex(old.index, tz="UTC") if old.index.tz is None else old.index.tz_convert("UTC")
                 for c, (s0, s1) in span.items():         # in the fetched window the source decides, also by absence
                     if new[c].notna().any():               # (an hour it now drops as incomplete is not kept from old)
-                        old.loc[(old.index >= s0) & (old.index < s1), c] = float("nan")
+                        w = (old.index >= s0) & (old.index < s1)
+                        gone = int((old.loc[w, c].notna() & part[c].reindex(old.index[w]).isna()).sum())
+                        if gone:
+                            mine["detail"].append(f"{zone} {c}: {gone} stored hour(s) the source no longer gives "
+                                                  f"complete dropped")
+                        old.loc[w, c] = float("nan")
                 merged = merged.combine_first(old)      # newest source values win in the window (source revisions)
             merged = merged.sort_index(); merged.index.name = "ts_utc"
             for c, (s0, s1) in span.items():             # gross source errors in the window: blank, report
