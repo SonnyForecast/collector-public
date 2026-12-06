@@ -1,6 +1,7 @@
 """When are CH day-ahead results for tomorrow public? (6 Dec 2026, post-CH SDAC run design.) Polls every minute
 from start until all sources have tomorrow's full day or the time limit, and prints, per source, the first UTC time it
-was complete (point counts only, no prices). Sources: ENTSO-E A44 CH, Energy-Charts CH, Nord Pool N2EX UK (GB)."""
+was complete (point counts only, no prices). Sources: ENTSO-E A44 CH, Energy-Charts CH, Nord Pool N2EX UK (GB), and (7 Dec) the EXAA copy on ENTSO-E
+(A44 DE-LU, classification sequence 2)."""
 import os, re, sys, time
 from datetime import datetime, timedelta, timezone
 import requests
@@ -8,7 +9,7 @@ sys.path.insert(0, "collectors")
 import entsoe_api
 from entsoe_api import EIC
 
-LIMIT_MIN = int(os.environ.get("LIMIT_MIN", "70"))
+LIMIT_MIN = int(os.environ.get("LIMIT_MIN", "160"))
 now = datetime.now(timezone.utc)
 D = (now + timedelta(days=1)).date()
 print("delivery day", D, "start", now.strftime("%H:%M:%S"), "UTC", flush=True)
@@ -21,6 +22,18 @@ def entsoe():
     x = entsoe_api.fetch(os.environ["ENTSOE_TOKEN"], p, tries=1)
     txt = x.decode() if isinstance(x, bytes) else str(x or "")
     return len(re.findall(r"<price\.amount>", txt))
+
+
+def exaa():
+    p = {"documentType": "A44", "in_Domain": EIC["DE_LU"], "out_Domain": EIC["DE_LU"],
+         "periodStart": (D - timedelta(days=1)).strftime("%Y%m%d") + "2300", "periodEnd": D.strftime("%Y%m%d") + "2200"}
+    x = entsoe_api.fetch(os.environ["ENTSOE_TOKEN"], p, tries=1)
+    txt = x.decode() if isinstance(x, bytes) else str(x or "")
+    n = 0
+    for ts in re.findall(r"<TimeSeries>.*?</TimeSeries>", txt, flags=re.S):
+        if re.search(r"<classificationSequence_AttributeInstanceComponent\.position>2<", ts):
+            n += len(re.findall(r"<price\.amount>", ts))
+    return n
 
 
 def ec():
@@ -36,7 +49,7 @@ def n2ex():
     return len(r.json().get("multiAreaEntries", []))
 
 
-SRC = {"entsoe_ch": (entsoe, 23), "energy_charts_ch": (ec, 23), "nordpool_n2ex_uk": (n2ex, 23)}
+SRC = {"entsoe_exaa_de_lu_seq2": (exaa, 23), "entsoe_ch": (entsoe, 23), "energy_charts_ch": (ec, 23), "nordpool_n2ex_uk": (n2ex, 23)}
 first = {}
 t0 = time.time()
 while time.time() - t0 < LIMIT_MIN * 60 and len(first) < len(SRC):
@@ -50,6 +63,6 @@ while time.time() - t0 < LIMIT_MIN * 60 and len(first) < len(SRC):
         if n >= need:
             first[k] = datetime.now(timezone.utc).strftime("%H:%M:%S")
             print(f"{k}: complete at {first[k]} UTC ({n} points)", flush=True)
-    time.sleep(60)
+    time.sleep(60)   # one poll a minute per source
 for k in SRC:
     print("RESULT", D, k, first.get(k, "not within limit"))
