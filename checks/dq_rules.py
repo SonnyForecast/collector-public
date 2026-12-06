@@ -40,7 +40,7 @@ UNIT_RATIO = 200.0                         # mean of the recent days vs the base
 # days (generation file: total generation of the zone; load file: the zone's load; flows file: all Swiss borders).
 ZONE_SHARE = 0.005                         # ignore values / columns below 0.5 % of the zone size
 FLAT_RUN = 48                              # identical non-zero values in a row (stuck feed)
-NEG_OK = re.compile(r"cons|pump|storage|battery|flow|net|import|export|cross|trad|>|balance|load", re.I)   # columns that may be negative
+NEG_OK = re.compile(r"cons|pump|storage|battery|flow|net|import|export|cross|trad|>|balance|load|^ex_", re.I)   # columns that may be negative (ex_<line>: Energinet interconnector flows, + = into the area, 6 Dec 2026)
 SPIKE_LO, SPIKE_HI = 1.8, 5.0             # isolated jump vs the median of the 6 hours before (x2 = 30-min, x4 = 15-min)
 SPIKE_COLS = re.compile(r"actual_mw|forecast_mw|^load|consumption|nuclear", re.I)   # smooth series only (pumped
                                            # storage, solar, wind ramps are real)
