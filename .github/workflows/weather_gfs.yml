@@ -13,9 +13,9 @@ on:
         required: false
         default: "history"
       points:
-        description: "core (37 points, default) | ring (NL / BE / PL / CZ / DK points, ring/points_ring.csv)"
+        description: "core (37 points) | ring (NL / BE / PL / CZ / DK points, ring/points_ring.csv) | core ring (default)"
         required: false
-        default: "core"
+        default: "core ring"
 
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       MODE: ${{ github.event.inputs.mode || 'history' }}
-      GFS_POINTS: ${{ github.event.inputs.points || 'core' }}
+      PTS: ${{ github.event.inputs.points || 'core ring' }}   # schedule: both sets (ring daily from 6 Dec 2026, multizone live step 1)
       DIRS: data/weather_fc/history_gfs
     steps:
       - uses: actions/checkout@v4
@@ -58,7 +58,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ "$MODE" = "inspect" ]; then python $GITHUB_WORKSPACE/collectors/collect_gfs_history.py inspect; exit $?; fi
           rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_gfs_history.py history || rc=1
+          for P in $PTS; do GFS_POINTS=$P python $GITHUB_WORKSPACE/collectors/collect_gfs_history.py history || rc=1; done
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "GFS weather history $(date -u +%Y-%m-%d) (collector-public)"
