@@ -351,6 +351,20 @@ def main():
                 f = OUT / f"{part}_{zone}_{y}.csv"
                 if f.exists() and y < this - 1 and not a.force:
                     continue
+                if part == "unitnames":          # names only: one day per month (cheap; fills unitgen_names_<zone>_<year>)
+                    names = {}
+                    for m in range(1, 13):
+                        d0 = datetime(y, m, 1, tzinfo=timezone.utc)
+                        if d0 > datetime.now(timezone.utc):
+                            break
+                        try:
+                            parse_unitgen(entsoe_api.fetch(token, {"documentType": "A73", "processType": "A16", "in_Domain": eic,
+                                                                   "periodStart": ymdhm(d0), "periodEnd": ymdhm(d0 + timedelta(days=1))}), names)
+                        except Exception as e:
+                            print("  FAILED unitnames", zone, d0.date(), str(e)[:200])
+                    store_unitgen_names(zone, y, names)
+                    print("unitnames", zone, y, len(names), "units")
+                    continue
                 if part == "unitgen":
                     names = {}
                     df = collect_unitgen(token, zone, eic, y, names)
@@ -392,7 +406,7 @@ def stale_check(parts, zones, this):
     now = pd.Timestamp.now(tz="UTC")
     stale = []
     for zone in zones:
-        for part in [p for p in parts if p not in YEARLY]:
+        for part in [p for p in parts if p not in YEARLY and p != "unitnames"]:
             f = OUT / f"{part}_{zone}_{this}.csv"
             last = pd.read_csv(f, usecols=["ts_utc"])["ts_utc"].max() if f.exists() else None
             age = (now - pd.Timestamp(last)).total_seconds() / 3600 if last else None

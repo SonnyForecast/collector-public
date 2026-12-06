@@ -55,7 +55,7 @@ jobs:
           f=data/entsoe/europe/unitgen_${Z}_${Y}.csv
           if [ -f "$f" ] && [ "$Y" -lt "$(( $(date -u +%Y) - 1 ))" ]; then echo "already stored $Z $Y"; exit 0; fi
           python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set all --zones $Z --years $Y --parts unitgen || true
-          git add data/entsoe/europe/unitgen_${Z}_* 2>/dev/null || true
+          git add data/entsoe/europe/unitgen_${Z}_* data/entsoe/europe/unitgen_names_${Z}_* 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git commit -q -m "unitgen $Z $Y $(date -u +%Y-%m-%d) (collector-public)"
           for i in 1 2 3 4 5 6 7 8; do
