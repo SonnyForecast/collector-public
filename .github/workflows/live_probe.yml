@@ -5,7 +5,13 @@ name: Live data probe
 on:
   schedule:
     - cron: "31 5 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      probe:
+        description: "source (daily check) or smard (SMARD as DE backup: coverage, timing, match with ENTSO-E)"
+        type: choice
+        options: [source, smard]
+        default: source
 permissions:
   contents: read
 jobs:
@@ -23,6 +29,8 @@ jobs:
           sparse-checkout: |
             data/weather_fc/points.csv
             data/weather_fc/availability
+            data/entsoe/load_DE_LU_2026.csv
+            data/entsoe/europe
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -38,4 +46,6 @@ jobs:
         env:
           DATA_ROOT: data-repo
           ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
-        run: python probes/source_probe.py
+          PROBE: ${{ github.event.inputs.probe }}
+        run: |
+          case "${PROBE:-source}" in source|smard) python "probes/${PROBE:-source}_probe.py" ;; *) echo "unknown probe"; exit 1 ;; esac
