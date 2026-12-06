@@ -23,7 +23,7 @@ ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the scri
   A73 / A16  actual generation per generation unit -> data/entsoe/europe/unitgen_<zone>_<year>.csv (part "unitgen",
              added 6 Dec 2026 for the plant-bids thread: revealed bid thresholds per unit / owner for the PyPSA member;
              not in the default parts). Hourly mean MW, one column per generation-unit EIC (suffix "_cons" for pumping
-             consumption series); unit names and types in unitgen_names_<zone>.csv (eic, name, psr, type, first_seen).
+             consumption series); unit names and types in unitgen_names_<zone>_<year>.csv (eic, name, psr, type, first_seen).
              The API serves at most one day per request, so a year is ~365 requests; run per zone for a backfill.
 Past years are fetched once; the current and previous year are refreshed every run (realised data get revised for a
 few weeks; for point-in-time model inputs use only values of D-2 and older).
@@ -232,8 +232,11 @@ def collect_unitgen(token, zone, eic, y, names):
     return df.round(0)
 
 
-def store_unitgen_names(zone, names):
-    f = OUT / f"unitgen_names_{zone}.csv"
+def store_unitgen_names(zone, y, names):
+    """Per zone and year (parallel backfill jobs of one zone must not write the same file)."""
+    if not names:
+        return
+    f = OUT / f"unitgen_names_{zone}_{y}.csv"
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     df = pd.DataFrame([dict(eic=k, name=v[0], psr=v[1], type=PSR.get(v[1], v[1]), first_seen_utc=today)
                        for k, v in names.items()])
@@ -343,14 +346,17 @@ def main():
     zset = ZONE_SETS[a.zone_set]
     zones = {z: ZONE_SETS["all"][z] for z in (a.zones or zset)}
     for zone, eic in zones.items():
-        names = {}
         for part in [p for p in a.parts if p not in YEARLY]:
             for y in years:
                 f = OUT / f"{part}_{zone}_{y}.csv"
                 if f.exists() and y < this - 1 and not a.force:
                     continue
-                df = (collect_unitgen(token, zone, eic, y, names) if part == "unitgen"
-                      else collect(token, part, zone, eic, y))
+                if part == "unitgen":
+                    names = {}
+                    df = collect_unitgen(token, zone, eic, y, names)
+                    store_unitgen_names(zone, y, names)
+                else:
+                    df = collect(token, part, zone, eic, y)
                 if f.exists():
                     prev = pd.read_csv(f, index_col="ts_utc", parse_dates=["ts_utc"])
                     df = df.combine_first(prev) if len(df) else prev
@@ -358,8 +364,6 @@ def main():
                 if len(df):
                     df.to_csv(f)
                 print(part, zone, y, len(df), "hours,", df.shape[1], "columns")
-        if names:
-            store_unitgen_names(zone, names)
         if "installed" in a.parts:
             df = installed(token, zone, eic, years)
             if len(df):
