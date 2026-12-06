@@ -19,7 +19,8 @@ Added 2 Dec 2026 (fresh-weather thread; spot-ensemble CH/results/fresh_weather_2
   icon_eu_dwd   the same ICON-EU runs straight from DWD open data (opendata.dwd.de v1 layout, CC BY 4.0, "Source:
                 Deutscher Wetterdienst"), for the inits DWD still serves (the last ~24 h of runs):
                 00/06/12/18 UTC, leads 0-72 h, same 37 points, same columns and files as icon_eu (added 6 Dec 2026,
-                user: dynamical.org stopped after 3 Dec). Nearest grid point of the native 0.0625 deg grid. T_2M K ->
+                user: dynamical.org stopped after 3 Dec). The v1 layout serves the native icosahedral grid (~6.5 km);
+                each point takes the nearest cell centre (CLAT / CLON of the run). T_2M K ->
                 deg C; U/V_10M -> speed (no 100 m wind in ICON-EU single-level, as in icon_eu); CLCT %; ASWDIR_S and
                 ASWDIFD_S are averages since the run start, turned into the mean of the hour ending at the lead
                 (n*A(n) - (n-1)*A(n-1)), GHI = direct + diffuse; lead 0 has no GHI (as icon_eu). A run is written only
@@ -312,6 +313,40 @@ DWD_VARS = ["T_2M", "U_10M", "V_10M", "CLCT", "ASWDIR_S", "ASWDIFD_S"]
 DWD_LEADS = range(0, 73)
 
 
+def _grib_values(raw):
+    """All values of one GRIB2 message (raw or bz2 bytes) and its keys (missing keys -> None)."""
+    import bz2
+    import eccodes
+    h = eccodes.codes_new_from_message(bz2.decompress(raw) if raw[:3] == b"BZh" else raw)
+    try:
+        g = {}
+        for k in ("dataDate", "dataTime", "units", "gridType", "shortName", "missingValue"):
+            try:
+                g[k] = eccodes.codes_get(h, k)
+            except eccodes.KeyValueNotFoundError:
+                g[k] = None
+        v = eccodes.codes_get_values(h)
+        if g["missingValue"] is not None:
+            v = np.where(v == g["missingValue"], np.nan, v)
+        return v, g
+    finally:
+        eccodes.codes_release(h)
+
+
+def _nearest_cells(clat, clon, pts):
+    """Index of the nearest cell centre of an unstructured (icosahedral) grid for each point (great-circle)."""
+    if np.nanmax(np.abs(clat)) <= np.pi / 2 + 1e-6:          # radians in the file
+        clat, clon = np.degrees(clat), np.degrees(clon)
+    la, lo = np.radians(clat), np.radians(clon)
+    xyz = np.c_[np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)]
+    idx, dist = [], []
+    for plat, plon in zip(pts.lat.values, pts.lon.values):
+        a, b = np.radians(plat), np.radians(plon)
+        dot = xyz @ np.array([np.cos(a) * np.cos(b), np.cos(a) * np.sin(b), np.sin(a)])
+        k = int(np.argmax(dot)); idx.append(k); dist.append(6371 * np.arccos(min(1.0, dot[k])))
+    return np.array(idx), max(dist)
+
+
 def _grib_points(raw, pts):
     """Values at the nearest grid points of a regular lat-lon GRIB2 message (raw or bz2 bytes), plus the run keys."""
     import bz2
@@ -383,6 +418,15 @@ def icon_eu_dwd():
         jobs = [(v, n, _dwd_v1("icon-eu", v, init, n)) for v in DWD_VARS for n in DWD_LEADS]
         with ThreadPoolExecutor(16) as ex:
             raws = list(ex.map(lambda j: get(j[2]), jobs))
+        cells = None                    # v1 layout: native icosahedral grid; cell centres from CLAT / CLON
+        try:
+            cl = [get(_dwd_v1("icon-eu", c, init, 0)) for c in ("CLAT", "CLON")]
+            if all(cl):
+                cells, km = _nearest_cells(_grib_values(cl[0])[0], _grib_values(cl[1])[0], pts)
+                print(f"{key}: native grid, {len(cells)} points matched, farthest cell centre {km:.1f} km",
+                      flush=True)
+        except Exception as e:
+            print(f"{key}: CLAT / CLON not read ({type(e).__name__})", flush=True)
         miss = sum(r is None for r in raws)
         if miss:
             print(f"{key}: {miss} of {len(jobs)} files not served (run incomplete or replaced), skipped", flush=True)
@@ -390,7 +434,13 @@ def icon_eu_dwd():
         vals, units = {}, {}
         try:
             for (v, n, _), raw in zip(jobs, raws):
-                x, g = _grib_points(raw, pts)
+                if cells is not None:
+                    allv, g = _grib_values(raw)
+                    if g["gridType"] != "unstructured_grid":
+                        raise ValueError(f"{v} step {n}: grid {g['gridType']}, expected unstructured_grid")
+                    x = allv[cells]
+                else:
+                    x, g = _grib_points(raw, pts)
                 if f"{g['dataDate']}{g['dataTime']:04d}" != init.strftime("%Y%m%d%H%M"):
                     raise ValueError(f"{v} step {n}: run time in the file differs from the file name")
                 vals[(v, n)], units[v] = x, (g["units"], g["shortName"])
