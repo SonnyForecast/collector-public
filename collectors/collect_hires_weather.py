@@ -26,6 +26,7 @@ Public log: counts, run times and status only.
 
     python collect_hires_weather.py arrival
     python collect_hires_weather.py aifs_history [--start 2025-03-01] [--max-runs 400]
+    python collect_hires_weather.py ch2_official     (MeteoSwiss ICON-CH2 control, 00/06 UTC runs of the last 24 h)
     python collect_hires_weather.py om_history [--start 2026-04-02] [--end yyyy-mm-dd] [--max-calls 8500]
                                                [--models icon_d2,aifs,...]
 """
@@ -322,5 +323,136 @@ def aifs_history():
           f"({time.time() - t0:.0f} s)")
 
 
+# ------------------------------------------------------------------ ICON-CH2 from MeteoSwiss OGD (licence-clean)
+CH2_COLL = "ch.meteoschweiz.ogd-forecasting-icon-ch2"
+CH2_VARS = ["T_2M", "U_10M", "V_10M", "CLCT", "ASWDIR_S", "ASWDIFD_S"]
+
+
+def _hz_hours(h):
+    d, rest = h[1:].split("DT")
+    return int(d) * 24 + int(rest.split("H")[0])
+
+
+def ch2_official():
+    """MeteoSwiss ICON-CH2-EPS control run (CC BY 4.0, "Source: MeteoSwiss"), 00 and 06 UTC runs of the last 24 h
+    (MeteoSwiss keeps each run 24 h), leads 0 to the end of D+1 local, nearest native-grid cell at the points inside
+    the domain (< 10 km from a cell centre) -> data/weather_fc/history_icon_ch2/<point>/<yyyy-mm>.csv.gz
+    (init_utc, lead_h, valid_utc, temp_c, wind10_ms, ghi_wm2 = mean of the hour ending at valid_utc, cloud_pct),
+    same columns as history_icon_eu."""
+    import numpy as np
+    from concurrent.futures import ThreadPoolExecutor
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import collect_fresh_runs as F
+    out_dir = WX / "history_icon_ch2"
+    pts = pd.read_csv(WX / "points.csv")
+    sess = requests.Session()
+    coll = sess.get(f"https://data.geo.admin.ch/api/stac/v1/collections/{CH2_COLL}", headers=UA, timeout=60).json()
+    href = coll["assets"]["horizontal_constants_icon-ch2-eps.grib2"]["href"]
+    raw = sess.get(href, headers=UA, timeout=300).content
+    import eccodes
+    import tempfile
+    lat = lon = None
+    names = []
+    with tempfile.NamedTemporaryFile(suffix=".grib2") as tf:
+        tf.write(raw); tf.flush()
+        with open(tf.name, "rb") as fh:
+            while True:
+                h = eccodes.codes_grib_new_from_file(fh)
+                if h is None:
+                    break
+                try:
+                    sn = eccodes.codes_get(h, "shortName")
+                except Exception:
+                    sn = "?"
+                names.append(sn)
+                if sn.lower() in ("tlat", "clat"):
+                    lat = eccodes.codes_get_values(h)
+                elif sn.lower() in ("tlon", "clon"):
+                    lon = eccodes.codes_get_values(h)
+                eccodes.codes_release(h)
+    if lat is None or lon is None:
+        print(f"icon_ch2: cell centres not found in the constants file (fields {sorted(set(names))[:20]})")
+        return 1
+    cells, _ = F._nearest_cells(lat, lon, pts)
+    inside = F._nearest_cells.dist < 10
+    print(f"icon_ch2: {int(inside.sum())} of {len(pts)} points inside the domain", flush=True)
+    rc, t0 = 0, time.time()
+    last = pd.Timestamp(NOW).floor("6h")
+    for init in sorted(last - pd.Timedelta(hours=6 * k) for k in range(5)):
+        if init.hour not in (0, 6) or (NOW - init.to_pydatetime()) > timedelta(hours=23):
+            continue
+        key = init.strftime("%Y-%m-%d %H:%M")
+        f0 = out_dir / pts.point[inside].iloc[0] / f"{init:%Y-%m}.csv.gz"
+        if f0.exists() and key in set(pd.read_csv(f0, usecols=["init_utc"]).init_utc):
+            print(f"{key}: stored"); continue
+        leads = range(0, _end_step(init) + 1)
+        urls = {}
+        for v in CH2_VARS:
+            body = {"collections": [CH2_COLL], "forecast:reference_datetime": f"{init:%Y-%m-%dT%H}:00:00Z",
+                    "forecast:variable": v, "forecast:perturbed": False, "limit": 100}
+            url = "https://data.geo.admin.ch/api/stac/v1/search"
+            for _ in range(5):
+                r = sess.post(url, json=body, headers=UA, timeout=60)
+                if not r.ok:
+                    break
+                j = r.json()
+                for ft in j.get("features", []):
+                    n = _hz_hours(ft["properties"]["forecast:horizon"])
+                    if n in leads:
+                        urls[(v, n)] = list(ft["assets"].values())[0]["href"]
+                nxt = [ln for ln in j.get("links", []) if ln.get("rel") == "next"]
+                if not nxt:
+                    break
+                url, body = nxt[0]["href"], nxt[0].get("body", body)
+        need = [(v, n) for v in CH2_VARS for n in leads]
+        miss = [k for k in need if k not in urls]
+        if miss:
+            print(f"{key}: {len(miss)} of {len(need)} fields not published yet, skipped", flush=True); continue
+
+        def get(k):
+            for i in range(3):
+                try:
+                    r = sess.get(urls[k], headers=UA, timeout=120)
+                    if r.ok:
+                        return k, r.content
+                except requests.RequestException:
+                    pass
+                time.sleep(5 * (i + 1))
+            return k, None
+        with ThreadPoolExecutor(12) as ex:
+            got = dict(ex.map(get, need))
+        if any(x is None for x in got.values()):
+            print(f"{key}: download failed, skipped", flush=True); rc = 1; continue
+        vals = {}
+        try:
+            for k, b in got.items():
+                v, g = F._grib_values(b)
+                if g["gridType"] != "unstructured_grid" or len(v) != len(lat):
+                    raise ValueError(f"{k}: grid {g['gridType']} / {len(v)} values")
+                vals[k] = v[cells]
+        except Exception as e:
+            print(f"{key}: decode failed ({type(e).__name__}: {str(e)[:80]})", flush=True); rc = 1; continue
+        rows = []
+        for n in leads:
+            ghi = None if n == 0 else np.clip(n * (vals[("ASWDIR_S", n)] + vals[("ASWDIFD_S", n)])
+                                              - (n - 1) * (vals[("ASWDIR_S", n - 1)] + vals[("ASWDIFD_S", n - 1)]),
+                                              0, None)
+            for k, p in enumerate(pts.point):
+                if not inside[k]:
+                    continue
+                rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
+                             vals[("T_2M", n)][k] - 273.15,
+                             float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
+                             None if ghi is None else float(ghi[k]), vals[("CLCT", n)][k]))
+        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
+                                        "cloud_pct"])
+        for p, g in d.groupby("point"):
+            F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
+        print(f"{key}: {len(need)} files, {d.point.nunique()} points written ({time.time() - t0:.0f} s)", flush=True)
+    return rc
+
+
 if __name__ == "__main__":
-    {"arrival": arrival, "om_history": om_history, "aifs_history": aifs_history}[sys.argv[1]]()
+    r = {"arrival": arrival, "om_history": om_history, "aifs_history": aifs_history,
+         "ch2_official": ch2_official}[sys.argv[1]]()
+    sys.exit(r or 0)
