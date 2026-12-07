@@ -11,7 +11,7 @@ EC = {"DE_LU": "DE-LU", "AT": "AT", "FR": "FR"}
 
 
 def old_parse(raw):
-    src = re.sub(rb"<classificationSequence_AttributeInstanceComponent\.position>\d+<", b"<x>1<", raw)
+    src = re.sub(rb"<classificationSequence_AttributeInstanceComponent\.position>\d+</classificationSequence_AttributeInstanceComponent\.position>", b"", raw)
     return C.parse_price(src)
 
 
