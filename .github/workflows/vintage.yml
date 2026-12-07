@@ -1,0 +1,180 @@
+name: Data vintages (monthly 6-week re-fetch, git-history backfill, append-only check)
+
+# Thread "Keep as-fetched data next to corrected data" (user go, 7 Dec 2026). collectors/vintage.py keeps, next to the
+# current files, an append-only as-fetched layer (data/vintage/raw, written by the collector workflows before each
+# commit) and a monthly revised snapshot (data/vintage/revised/<yyyy-mm-01>/...). This workflow:
+#   revised   1st of each month 03:17 UTC: the last 42 days re-fetched from the sources into an EMPTY folder (pure
+#             source values, no merge with stored ones), one job per part, written as dated snapshots. Never touches
+#             the current files.
+#   backfill  one-off (dispatch): L0 rebuilt from the git history of the watched files (fetched_utc = commit time).
+#   verify    Mondays 03:47 UTC and after each revised run: fails if any commit in the last 8 days modified, deleted
+#             or renamed a vintage file.
+# Public repository: free Actions minutes; logs show counts, dates and file names only.
+on:
+  schedule:
+    - cron: "17 3 1 * *"     # revised snapshot
+    - cron: "47 3 * * 1"     # weekly append-only check
+  workflow_dispatch:
+    inputs:
+      mode: {description: "revised | backfill | verify", required: true, default: "verify"}
+      parts: {description: "revised: load europe market energinet ec (empty = all)", required: false, default: ""}
+      since: {description: "backfill: first commit date (empty = whole history); verify: e.g. 8.days", required: false, default: ""}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vintage-${{ github.event.inputs.mode || github.event.schedule }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.m.outputs.mode }}
+      parts: ${{ steps.m.outputs.parts }}
+    steps:
+      - id: m
+        run: |
+          M="${{ github.event.inputs.mode }}"
+          if [ -z "$M" ]; then [ "${{ github.event.schedule }}" = "17 3 1 * *" ] && M=revised || M=verify; fi
+          case "$M" in revised|backfill|verify) ;; *) echo "::error::bad mode"; exit 1;; esac
+          P="${{ github.event.inputs.parts }}"; P="${P:-load europe market energinet ec}"
+          J=$(python3 -c 'import json,sys; ok={"load","europe","market","energinet","ec"}; print(json.dumps([p for p in sys.argv[1:] if p in ok]))' $P)
+          echo "mode=$M" >> "$GITHUB_OUTPUT"; echo "parts=$J" >> "$GITHUB_OUTPUT"
+          echo "mode $M, parts $J"
+
+  revised:
+    needs: plan
+    if: needs.plan.outputs.mode == 'revised'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJson(needs.plan.outputs.parts) }}
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            tools
+            DATA_BACKEND
+            data/vintage
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Re-fetch the last 6 weeks into an empty folder
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          F=$RUNNER_TEMP/fresh; mkdir -p $F; C=$GITHUB_WORKSPACE/collectors
+          S=$(date -u -d "45 days ago" +%Y-%m-%d); YS=$(date -u -d "45 days ago" +%Y); Y=$(date -u +%Y)
+          YEARS=$(seq $YS $Y | tr '\n' ' '); M0=$(date -u -d "45 days ago" +%Y-%m)
+          echo "part $PART from $S, years $YEARS"
+          rc=0
+          case "$PART" in
+            load)      DATA_ROOT=$F ENTSOE_LOAD_DAYS=45 python $C/collect_entsoe_load.py $YEARS || rc=1
+                       DATA_ROOT=$F ENTSOE_LOAD_DAYS=45 python $C/collect_entsoe_load.py --ring $YEARS || rc=1 ;;
+            europe)    DATA_ROOT=$F python $C/collect_europe_fundamentals.py --zone-set all --years $YEARS --parts gen load price wsfc || rc=1 ;;
+            market)    DATA_ROOT=$F python $C/collect_entsoe_market.py flows ntc --first-year $YS || rc=1
+                       DATA_ROOT=$F python $C/collect_entsoe_exaa.py $M0 || rc=1
+                       DATA_ROOT=$F python $C/collect_entsoe_exaa.py --sdac $M0 || rc=1
+                       DATA_ROOT=$F python $C/collect_entsoe_reservoirs.py || rc=1 ;;
+            energinet) DATA_ROOT=$F python $C/collect_energinet.py --start $S || rc=1
+                       DATA_ROOT=$F python $C/collect_energinet.py --balance --start $S || rc=1 ;;
+            ec)        python $C/collect_fundamentals.py --first-year $YS --out $RUNNER_TEMP/fundamentals --csv-dir $F/data/energy_charts/fundamentals || rc=1 ;;
+          esac
+          find $F -type f | wc -l | xargs echo "files fetched:"
+          exit $rc
+      - name: Write the dated snapshot and push
+        if: always()
+        working-directory: data-repo
+        run: |
+          python $GITHUB_WORKSPACE/collectors/vintage.py revised --fetched $RUNNER_TEMP/fresh --root .
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          [ -d data/vintage ] && git add data/vintage
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -q -m "vintage revised ${{ matrix.part }} $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5 6; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit 0; fi
+            sleep $((10 + RANDOM % 30))
+          done
+          echo "::error::could not push"; exit 1
+
+  backfill:
+    needs: plan
+    if: needs.plan.outputs.mode == 'backfill'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: HPFC-data history without file contents (fetched lazily per watched file)
+        env:
+          TOKEN: ${{ secrets.HPFC_DATA_TOKEN }}
+        run: |
+          git clone -q --filter=blob:none --no-checkout "https://x-access-token:${TOKEN}@github.com/SonnyForecast/HPFC-data" hist
+          git -C hist log --oneline | wc -l | xargs echo "commits:"
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            tools
+            DATA_BACKEND
+            data/vintage
+      - name: Data backend
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q pandas
+      - name: Rebuild as-fetched rows from history and push
+        working-directory: data-repo
+        env:
+          SINCE: ${{ github.event.inputs.since }}
+        run: |
+          python $GITHUB_WORKSPACE/collectors/vintage.py backfill --repo $GITHUB_WORKSPACE/hist --root . ${SINCE:+--since $SINCE}
+          du -sh data/vintage
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/vintage
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -q -m "vintage git-history backfill $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5 6; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit 0; fi
+            sleep $((10 + RANDOM % 30))
+          done
+          echo "::error::could not push"; exit 1
+
+  verify:
+    needs: [plan, revised]
+    if: always() && (needs.plan.outputs.mode == 'verify' || needs.plan.outputs.mode == 'revised')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Append-only check on the data repo's history
+        env:
+          TOKEN: ${{ secrets.HPFC_DATA_TOKEN }}
+          SINCE: ${{ github.event.inputs.since }}
+        run: |
+          git clone -q --filter=blob:none --no-checkout --shallow-since="$(date -u -d '40 days ago' +%Y-%m-%d)" \
+            "https://x-access-token:${TOKEN}@github.com/SonnyForecast/HPFC-data" hist
+          python collectors/vintage.py verify --repo hist --since "${SINCE:-8.days}"
