@@ -1,0 +1,71 @@
+name: Weather observations (MeteoSwiss SMN hourly)
+
+# Added 7 Dec 2026 (thread "Score our own weather and load forecasts daily"): collectors/collect_obs.py, hourly
+# temperature / global radiation / 10 m wind at the SMN stations nearest the CH weather points, to score every weather
+# forecast source per run time. Daily 05:47 UTC (yesterday complete); dispatch with history=1 for the backfill.
+# A pull request that changes the collector runs it once on real data in dry-run mode (counts only, nothing written).
+# Public repository: free minutes; logs show counts, dates and station codes only.
+on:
+  schedule:
+    - cron: "47 5 * * *"
+  workflow_dispatch:
+    inputs:
+      history: {description: "1 = backfill from start", required: false, default: "0"}
+      start: {description: "history start date", required: false, default: "2024-01-01"}
+  pull_request:
+    paths:
+      - collectors/collect_obs.py
+      - .github/workflows/obs.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: obs-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Dry run on real data (pull request)
+        if: github.event_name == 'pull_request'
+        run: python collectors/collect_obs.py meteoswiss --dry-run
+      - name: Collect and push
+        if: github.event_name != 'pull_request'
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          H=""; START="${{ github.event.inputs.start }}"
+          if [ "${{ github.event.inputs.history }}" = "1" ]; then H="--history"; else START=""; fi
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_obs.py meteoswiss $H ${START:+--start $START} || rc=1
+          git add data/obs 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "obs meteoswiss $(date -u +%Y-%m-%d) (collector-public)"
+          du -sh data/obs
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed obs"; exit $rc; fi
+            sleep 15
+          done
+          echo "::error::could not push"; exit 1
