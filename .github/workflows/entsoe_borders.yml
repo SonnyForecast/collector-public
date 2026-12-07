@@ -1,0 +1,100 @@
+name: Swiss-border explicit auctions (ENTSO-E A25 / A31)
+# Explicit day-ahead capacity auctions on the Swiss borders: allocated capacity + auction price (A25/B05) and offered
+# capacity (A31) from ENTSO-E (collectors/collect_entsoe_borders.py; Best-inputs thread, 7 Dec 2026). Data -> private
+# HPFC-data data/entsoe/borders/. Several morning runs on D-1 (JAO bids close 09:30-10:00 Zurich) log when each
+# delivery day first appears (first_seen.csv). Manual dispatch with first_year = backfill. A push to the branch
+# borders-ch tests into the runner's temp folder only (nothing pushed). Logs: counts and dates only.
+on:
+  schedule:
+    - cron: "35 8 * * *"
+    - cron: "50 8 * * *"
+    - cron: "5 9 * * *"
+    - cron: "20 9 * * *"
+    - cron: "35 9 * * *"
+    - cron: "50 9 * * *"
+    - cron: "20 10 * * *"
+    - cron: "10 13 * * *"
+  workflow_dispatch:
+    inputs:
+      first_year:
+        description: "backfill from this year (e.g. 2016); empty = daily mode"
+        default: ""
+  push:
+    branches: [borders-ch]
+    paths: [collectors/collect_entsoe_borders.py, .github/workflows/entsoe_borders.yml]
+permissions:
+  contents: read
+concurrency:
+  group: entsoe_borders
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - run: |
+          export DATA_ROOT="$RUNNER_TEMP/borders-test"
+          python collectors/collect_entsoe_borders.py
+          python collectors/collect_entsoe_borders.py            # second run: no new first-seen entries
+          python collectors/collect_entsoe_borders.py --first-year 2026
+          python collectors/collect_entsoe_borders.py --first-year 2017 --kinds alloc 2>&1 | tail -5 || true
+          cd "$DATA_ROOT" && find data -type f | sort | while read f; do echo "$(stat -c %s "$f") $f"; done
+          python - <<'PY'
+          import pandas as pd, glob
+          for f in sorted(glob.glob("data/entsoe/borders/*.csv.gz")):
+              d = pd.read_csv(f, index_col=0, parse_dates=True)
+              step = d.index.to_series().diff().value_counts().head(2).to_dict()
+              print(f, d.shape, "first", d.index.min(), "last", d.index.max(), "steps", step, "nan share", round(d.isna().mean().mean(), 3))
+          print(open("data/entsoe/borders/first_seen.csv").read().count("\n"), "first_seen lines")
+          PY
+  collect:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+      FIRST_YEAR: ${{ github.event.inputs.first_year }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=""
+          [ -n "$FIRST_YEAR" ] && args="--first-year $FIRST_YEAR"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_entsoe_borders.py $args || rc=1
+          git add data/entsoe/borders
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "borders $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep 15
+          done
+          echo "::error::could not push"; exit 1
