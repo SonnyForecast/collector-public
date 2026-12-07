@@ -1,0 +1,26 @@
+name: JAO regions collector test
+on:
+  push:
+    branches: [probe-jao-swiss]
+    paths: [.github/workflows/jao_regions_test.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - run: |
+          export DATA_ROOT="$RUNNER_TEMP/jao-test"
+          python collectors/collect_jao_core.py --start 2026-12-05 --end 2026-12-06 --parts maxNetPos,lta --refresh 0
+          python collectors/collect_jao_core.py --region nordic --start 2024-10-28 --end 2024-10-30 --refresh 0
+          python collectors/collect_jao_core.py --region nordic --start 2026-12-05 --end 2026-12-08 --refresh 0
+          python collectors/collect_jao_core.py --region ibwt --start 2022-01-01 --end 2022-01-02 --refresh 0
+          python collectors/collect_jao_core.py --region ibwt --start 2026-12-05 --end 2026-12-08 --refresh 0
+          cd "$DATA_ROOT" && find data -type f | sort | while read f; do echo "$(stat -c %s "$f") $f"; done
+          for f in data/jao/*/publication_log.csv; do echo $f; cut -d, -f1-4 $f | tail -12; done
