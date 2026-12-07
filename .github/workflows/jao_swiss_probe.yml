@@ -3,6 +3,7 @@ name: JAO Swiss-border auction probe
 on:
   push:
     branches: [probe-jao-swiss]
+    paths: [probes/jao_swiss_probe.py, .github/workflows/jao_swiss_probe.yml]
   workflow_dispatch: {}
 permissions:
   contents: read
