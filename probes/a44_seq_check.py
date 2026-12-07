@@ -3,7 +3,7 @@ each sequence fetched on its own. Prints counts and match shares only, no prices
 import os, sys
 sys.path.insert(0, "collectors")
 import entsoe_api
-from collect_europe_fundamentals import parse_price, EIC
+from collect_europe_fundamentals import parse_price, ZONES as EIC
 TOK = os.environ["ENTSOE_TOKEN"]
 for zone in ("DE_LU", "AT", "FR"):
     for p0, p1 in (("202409012200", "202409082200"), ("202503012300", "202503082300"), ("202611302300", "202612062300")):
