@@ -145,7 +145,7 @@ def _arr_ecmwf(init):
         return []
     d, hh = init.strftime("%Y%m%d"), init.strftime("%H")
     out = []
-    for src, path, typ in (("aifs", "aifs-single/0p25/oper", "oper-fc"),
+    for src, path, typ in (("aifs", "aifs-single/0p25/oper", "oper-fc"), ("aifs_ens", "aifs-ens/0p25/enfo", "enfo-pf"),
                            ("ifs_hres", "ifs/0p25/oper" if init.hour in (0, 12) else "ifs/0p25/scda",
                             "oper-fc" if init.hour in (0, 12) else "scda-fc")):
         step = int(-(-_end_step(init) // 6) * 6)
@@ -322,6 +322,102 @@ def aifs_history():
             g = pd.concat([pd.read_csv(f), g])
         g.drop_duplicates(["init_utc", "lead_h"]).sort_values(["init_utc", "lead_h"]).to_csv(f, index=False)
     print(f"aifs: {d.init_utc.nunique() if len(d) else 0} runs written, {miss} incomplete/missing "
+          f"({time.time() - t0:.0f} s)")
+
+
+# ------------------------------------------------------------------ ECMWF AIFS ensemble 00 UTC (CC BY 4.0)
+def _aifs_ens_step(init, step, lat, lon):
+    """{(member, param): values at the points} for control (member 0) + 50 perturbed members, or None."""
+    import json
+    import numpy as np
+    import eccodes
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import collect_ifs_open as IO
+    out = {}
+    for typ in ("cf", "pf"):
+        path = f"{init:%Y%m%d}/{init:%H}z/aifs-ens/0p25/enfo/{init:%Y%m%d%H}0000-{step}h-enfo-{typ}"
+        ok = False
+        for base in IO.MIRRORS[:1] + [IO.ECMWF]:
+            r = IO._get(f"{base}/{path}.index")
+            if r is None or r.status_code != 200:
+                continue
+            for rec in (json.loads(l) for l in r.text.splitlines() if l.strip()):
+                if rec.get("param") not in AIFS_PARAMS or rec.get("levtype", "sfc") != "sfc":
+                    continue
+                m = int(rec.get("number", 0))
+                a, n = rec["_offset"], rec["_length"]
+                g = IO._get(f"{base}/{path}.grib2", headers={"Range": f"bytes={a}-{a + n - 1}"})
+                if g is None or g.status_code not in (200, 206):
+                    return None
+                h = eccodes.codes_new_from_message(g.content)
+                ni, nj = eccodes.codes_get(h, "Ni"), eccodes.codes_get(h, "Nj")
+                la1 = eccodes.codes_get(h, "latitudeOfFirstGridPointInDegrees")
+                lo1 = eccodes.codes_get(h, "longitudeOfFirstGridPointInDegrees")
+                v = eccodes.codes_get_values(h).reshape(nj, ni)
+                eccodes.codes_release(h)
+                j = np.rint((la1 - lat) / 0.25).astype(int)
+                i = np.rint((lon - lo1) / 0.25).astype(int) % ni
+                out[(m, rec["param"])] = v[j, i]
+            ok = True
+            break
+        if not ok:
+            return None
+    mem = {m for m, _ in out}
+    if len(mem) < 51 or any((m, p) not in out for m in mem for p in AIFS_PARAMS):
+        return None
+    return out
+
+
+def aifs_ens():
+    """ECMWF AIFS ensemble (open data, CC BY 4.0, from mid-July 2025), 00 UTC run, control + 50 members, leads
+    18..54 h every 6 h, nearest 0.25 deg cell at the 37 points -> data/weather_fc/history_aifs_ens/<yyyy-mm>.csv.gz
+    (point, init_utc, lead_h, member (0 = control), temp_c, wind100_ms, ssrd_jm2 (accumulated from init), tcc).
+    About 0.95 GB of range requests per run; --max-minutes bounds one job (the backfill takes several days of jobs)."""
+    import numpy as np
+    from concurrent.futures import ThreadPoolExecutor
+    pts = pd.read_csv(WX / "points.csv")
+    lat, lon = pts.lat.values, pts.lon.values
+    out_dir = WX / "history_aifs_ens"
+    done = set()
+    for f in out_dir.glob("*.csv.gz"):
+        done |= set(pd.read_csv(f, usecols=["init_utc"]).init_utc)
+    start = pd.Timestamp(_arg("--start", "2025-07-01"))
+    last = pd.Timestamp(NOW).tz_localize(None).floor("D")
+    if NOW.hour < 7:                                       # today's 00Z ensemble complete ~06:40 UTC on the mirror
+        last -= pd.Timedelta(days=1)
+    inits = [i for i in pd.date_range(start, last, freq="D") if i.strftime("%Y-%m-%d %H:%M") not in done]
+    newest_first = list(reversed(inits))                   # daily job: the new run first, then the backfill
+    stop = time.time() + 60 * float(_arg("--max-minutes", "60"))
+    print(f"aifs_ens: {len(inits)} runs to fetch", flush=True)
+    t0, n_ok, miss, rows = time.time(), 0, 0, []
+    with ThreadPoolExecutor(int(_arg("--workers", "7"))) as ex:
+        for init in newest_first:
+            if time.time() > stop:
+                break
+            got = list(ex.map(lambda s: _aifs_ens_step(init.to_pydatetime(), s, lat, lon), AIFS_STEPS))
+            if any(g is None for g in got):
+                miss += 1
+                continue
+            iu = init.strftime("%Y-%m-%d %H:%M")
+            for s, g in zip(AIFS_STEPS, got):
+                for m in sorted({k[0] for k in g}):
+                    t, w = g[(m, "2t")] - 273.15, np.hypot(g[(m, "100u")], g[(m, "100v")])
+                    for k, p in enumerate(pts.point):
+                        rows.append((p, iu, s, m, round(float(t[k]), 2), round(float(w[k]), 2),
+                                     round(float(g[(m, "ssrd")][k]), -2), round(float(g[(m, "tcc")][k]), 2)))
+            n_ok += 1
+    d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "member", "temp_c", "wind100_ms", "ssrd_jm2", "tcc"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if len(d):
+        d["ym"] = d.init_utc.str[:7]
+        for ym, g in d.groupby("ym"):
+            f = out_dir / f"{ym}.csv.gz"
+            g = g.drop(columns="ym")
+            if f.exists():
+                g = pd.concat([pd.read_csv(f), g])
+            g.drop_duplicates(["point", "init_utc", "lead_h", "member"]).sort_values(
+                ["init_utc", "lead_h", "member", "point"]).to_csv(f, index=False)
+    print(f"aifs_ens: {n_ok} runs written, {miss} incomplete/missing, {len(inits) - n_ok - miss} left "
           f"({time.time() - t0:.0f} s)")
 
 
@@ -542,6 +638,6 @@ def arome_official():
 
 
 if __name__ == "__main__":
-    r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history,
+    r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens,
          "ch2_official": ch2_official}[sys.argv[1]]()
     sys.exit(r or 0)

@@ -6,7 +6,9 @@ name: High-resolution weather runs (ICON-D2, ICON-CH2, AROME, AIFS)
 #    DWD ICON-D2 03/06 UTC (collect_fresh_runs.py icon_d2_dwd -> history_icon_d2, ~1 MB a month) and ECMWF AIFS
 #    00 UTC (aifs_history -> history_aifs, from Mar 2025, ~3 MB once + ~0.1 MB a month) and MeteoSwiss ICON-CH2
 #    00/06 UTC (ch2_official -> history_icon_ch2, ~0.5 MB a month) and Meteo-France AROME 0.025 03 UTC
-#    (arome_official -> history_arome, ~0.5 MB a month; the bucket keeps ~14 days, so a first run can take --days 14).
+#    (arome_official -> history_arome, ~0.5 MB a month; the bucket keeps ~14 days, so a first run can take --days 14)
+#    and the ECMWF AIFS ensemble 00 UTC, control + 50 members (aifs_ens -> history_aifs_ens, from Jul 2025,
+#    ~4 MB a month, ~70 MB once; ~40 s per run, so the backfill runs <= 60 min a day, newest run first).
 #  - om_history (daily 15:23 UTC until the backfill is done, then only the new day): exact single runs from the
 #    Open-Meteo archive (from 2 Apr 2026, RESEARCH ONLY, non-commercial free tier, at most 8,500 calls a day)
 #    -> data/weather_fc/history_om_runs (~15 MB for Apr-Dec 2026, then ~1.5 MB a month).
@@ -16,12 +18,12 @@ on:
     - cron: "41 11 * * *"
     - cron: "23 15 * * *"
   push:
-    branches: [hires-weather]
+    branches: [hires-weather, aifs-ens]
     paths: [collectors/collect_hires_weather.py, collectors/collect_fresh_runs.py, .github/workflows/hires_weather.yml]
   workflow_dispatch:
     inputs:
       mode:
-        description: "official | om_history | both"
+        description: "official | om_history | aifs_ens | both"
         default: official
       max_calls:
         description: "Open-Meteo call budget for om_history"
@@ -37,13 +39,14 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 170
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       MODE: ${{ github.event.schedule == '41 11 * * *' && 'official' || github.event.schedule == '23 15 * * *' && 'om_history' || github.event.inputs.mode || 'official' }}
       MAX_CALLS: ${{ github.event.inputs.max_calls || '8500' }}
+      AENS_MIN: ${{ github.event_name == 'push' && '10' || github.event.inputs.mode == 'aifs_ens' && '140' || '60' }}
       AROME_DAYS: ${{ github.event_name == 'push' && '14' || '3' }}
-      DIRS: data/weather_fc/availability_hires data/weather_fc/history_om_runs data/weather_fc/history_icon_d2 data/weather_fc/history_aifs data/weather_fc/history_icon_ch2 data/weather_fc/history_arome
+      DIRS: data/weather_fc/availability_hires data/weather_fc/history_om_runs data/weather_fc/history_icon_d2 data/weather_fc/history_aifs data/weather_fc/history_icon_ch2 data/weather_fc/history_arome data/weather_fc/history_aifs_ens
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -60,11 +63,12 @@ jobs:
             data/weather_fc/history_aifs
             data/weather_fc/history_icon_ch2
             data/weather_fc/history_arome
+            data/weather_fc/history_aifs_ens
             tools
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_LFS_INCLUDE: data/weather_fc/points.csv,data/weather_fc/availability_hires,data/weather_fc/history_om_runs,data/weather_fc/history_icon_d2,data/weather_fc/history_aifs,data/weather_fc/history_icon_ch2,data/weather_fc/history_arome
+          HF_LFS_INCLUDE: data/weather_fc/points.csv,data/weather_fc/availability_hires,data/weather_fc/history_om_runs,data/weather_fc/history_icon_d2,data/weather_fc/history_aifs,data/weather_fc/history_icon_ch2,data/weather_fc/history_arome,data/weather_fc/history_aifs_ens
         working-directory: ${{ github.workspace }}
         run: |
           if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
@@ -85,6 +89,9 @@ jobs:
             python $C aifs_history --max-runs 800 || rc=1
             python $C ch2_official || rc=1
             python $C arome_official --days "${AROME_DAYS:-3}" || rc=1
+          fi
+          if [ "$MODE" = "official" ] || [ "$MODE" = "aifs_ens" ] || [ "$MODE" = "both" ]; then
+            python $C aifs_ens --max-minutes "${AENS_MIN:-60}" || rc=1
           fi
           if [ "$MODE" = "om_history" ] || [ "$MODE" = "both" ]; then python $C om_history --max-calls "$MAX_CALLS" || rc=1; fi
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done
