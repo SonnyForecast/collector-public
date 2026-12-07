@@ -1,60 +1,59 @@
-"""JAO auction data for Swiss-border daily explicit auctions (Best-inputs thread, 7 Dec 2026): which endpoints answer
-without / with a token, corridor names, field names, history depth and result times. Prints status codes, counts,
-field names and timestamps only (public logs), never prices or volumes."""
-import os
+"""Swiss-border daily explicit auctions (Best-inputs thread, 7 Dec 2026). The JAO API needs a token (401 without);
+this probe checks the ENTSO-E copies instead: A25/B05 explicit allocation results (allocated capacity + auction price)
+and A31 offered capacity (explicit, daily), per Swiss border and direction. Prints counts, units, resolutions, time
+ranges and document creation times only (public logs), never prices or volumes."""
+import os, re, sys
 from datetime import datetime, timezone
-import requests
+import xml.etree.ElementTree as ET
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "collectors"))
+from entsoe_api import fetch
 
-KEY = os.environ.get("JAO_API_KEY", "")
-S = requests.Session(); S.headers["User-Agent"] = "collector-public probe"
-
-
-def get(url, params=None, key=False):
-    h = {"AUTH_API_KEY": KEY} if key and KEY else {}
-    try:
-        r = S.get(url, params=params, headers=h, timeout=120)
-    except Exception as e:
-        return None, f"ERR {type(e).__name__}"
-    ct = r.headers.get("content-type", "")
-    j = None
-    if "json" in ct:
-        try:
-            j = r.json()
-        except Exception:
-            pass
-    return j, f"HTTP {r.status_code} len={len(r.content)} ct={ct[:30]}"
+TOK = os.environ["ENTSOE_TOKEN"]
+EIC = {"CH": "10YCH-SWISSGRIDZ", "DE": "10Y1001A1001A82H", "FR": "10YFR-RTE------C",
+       "IT": "10YIT-GRTN-----B", "AT": "10YAT-APG------L"}
 
 
-def keys(x, depth=0):
-    if isinstance(x, list):
-        return f"list[{len(x)}]" + (" of " + keys(x[0], depth) if x else "")
-    if isinstance(x, dict) and depth < 3:
-        return "{" + ", ".join(f"{k}: {keys(v, depth + 1)}" for k, v in x.items()) + "}"
-    return type(x).__name__
+def summarise(raw):
+    if raw is None:
+        return "no data"
+    if isinstance(raw, list):
+        raw = raw[0]
+    root = ET.fromstring(raw)
+    ns = root.tag.split("}")[0] + "}"
+    created = root.findtext(f"{ns}createdDateTime")
+    ts = root.findall(f"{ns}TimeSeries")
+    res, units, starts, ends, npts, fields = set(), set(), [], [], 0, set()
+    for t in ts:
+        for c in t:
+            tag = c.tag.split("}")[1]
+            if "Unit" in tag or "unit" in tag:
+                units.add(f"{tag}={c.text}")
+            if tag in ("businessType", "auction.type", "contract_MarketAgreement.type", "auction.category"):
+                fields.add(f"{tag}={c.text}")
+        for p in t.findall(f"{ns}Period"):
+            res.add(p.findtext(f"{ns}resolution"))
+            ti = p.find(f"{ns}timeInterval")
+            starts.append(ti.findtext(f"{ns}start")); ends.append(ti.findtext(f"{ns}end"))
+            pts = p.findall(f"{ns}Point")
+            npts += len(pts)
+            if pts:
+                fields |= {x.tag.split('}')[1] for x in pts[0]}
+    return (f"type={root.tag.split('}')[1]} created={created} series={len(ts)} points={npts} res={sorted(res)} "
+            f"units={sorted(units)} fields={sorted(fields)} from={min(starts) if starts else '-'} to={max(ends) if ends else '-'}")
 
 
-print("now UTC", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), "key set:", bool(KEY))
-API = "https://api.jao.eu/OWSMP/"
-for key in ([False, True] if KEY else [False]):
-    j, st = get(API + "getcorridors", key=key)
-    print("getcorridors key", key, st)
-    if isinstance(j, list):
-        names = [x.get("value") if isinstance(x, dict) else x for x in j]
-        print("  corridors with CH:", [n for n in names if n and "CH" in str(n)])
-    j, st = get(API + "gethorizons", key=key)
-    print("gethorizons key", key, st, [x.get("value") for x in j] if isinstance(j, list) else "")
-    for corr in ["CH-DE", "DE-CH", "CH-FR", "CH-IT", "AT-CH"]:
-        for frm, to in [("2026-12-01", "2026-12-07"), ("2019-01-01", "2019-01-03"), ("2015-01-01", "2015-01-03")]:
-            j, st = get(API + "getauctions", {"corridor": corr, "fromdate": frm, "todate": to, "horizon": "Daily"}, key)
-            n = len(j) if isinstance(j, list) else "-"
-            print(f"getauctions {corr} {frm}..{to} key {key}: {st} n={n}")
-            if isinstance(j, list) and j and frm.startswith("2026"):
-                print("  fields:", keys(j[0]))
-                ts = {k: v for k, v in j[0].items() if isinstance(v, str) and ("Date" in k or "date" in k or "Time" in k)}
-                for a in j[:7]:
-                    print("  times:", {k: v for k, v in a.items() if k in ts})
-# website endpoints (guesses)
-for u in ["https://www.jao.eu/api/v1/auction/calls/getcorridors", "https://www.jao.eu/auctions",
-          "https://publicationtool.jao.eu/core/api/data/lta"]:
-    j, st = get(u)
-    print("web", u.split('//')[1][:60], st)
+print("now UTC", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"))
+pairs = [("DE", "CH"), ("CH", "DE"), ("FR", "CH"), ("CH", "FR"), ("IT", "CH"), ("CH", "IT"), ("AT", "CH"), ("CH", "AT")]
+windows = [("202612050000", "202612080000"), ("202001010000", "202001030000"), ("201601010000", "201601030000")]
+for a, b in pairs:
+    for s, e in windows:
+        for name, params in [
+            ("A25/B05 allocation", {"documentType": "A25", "businessType": "B05", "contract_MarketAgreement.Type": "A01"}),
+            ("A31 offered explicit", {"documentType": "A31", "auction.Type": "A02", "contract_MarketAgreement.Type": "A01"}),
+        ]:
+            p = dict(params, in_Domain=EIC[b], out_Domain=EIC[a], periodStart=s, periodEnd=e)
+            try:
+                out = summarise(fetch(TOK, p, tries=2))
+            except Exception as ex:
+                out = "ERR " + re.sub(r"securityToken=\S+", "***", str(ex))[:160]
+            print(f"{a}>{b} {s[:8]} {name}: {out}")
