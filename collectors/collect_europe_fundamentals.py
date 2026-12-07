@@ -112,6 +112,11 @@ def parse_price(xml_bytes) -> pd.Series:
         seq = entsoe_api.find(ts, "classificationSequence_AttributeInstanceComponent.position")
         if seq is not None and seq.text and seq.text.strip() != "1":
             continue
+        # Since 2 Dec 2026 the A44 answer for CZ also lists the intraday auctions IDA1-3 (contract type A07, sequences
+        # 1-3); the day-ahead auction is contract A01. Keep A01 only (series without a contract type are kept as before).
+        ct = entsoe_api.find(ts, "contract_MarketAgreement.type")
+        if ct is not None and ct.text and ct.text.strip() != "A01":
+            continue
         for per in entsoe_api.children(ts, "Period"):
             start = pd.Timestamp(entsoe_api.find(per, "start").text)
             end = pd.Timestamp(entsoe_api.find(per, "end").text)
