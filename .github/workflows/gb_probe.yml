@@ -16,4 +16,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q requests pandas lxml
-      - run: python probes/a44_seq_check.py
+      - run: python probes/a44_cz_check.py
