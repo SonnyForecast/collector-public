@@ -1,8 +1,10 @@
 name: High-resolution weather runs (ICON-D2, ICON-CH2, AROME, AIFS)
 
 # Thread "Add high-resolution morning weather runs" (7 Dec 2026); collectors/collect_hires_weather.py.
-#  - arrival (daily 11:41 UTC, after every morning run): real publication time of each run of the last ~27 h
-#    -> data/weather_fc/availability_hires (a few KB a month).
+#  - official (daily 11:41 UTC, after every morning run): real publication time of each run of the last ~27 h
+#    -> data/weather_fc/availability_hires (a few KB a month); our own licence-clean copies at the 37 points of
+#    DWD ICON-D2 03/06 UTC (collect_fresh_runs.py icon_d2_dwd -> history_icon_d2, ~1 MB a month) and ECMWF AIFS
+#    00 UTC (aifs_history -> history_aifs, from Mar 2025, ~3 MB once + ~0.1 MB a month).
 #  - om_history (daily 15:23 UTC until the backfill is done, then only the new day): exact single runs from the
 #    Open-Meteo archive (from 2 Apr 2026, RESEARCH ONLY, non-commercial free tier, at most 8,500 calls a day)
 #    -> data/weather_fc/history_om_runs (~15 MB for Apr-Dec 2026, then ~1.5 MB a month).
@@ -13,12 +15,12 @@ on:
     - cron: "23 15 * * *"
   push:
     branches: [hires-weather]
-    paths: [collectors/collect_hires_weather.py, .github/workflows/hires_weather.yml]
+    paths: [collectors/collect_hires_weather.py, collectors/collect_fresh_runs.py, .github/workflows/hires_weather.yml]
   workflow_dispatch:
     inputs:
       mode:
-        description: "arrival | om_history | both"
-        default: both
+        description: "official | om_history | both"
+        default: official
       max_calls:
         description: "Open-Meteo call budget for om_history"
         default: "8500"
@@ -36,9 +38,9 @@ jobs:
     timeout-minutes: 90
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
-      MODE: ${{ github.event.schedule == '41 11 * * *' && 'arrival' || github.event.schedule == '23 15 * * *' && 'om_history' || github.event.inputs.mode || 'both' }}
+      MODE: ${{ github.event.schedule == '41 11 * * *' && 'official' || github.event.schedule == '23 15 * * *' && 'om_history' || github.event.inputs.mode || 'official' }}
       MAX_CALLS: ${{ github.event.inputs.max_calls || '8500' }}
-      DIRS: data/weather_fc/availability_hires data/weather_fc/history_om_runs
+      DIRS: data/weather_fc/availability_hires data/weather_fc/history_om_runs data/weather_fc/history_icon_d2 data/weather_fc/history_aifs
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -51,18 +53,20 @@ jobs:
             data/weather_fc/points.csv
             data/weather_fc/availability_hires
             data/weather_fc/history_om_runs
+            data/weather_fc/history_icon_d2
+            data/weather_fc/history_aifs
             tools
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_LFS_INCLUDE: data/weather_fc/points.csv,data/weather_fc/availability_hires,data/weather_fc/history_om_runs
+          HF_LFS_INCLUDE: data/weather_fc/points.csv,data/weather_fc/availability_hires,data/weather_fc/history_om_runs,data/weather_fc/history_icon_d2,data/weather_fc/history_aifs
         working-directory: ${{ github.workspace }}
         run: |
           if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q requests pandas
+      - run: pip install -q requests pandas "eccodes>=2.38"
       - name: Collect and push
         working-directory: data-repo
         run: |
@@ -70,7 +74,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           C=$GITHUB_WORKSPACE/collectors/collect_hires_weather.py
           rc=0
-          if [ "$MODE" = "arrival" ] || [ "$MODE" = "both" ]; then python $C arrival || rc=1; fi
+          if [ "$MODE" = "official" ] || [ "$MODE" = "both" ]; then
+            python $C arrival || rc=1
+            python $GITHUB_WORKSPACE/collectors/collect_fresh_runs.py icon_d2_dwd || rc=1
+            python $C aifs_history --max-runs 800 || rc=1
+          fi
           if [ "$MODE" = "om_history" ] || [ "$MODE" = "both" ]; then python $C om_history --max-calls "$MAX_CALLS" || rc=1; fi
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi

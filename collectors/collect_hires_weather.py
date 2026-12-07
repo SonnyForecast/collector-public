@@ -16,9 +16,16 @@
               ghi_wm2 = Open-Meteo shortwave_radiation = mean of the hour ENDING at valid_utc. Wind in m/s.
               Points outside a model's domain come back empty and are skipped.
 
+  aifs_history  ECMWF AIFS single (0.25 deg) 00 UTC runs straight from ECMWF open data (CC BY 4.0, commercial use
+              allowed; Google Cloud mirror from 25 Feb 2025, data.ecmwf.int for the last days), steps 18-54 h
+              (6-hourly; they cover delivery day D+1 local), nearest 0.25 deg cell at the 37 points ->
+              data/weather_fc/history_aifs/<point>.csv.gz (init_utc, lead_h, valid_utc, temp_c, wind100_ms,
+              ssrd_jm2 = accumulated since the run start, tcc = as in the file). Resumable; licence-clean.
+
 Public log: counts, run times and status only.
 
     python collect_hires_weather.py arrival
+    python collect_hires_weather.py aifs_history [--start 2025-03-01] [--max-runs 400]
     python collect_hires_weather.py om_history [--start 2026-04-02] [--end yyyy-mm-dd] [--max-calls 8500]
                                                [--models icon_d2,aifs,...]
 """
@@ -44,6 +51,7 @@ RUNS = {
     "arome": ("meteofrance_arome_france", (3, 6)),       # 0.025 deg: all variables (HD 0.01 has no radiation)
     "aifs": ("ecmwf_aifs025_single", (0,)),              # 00Z ~06:00 UTC; 06Z ~12:00 UTC (too late)
 }
+OM_DEFAULT = ["icon_d2", "icon_ch2", "arome"]           # AIFS: official ECMWF open data instead (aifs_history)
 OM = "https://single-runs-api.open-meteo.com/v1/forecast"
 OM_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "wind_speed_100m": "wind100_ms",
            "shortwave_radiation": "ghi_wm2", "cloud_cover": "cloud_pct"}
@@ -184,7 +192,7 @@ def om_history():
     last_ok = pd.Timestamp(NOW).floor("D") - pd.Timedelta(days=1)       # the archive lags; yesterday is safe
     end = min(pd.Timestamp(_arg("--end"), tz="UTC") if _arg("--end") else last_ok, last_ok)
     max_calls = int(_arg("--max-calls", "8500"))
-    models = (_arg("--models") or ",".join(RUNS)).split(",")
+    models = (_arg("--models") or ",".join(OM_DEFAULT)).split(",")
     pts = pd.read_csv(WX / "points.csv")
     sess, calls, t0 = requests.Session(), 0, time.time()
     for m in models:
@@ -253,5 +261,66 @@ def om_history():
     print(f"done: {calls} calls, {time.time() - t0:.0f} s")
 
 
+# ------------------------------------------------------------------ AIFS from ECMWF open data (licence-clean)
+AIFS_STEPS = range(18, 55, 6)
+AIFS_PARAMS = ("2t", "100u", "100v", "ssrd", "tcc")
+
+
+def aifs_history():
+    import numpy as np
+    from concurrent.futures import ThreadPoolExecutor
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import collect_ifs_open as IO
+    IO._run_paths = lambda init, step: [f"{init:%Y%m%d}/{init:%H}z/aifs-single/0p25/oper/"
+                                       f"{init:%Y%m%d%H}0000-{step}h-oper-fc"]
+    IO.BASES = IO.MIRRORS[:1] + [IO.ECMWF]
+    pts = pd.read_csv(WX / "points.csv")
+    lat, lon = pts.lat.values, pts.lon.values
+    out_dir = WX / "history_aifs"
+    done = None
+    for p in pts.point:
+        f = out_dir / f"{p}.csv.gz"
+        s = set(pd.read_csv(f, usecols=["init_utc"]).init_utc) if f.exists() else set()
+        done = s if done is None else done & s
+    start = pd.Timestamp(_arg("--start", "2025-03-01"))
+    last = pd.Timestamp(NOW).tz_localize(None).floor("D")
+    if NOW.hour < 7:                                       # today's 00Z run complete ~06:00 UTC
+        last -= pd.Timedelta(days=1)
+    inits = [i for i in pd.date_range(start, last, freq="D") if i.strftime("%Y-%m-%d %H:%M") not in done]
+    inits = inits[: int(_arg("--max-runs", "400"))]
+    print(f"aifs: {len(inits)} runs to fetch", flush=True)
+    t0, rows, miss = time.time(), [], 0
+
+    def one(job):
+        init, step = job
+        return job, IO.fetch_step(init.to_pydatetime(), step, AIFS_PARAMS, lat, lon)
+
+    jobs = [(i, s) for i in inits for s in AIFS_STEPS]
+    with ThreadPoolExecutor(8) as ex:
+        res = dict(ex.map(one, jobs))
+    for init in inits:
+        got = [res[(init, s)] for s in AIFS_STEPS]
+        if any(g is None for g in got):
+            miss += 1
+            continue
+        for s, g in zip(AIFS_STEPS, got):
+            for k, p in enumerate(pts.point):
+                rows.append((p, init.strftime("%Y-%m-%d %H:%M"), s,
+                             (init + pd.Timedelta(hours=s)).strftime("%Y-%m-%d %H:%M"),
+                             round(float(g["2t"][k]) - 273.15, 2), round(float(np.hypot(g["100u"][k], g["100v"][k])), 2),
+                             round(float(g["ssrd"][k]), 0), round(float(g["tcc"][k]), 3)))
+    d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind100_ms", "ssrd_jm2",
+                                    "tcc"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for p, g in d.groupby("point"):
+        f = out_dir / f"{p}.csv.gz"
+        g = g.drop(columns="point")
+        if f.exists():
+            g = pd.concat([pd.read_csv(f), g])
+        g.drop_duplicates(["init_utc", "lead_h"]).sort_values(["init_utc", "lead_h"]).to_csv(f, index=False)
+    print(f"aifs: {d.init_utc.nunique() if len(d) else 0} runs written, {miss} incomplete/missing "
+          f"({time.time() - t0:.0f} s)")
+
+
 if __name__ == "__main__":
-    {"arrival": arrival, "om_history": om_history}[sys.argv[1]]()
+    {"arrival": arrival, "om_history": om_history, "aifs_history": aifs_history}[sys.argv[1]]()
