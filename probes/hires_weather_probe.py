@@ -169,7 +169,7 @@ def detail():
     c = requests.get(base, headers=UA, timeout=60).json()
     print("== ICON-CH2 licence:", c.get("license"), "| collection assets:", {k: v.get("href", "").split("/")[-1]
                                                                             for k, v in c.get("assets", {}).items()})
-    want = ["T_2M", "U_10M", "V_10M", "CLCT", "ASWDIR_S", "ASWDIFD_S", "ASOB_S", "GLOBAL_RAD", "U", "V", "SP_10M"]
+    want = []
     ref = f"{TODAY:%Y-%m-%d}T00:00:00Z"
     for v in want:
         body = {"collections": ["ch.meteoschweiz.ogd-forecasting-icon-ch2"], "forecast:reference_datetime": ref,
@@ -191,7 +191,7 @@ def detail():
             eccodes.codes_release(h)
             print(f"    {len(raw) / 1e6:.1f} MB, first message {ks}")
     print("== AROME packages (one hour of today's 06Z run)")
-    for res, pkg, hh in (("001", "SP1", "24H"), ("001", "SP2", "24H"), ("001", "SP3", "24H"),
+    for res, pkg, hh in (("001", "SP2", "24H"), ("001", "SP3", "24H"),
                          ("0025", "SP1", "19H24H"), ("0025", "SP2", "19H24H"), ("0025", "SP3", "19H24H")):
         iso = f"{TODAY:%Y-%m-%d}T06:00:00Z"
         u = f"https://meteofrance-pnt.s3.rbx.io.cloud.ovh.net/pnt/{iso}/arome/{res}/{pkg}/arome__{res}__{pkg}__{hh}__{iso}.grib2"
@@ -207,8 +207,13 @@ def detail():
                     h = eccodes.codes_grib_new_from_file(fh)
                     if h is None:
                         break
-                    names.append(f"{eccodes.codes_get(h, 'shortName')}/{eccodes.codes_get(h, 'typeOfLevel')}"
-                                 f"{eccodes.codes_get(h, 'level')}/{eccodes.codes_get(h, 'stepType')}")
+                    def gk(k):
+                        try:
+                            return eccodes.codes_get(h, k)
+                        except Exception:
+                            return "?"
+                    names.append(f"{gk('shortName')}/{gk('typeOfLevel')}{gk('level')}/{gk('stepType')}/"
+                                 f"{gk('parameterCategory')}.{gk('parameterNumber')}/{gk('units')}")
                     g = eccodes.codes_get(h, "gridType")
                     eccodes.codes_release(h)
         print(f"  {res} {pkg}: {len(r.content) / 1e6:.0f} MB, grid {g}, {len(names)} messages: "
