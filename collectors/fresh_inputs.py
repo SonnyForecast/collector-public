@@ -55,6 +55,10 @@ ROOT = Path(os.environ.get("DATA_ROOT", HERE)).resolve()
 os.environ["DATA_ROOT"] = str(ROOT)                 # the data-quality modules read it at import
 sys.path.insert(0, str(HERE)); sys.path.insert(0, str(HERE.parent / "checks"))
 import entsoe_api  # noqa: E402
+try:                                              # as-fetched vintages; never a reason for a live run to fail
+    import vintage  # noqa: E402
+except Exception:                                 # pragma: no cover
+    vintage = None
 
 TZ, UTC = ZoneInfo("Europe/Zurich"), timezone.utc
 SCHEMA_FILE = HERE.parent / "fresh" / "schema.json"
@@ -197,6 +201,7 @@ def entsoe_load(D: date, issue: str, schema, learn, learned, written):
     a2, b2 = local_day_utc(D - timedelta(days=2))
     aD, bD = local_day_utc(D)
     start, end = a2 - pd.Timedelta(days=1), bD
+    vrows = []                                         # as-fetched vintage rows (collectors/vintage.py), before any fix
     for zone, eic in LOAD_ZONES.items():
         cols, bad, span = {}, [], {}
         for col, proc in (("forecast_mw", "A01"), ("actual_mw", "A16")):
@@ -235,6 +240,17 @@ def entsoe_load(D: date, issue: str, schema, learn, learned, written):
                 bad.append(f"{f.name}: stored columns {list(old.columns)} differ from forecast_mw, actual_mw")
                 mine["state"] = "schema_changed"; ok = False; continue
             merged = part.reindex(columns=["forecast_mw", "actual_mw"])
+            try:                                       # raw values as the source gave them, vs the stored ones
+                if vintage is None:
+                    raise ImportError("vintage")
+                o = None
+                if old is not None:
+                    o = old.copy()
+                    o.index = pd.DatetimeIndex(o.index, tz="UTC") if o.index.tz is None else o.index.tz_convert("UTC")
+                    o = o.reindex(index=part.index, columns=["forecast_mw", "actual_mw"])
+                vrows.append(vintage.frame_rows(f.relative_to(ROOT).as_posix(), o, merged))
+            except Exception as ex:                    # a vintage problem never blocks the live input
+                say("vintage rows failed:", type(ex).__name__)
             if old is not None:
                 old = old.copy()
                 old.index = pd.DatetimeIndex(old.index, tz="UTC") if old.index.tz is None else old.index.tz_convert("UTC")
@@ -297,6 +313,13 @@ def entsoe_load(D: date, issue: str, schema, learn, learned, written):
         if not ok or bad:
             mine["detail"] += bad
             mine["blocked"] = True
+    try:
+        vf = vintage.write_raw(ROOT, "fresh_inputs", vrows, now_utc().replace(microsecond=0)) if vintage else None
+        if vf is not None:
+            written.add(vf.relative_to(ROOT).as_posix())
+            say("vintage:", sum(len(r) for r in vrows), "as-fetched values ->", vf.relative_to(ROOT).as_posix())
+    except Exception as ex:
+        say("vintage write failed:", type(ex).__name__)
     for r, zones in ((res_a, LOAD_ZONES), (res_f, ["CH", "DE_LU", "IT_NORTH"])):
         if r["state"] in ("schema_changed", "error"):
             continue

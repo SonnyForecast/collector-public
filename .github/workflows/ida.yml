@@ -67,6 +67,10 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # as-fetched vintages (thread "Keep as-fetched data next to corrected data", 7 Dec 2026): copy the watched
+          # files now, write every new / changed value with its capture time before each commit (collectors/vintage.py)
+          VT="python $GITHUB_WORKSPACE/collectors/vintage.py"
+          $VT stash --root . --stash $RUNNER_TEMP/vstash || echo "::warning::vintage stash failed"
           args=""
           for p in $IN_PARTS; do case "$p" in ec|np) args="$args $p";; *) echo "::error::bad part"; exit 1;; esac; done
           [[ "$IN_FROM" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && args="$args --from $IN_FROM"
@@ -75,6 +79,8 @@ jobs:
           rc=0
           python $GITHUB_WORKSPACE/collectors/collect_ida.py $args || rc=1
           [ "$IN_DRY" = "true" ] && exit $rc
+          $VT capture --root . --stash $RUNNER_TEMP/vstash --tag ida || echo "::warning::vintage capture failed"
+          [ -d data/vintage ] && git add data/vintage
           git add $DIRS 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "ida 15-min $(date -u +%Y-%m-%d) (collector-public)"

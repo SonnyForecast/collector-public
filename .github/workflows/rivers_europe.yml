@@ -63,7 +63,13 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # as-fetched vintages (thread "Keep as-fetched data next to corrected data", 7 Dec 2026): copy the watched
+          # files now, write every new / changed value with its capture time before each commit (collectors/vintage.py)
+          VT="python $GITHUB_WORKSPACE/collectors/vintage.py"
+          $VT stash --root . --stash $RUNNER_TEMP/vstash || echo "::warning::vintage stash failed"
           commit() {
+            $VT capture --root . --stash $RUNNER_TEMP/vstash --tag rivers_europe || echo "::warning::vintage capture failed"
+            [ -d data/vintage ] && git add data/vintage
             git add "$2" 2>/dev/null || true
             if git diff --cached --quiet; then echo "nothing new ($1)"; return 0; fi
             git commit -q -m "$1 $(date -u +%Y-%m-%d) (collector-public)"
