@@ -28,6 +28,9 @@ run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_
              init_utc, lead_h, valid_utc, member (0 = control), wind_cf (4 decimals), ghi_wm2 (1), temp_c (2).
              members: DE, FR, AT, CH, IT_N, CH_ALPS, DE_OFF_NORTH; members_cap: DE_WINDCAP, DE_PVCAP, FR_WINDCAP,
              FR_PVCAP, CH_PVCAP (same capacity weights as --set cap).
+  --set long (7 Dec 2026, Open-Meteo swap of the HPFC spot forecast D+2..D+7): the 37 points only, leads 45-198 h
+             (3-hourly to 144 h, then 6-hourly; ghi after 144 h is the mean flux over the 6 h ending at valid_utc),
+             same columns as points/ -> data/weather_fc/history_ens_long/points/<point>/<yyyy-mm>.csv.gz.
 One file per init month, so the daily update rewrites only the current month (keeps the data repo's history small).
 Resumable by month (months stored for every point and region are skipped); stops after ENS_MAX_MIN minutes.
 """
@@ -76,6 +79,8 @@ SETS = {
     "members_cap": dict(points=None, out="history_ens_members", members=True, countries={}, sub={}, sea={},
                         cap={"DE_WINDCAP": ("DE", "wind"), "DE_PVCAP": ("DE", "pv"), "FR_WINDCAP": ("FR", "wind"),
                              "FR_PVCAP": ("FR", "pv"), "CH_PVCAP": ("CH", "pv")}),
+    "long": dict(points=POINTS, out="history_ens_long", countries={}, sub={}, sea={},
+                 leads=pd.to_timedelta(np.r_[np.arange(45, 145, 3), np.arange(150, 199, 6)], unit="h")),
     "cap": dict(points=None, out="history_ens_cap", countries={}, sub={}, sea={},
                 cap={"DE_WINDCAP": ("DE", "wind"), "DE_PVCAP": ("DE", "pv"), "FR_WINDCAP": ("FR", "wind"),
                      "FR_PVCAP": ("FR", "pv"), "CH_PVCAP": ("CH", "pv")}),
@@ -98,6 +103,8 @@ def use_set(name):
     KEEP = set(c["sub"]) | set(c["sea"]) | set(c.get("keep", ()))   # helper country masks are not written
     if c.get("members"):
         MEMBERS, LEADS = True, MEMBER_LEADS
+    if c.get("leads") is not None:
+        LEADS = c["leads"]
 
 
 KEEP = None
