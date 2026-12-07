@@ -38,7 +38,9 @@ jobs:
         id: m
         working-directory: req
         run: |
-          if grep -q 'migration/request.txt' .github/workflows/hf_migrate.yml; then
+          # HPFC-data runs its own requests only if its workflow still has a push trigger on the request file (paths:
+          # entry); its comments mention the file too, so a plain grep matched them and skipped every request (7 Dec 2026)
+          if grep -qE "paths:.*migration/request\.txt|^[[:space:]]*-[[:space:]]*['\"]?migration/request\.txt" .github/workflows/hf_migrate.yml; then
             echo "HPFC-data still starts its own migration runs - nothing to do here"; exit 0; fi
           [ -f migration/request.txt ] || { echo "no request file"; exit 0; }
           id=$(git hash-object migration/request.txt)
