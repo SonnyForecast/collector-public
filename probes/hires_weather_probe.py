@@ -160,3 +160,65 @@ if __name__ == "__main__":
     for name, fn in (("dwd", dwd), ("stac", stac), ("arome", arome), ("aifs", aifs), ("om_runs", om_runs)):
         if what in (name, "all"):
             fn()
+
+
+def detail():
+    """Collection assets / parameters of ICON-CH2, one control GRIB's grid, and the fields in AROME SP1-SP3."""
+    import eccodes
+    base = "https://data.geo.admin.ch/api/stac/v1/collections/ch.meteoschweiz.ogd-forecasting-icon-ch2"
+    c = requests.get(base, headers=UA, timeout=60).json()
+    print("== ICON-CH2 licence:", c.get("license"), "| collection assets:", {k: v.get("href", "").split("/")[-1]
+                                                                            for k, v in c.get("assets", {}).items()})
+    want = ["T_2M", "U_10M", "V_10M", "CLCT", "ASWDIR_S", "ASWDIFD_S", "ASOB_S", "GLOBAL_RAD", "U", "V", "SP_10M"]
+    ref = f"{TODAY:%Y-%m-%d}T00:00:00Z"
+    for v in want:
+        body = {"collections": ["ch.meteoschweiz.ogd-forecasting-icon-ch2"], "forecast:reference_datetime": ref,
+                "forecast:variable": v, "forecast:perturbed": False, "forecast:horizon": "P1DT00H00M00S", "limit": 5}
+        s = requests.post("https://data.geo.admin.ch/api/stac/v1/search", json=body, headers=UA, timeout=60)
+        fs = s.json().get("features", []) if s.ok else []
+        print(f"  {v}: {len(fs)} items at +24 h")
+        if fs and v in ("T_2M", "ASWDIR_S", "U_10M"):
+            a = list(fs[0]["assets"].values())[0]
+            raw = requests.get(a["href"], headers=UA, timeout=120).content
+            h = eccodes.codes_new_from_message(raw)
+            ks = {}
+            for k in ("gridType", "shortName", "units", "numberOfDataPoints", "typeOfLevel", "stepType",
+                      "number", "perturbationNumber"):
+                try:
+                    ks[k] = eccodes.codes_get(h, k)
+                except Exception:
+                    ks[k] = None
+            eccodes.codes_release(h)
+            print(f"    {len(raw) / 1e6:.1f} MB, first message {ks}")
+    print("== AROME packages (one hour of today's 06Z run)")
+    for res, pkg, hh in (("001", "SP1", "24H"), ("001", "SP2", "24H"), ("001", "SP3", "24H"),
+                         ("0025", "SP1", "19H24H"), ("0025", "SP2", "19H24H"), ("0025", "SP3", "19H24H")):
+        iso = f"{TODAY:%Y-%m-%d}T06:00:00Z"
+        u = f"https://meteofrance-pnt.s3.rbx.io.cloud.ovh.net/pnt/{iso}/arome/{res}/{pkg}/arome__{res}__{pkg}__{hh}__{iso}.grib2"
+        r = requests.get(u, headers=UA, timeout=300)
+        if not r.ok:
+            print(f"  {res} {pkg}: HTTP {r.status_code}"); continue
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".grib2") as f:
+            f.write(r.content); f.flush()
+            names = []
+            with open(f.name, "rb") as fh:
+                while True:
+                    h = eccodes.codes_grib_new_from_file(fh)
+                    if h is None:
+                        break
+                    names.append(f"{eccodes.codes_get(h, 'shortName')}/{eccodes.codes_get(h, 'typeOfLevel')}"
+                                 f"{eccodes.codes_get(h, 'level')}/{eccodes.codes_get(h, 'stepType')}")
+                    g = eccodes.codes_get(h, "gridType")
+                    eccodes.codes_release(h)
+        print(f"  {res} {pkg}: {len(r.content) / 1e6:.0f} MB, grid {g}, {len(names)} messages: "
+              f"{sorted(set(names))[:40]}")
+    print("Last-Modified of AROME 0.01 SP1 hour 41 of today's 00/03/06Z runs:")
+    for hh in (0, 3, 6):
+        iso = f"{TODAY:%Y-%m-%d}T{hh:02d}:00:00Z"
+        for res, name in (("001", f"arome__001__SP1__41H__{iso}"), ("0025", f"arome__0025__SP1__37H42H__{iso}")):
+            print(f"  {iso} {res}: {_lm(f'https://meteofrance-pnt.s3.rbx.io.cloud.ovh.net/pnt/{iso}/arome/{res}/SP1/{name}.grib2')}")
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "detail":
+    detail()

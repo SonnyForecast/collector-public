@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "dwd | stac | arome | aifs | om_runs | all"
+        description: "dwd | stac | arome | aifs | om_runs | all | detail"
         default: all
 permissions:
   contents: read
@@ -22,5 +22,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q pandas requests
-      - run: python probes/hires_weather_probe.py "${{ github.event.inputs.what || 'all' }}"
+      - run: pip install -q pandas requests "eccodes>=2.38"
+      - run: python probes/hires_weather_probe.py "${{ github.event.inputs.what || 'detail' }}"
