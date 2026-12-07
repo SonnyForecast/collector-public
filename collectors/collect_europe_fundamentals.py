@@ -142,10 +142,19 @@ def collect(token, part, zone, eic, y):
         elif part == "wsfc":
             params = {"documentType": "A69", "processType": "A01", "in_Domain": eic}
         else:
-            params = {"documentType": "A44", "in_Domain": eic, "out_Domain": eic}
+            # SDAC only (fixed 7 Dec 2026): for DE_LU and AT the A44 document also holds a second auction (EXAA,
+            # classification sequence 2); parse_price merged all series, so the later one overwrote SDAC hours
+            # (DE_LU / AT 2021-2025 off by 7-20 EUR/MWh MAE). Ask for sequence 1; zones with one auction only
+            # answer "no matching data" to that, then the plain request is used (same output as before).
+            params = {"documentType": "A44", "in_Domain": eic, "out_Domain": eic,
+                      "contract_MarketAgreement.type": "A01",
+                      "classificationSequence_AttributeInstanceComponent.position": "1"}
         params.update(periodStart=ymdhm(q0), periodEnd=ymdhm(q1))
         try:
             raw = entsoe_api.fetch(token, params)
+            if raw is None and part == "price":
+                params.pop("classificationSequence_AttributeInstanceComponent.position")
+                raw = entsoe_api.fetch(token, params)
             entsoe_api.check_units(raw, entsoe_api.PRICE_EUR if part == "price" else entsoe_api.POWER,
                                    f"{part} {zone} {q0.date()}")      # raises: the quarter is not stored
             if part in ("gen", "wsfc"):
