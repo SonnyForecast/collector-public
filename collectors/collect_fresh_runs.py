@@ -35,6 +35,7 @@ list (cite ENTSO-E Transparency Platform). Only directory listings / HTTP HEAD a
     python collect_fresh_runs.py icon_eu [--start 2026-02-10]   (the archive starts 10 Feb 2026)
     python collect_fresh_runs.py inspect_icon
     python collect_fresh_runs.py icon_eu_dwd
+    python collect_fresh_runs.py icon_d2_dwd     (ICON-D2 2.2 km, 03/06 UTC runs, leads 0-48 -> history_icon_d2)
 """
 import os
 import re
@@ -344,6 +345,7 @@ def _nearest_cells(clat, clon, pts):
         a, b = np.radians(plat), np.radians(plon)
         dot = xyz @ np.array([np.cos(a) * np.cos(b), np.cos(a) * np.sin(b), np.sin(a)])
         k = int(np.argmax(dot)); idx.append(k); dist.append(6371 * np.arccos(min(1.0, dot[k])))
+    _nearest_cells.dist = np.array(dist)                  # per point (km); ICON-D2 drops points outside its domain
     return np.array(idx), max(dist)
 
 
@@ -384,13 +386,27 @@ def _grib_points(raw, pts):
         eccodes.codes_release(h)
 
 
-def icon_eu_dwd():
+def icon_eu_dwd(model="icon-eu", out=None, hours=None, leads=None, keep=5, every=6):
+    """ICON-EU (default) or another DWD v1 model at the 37 points. Option added 7 Dec 2026 (thread "Add
+    high-resolution morning weather runs"): model="icon-d2" -> data/weather_fc/history_icon_d2, runs 03/06 UTC,
+    leads 0-48 (python collect_fresh_runs.py icon_d2_dwd). Defaults keep the ICON-EU output unchanged."""
+    global ICON_OUT
+    ICON_OUT_SAVED, ICON_OUT = ICON_OUT, (out or ICON_OUT)
+    try:
+        return _icon_dwd(model, hours, leads or DWD_LEADS, keep, every)
+    finally:
+        ICON_OUT = ICON_OUT_SAVED
+
+
+def _icon_dwd(model, hours, leads, keep, every):
     from concurrent.futures import ThreadPoolExecutor
     t0 = time.time()
     pts = pd.read_csv(POINTS)
     done = None
     for p in pts.point:
         fs = sorted((ICON_OUT / p).glob("*.csv.gz"))[-2:]
+        if not fs and model != "icon-eu":                  # outside the limited-area domain
+            continue
         s = set(pd.concat([pd.read_csv(f, usecols=["init_utc"]) for f in fs]).init_utc) if fs else set()
         done = s if done is None else done & s
     done = done or set()
@@ -408,21 +424,27 @@ def icon_eu_dwd():
                 time.sleep(5 * (k + 1))
         return None
 
-    last = pd.Timestamp(NOW).floor("6h")
-    inits = [last - pd.Timedelta(hours=6 * k) for k in range(5)]          # each run folder keeps its latest run
+    last = pd.Timestamp(NOW).floor(f"{every}h")
+    inits = [last - pd.Timedelta(hours=every * k) for k in range(keep)]   # each run folder keeps its latest run
+    if hours:
+        inits = [i for i in inits if i.hour in hours]
     rc, wrote = 0, 0
     for init in sorted(inits):
         key = init.strftime("%Y-%m-%d %H:%M")
         if key in done:
             print(f"{key}: stored", flush=True); continue
-        jobs = [(v, n, _dwd_v1("icon-eu", v, init, n)) for v in DWD_VARS for n in DWD_LEADS]
+        jobs = [(v, n, _dwd_v1(model, v, init, n)) for v in DWD_VARS for n in leads]
         with ThreadPoolExecutor(16) as ex:
             raws = list(ex.map(lambda j: get(j[2]), jobs))
         cells = None                    # v1 layout: native icosahedral grid; cell centres from CLAT / CLON
         try:
-            cl = [get(_dwd_v1("icon-eu", c, init, 0)) for c in ("CLAT", "CLON")]
+            cl = [get(_dwd_v1(model, c, init, 0)) for c in ("CLAT", "CLON")]
             if all(cl):
                 cells, km = _nearest_cells(_grib_values(cl[0])[0], _grib_values(cl[1])[0], pts)
+                if model != "icon-eu":                     # limited-area model: points outside are not written
+                    inside = _nearest_cells.dist < 10
+                    km = float(_nearest_cells.dist[inside].max())
+                    print(f"{key}: {int(inside.sum())} of {len(pts)} points inside the {model} domain", flush=True)
                 print(f"{key}: native grid, {len(cells)} points matched, farthest cell centre {km:.1f} km",
                       flush=True)
         except Exception as e:
@@ -454,7 +476,7 @@ def icon_eu_dwd():
         if bad:
             print(f"{key}: unexpected units {bad}; not written", flush=True); rc = 1; continue
         rows = []
-        for n in DWD_LEADS:
+        for n in leads:
             rad = {}
             for v in ("ASWDIR_S", "ASWDIFD_S"):
                 rad[v] = None if n == 0 else n * vals[(v, n)] - (n - 1) * vals[(v, n - 1)]
@@ -468,6 +490,8 @@ def icon_eu_dwd():
                                         "cloud_pct"])
         print(f"{key}: {len(jobs)} files, {len(pts)} points, {int(d.temp_c.notna().sum())} rows with values; units "
               f"as expected", flush=True)                                  # counts only (public log)
+        if cells is not None and model != "icon-eu":
+            d = d[d.point.isin(pts.point[_nearest_cells.dist < 10])]
         for p, g in d.groupby("point"):
             _append(ICON_OUT / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
         wrote += 1
@@ -522,5 +546,8 @@ if __name__ == "__main__":
         inspect_dwd()
     elif cmd == "icon_eu_dwd":
         sys.exit(icon_eu_dwd())
+    elif cmd == "icon_d2_dwd":
+        sys.exit(icon_eu_dwd("icon-d2", DATA_HOME / "data" / "weather_fc" / "history_icon_d2", hours=(3, 6),
+                             leads=range(0, 49), keep=9, every=3))
     else:
         sys.exit(f"unknown command {cmd}")
