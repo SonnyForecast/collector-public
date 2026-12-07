@@ -107,6 +107,11 @@ def parse_price(xml_bytes) -> pd.Series:
     root = ET.fromstring(xml_bytes)
     vals = {}
     for ts in entsoe_api.children(root, "TimeSeries"):
+        # DE_LU / AT carry two auctions: classification sequence 1 = SDAC, 2 = EXAA (fixed 7 Dec 2026: before, both
+        # series were read into the same hours and whichever came last was stored). Keep sequence 1 only.
+        seq = entsoe_api.find(ts, "classificationSequence_AttributeInstanceComponent.position")
+        if seq is not None and seq.text and seq.text.strip() != "1":
+            continue
         for per in entsoe_api.children(ts, "Period"):
             start = pd.Timestamp(entsoe_api.find(per, "start").text)
             end = pd.Timestamp(entsoe_api.find(per, "end").text)
