@@ -173,8 +173,23 @@ jobs:
       - name: Append-only check on the data repo's history
         env:
           TOKEN: ${{ secrets.HPFC_DATA_TOKEN }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
           SINCE: ${{ github.event.inputs.since }}
         run: |
-          git clone -q --filter=blob:none --no-checkout --shallow-since="$(date -u -d '40 days ago' +%Y-%m-%d)" \
+          S40=$(date -u -d '40 days ago' +%Y-%m-%d)
+          git clone -q --filter=blob:none --no-checkout --shallow-since="$S40" \
             "https://x-access-token:${TOKEN}@github.com/SonnyForecast/HPFC-data" hist
-          python collectors/vintage.py verify --repo hist --since "${SINCE:-8.days}"
+          # After the cut-over (HPFC-data DATA_BACKEND=hf) the data commits are on the private Hugging Face dataset:
+          # check that history instead (LFS pointers only, no data downloaded). GitHub is checked as well (late writers).
+          if [ "$(git -C hist show HEAD:DATA_BACKEND 2>/dev/null | tr -d '[:space:]')" = hf ]; then
+            python collectors/vintage.py verify --repo hist --since "${SINCE:-8.days}"
+            B64=$(printf 'hf:%s' "$HF_TOKEN" | base64 -w0); echo "::add-mask::$B64"
+            H="https://huggingface.co/datasets/SonnyCrockettWeather/hpfc-data"
+            GIT_LFS_SKIP_SMUDGE=1 git -c http.extraHeader="Authorization: Basic $B64" clone -q --no-checkout \
+              --shallow-since="$S40" "$H" hfhist \
+              || GIT_LFS_SKIP_SMUDGE=1 git -c http.extraHeader="Authorization: Basic $B64" clone -q --no-checkout \
+                   --depth 3000 "$H" hfhist
+            python collectors/vintage.py verify --repo hfhist --since "${SINCE:-8.days}"
+          else
+            python collectors/vintage.py verify --repo hist --since "${SINCE:-8.days}"
+          fi

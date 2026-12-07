@@ -21,7 +21,7 @@ concurrency:
 jobs:
   migrate:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 330
     steps:
       - name: Read the request (two small files only)
         uses: actions/checkout@v4
@@ -46,6 +46,11 @@ jobs:
           mode=$(head -1 migration/request.txt | tr -d '[:space:]')
           case "$mode" in dryrun|cutover|delta|verify|rollback|none) ;; *) echo "::warning::unknown mode - recorded as invalid"; mode=none;; esac
           echo "id=$id" >> "$GITHUB_OUTPUT"; echo "mode=$mode" >> "$GITHUB_OUTPUT"; echo "new request: $mode"
+      - name: Free runner disk (data ~1.5 GB, Dec 2026; the dry run holds several copies at once)
+        if: steps.m.outputs.mode != '' && steps.m.outputs.mode != 'none'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -1
       - name: Check out HPFC-data with the data
         if: steps.m.outputs.mode != '' && steps.m.outputs.mode != 'none'
         uses: actions/checkout@v4
