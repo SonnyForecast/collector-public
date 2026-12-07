@@ -16,8 +16,11 @@ on:
         description: "last delivery day; empty = D+1"
         default: ""
       parts:
-        description: "comma list: maxNetPos,maxExchanges,lta,netPos,shadowPrices,initialPresolved,finalPresolved"
-        default: "maxNetPos,maxExchanges,lta,netPos,shadowPrices,initialPresolved,finalPresolved"
+        description: "comma list (core: maxNetPos,maxExchanges,lta,netPos,shadowPrices,initialPresolved,finalPresolved); empty = all of the region"
+        default: ""
+      region:
+        description: "core / nordic / ibwt (7 Dec 2026); the schedule runs all three"
+        default: "core"
   push:
     branches: [jao-core]
     paths: [collectors/collect_jao_core.py, .github/workflows/jao_core.yml]
@@ -42,8 +45,12 @@ jobs:
           python collectors/collect_jao_core.py --start 2026-11-29 --end 2026-12-03 --refresh 0
           python collectors/collect_jao_core.py --start 2026-11-29 --end 2026-12-03 --refresh 0   # second run: all skipped
           python collectors/collect_jao_core.py --start 2022-06-08 --end 2022-06-09 --parts maxNetPos,maxExchanges,lta,netPos,shadowPrices --refresh 0
+          python collectors/collect_jao_core.py --region nordic --start 2024-10-28 --end 2024-10-30 --refresh 0
+          python collectors/collect_jao_core.py --region nordic --start 2026-12-05 --end 2026-12-08 --refresh 0
+          python collectors/collect_jao_core.py --region ibwt --start 2022-01-01 --end 2022-01-02 --refresh 0
+          python collectors/collect_jao_core.py --region ibwt --start 2026-12-05 --end 2026-12-08 --refresh 0
           cd "$DATA_ROOT" && find data -type f | sort | while read f; do echo "$(stat -c %s "$f") $f"; done
-          du -sh data/jao/core/* ; wc -l data/jao/core/publication_log.csv
+          du -sh data/jao/*/* ; wc -l data/jao/*/publication_log.csv
   collect:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
@@ -53,6 +60,7 @@ jobs:
       START: ${{ github.event.inputs.start }}
       END: ${{ github.event.inputs.end }}
       PARTS: ${{ github.event.inputs.parts }}
+      REGION: ${{ github.event.inputs.region }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -81,7 +89,10 @@ jobs:
           [ -n "$END" ] && args="$args --end $END"
           [ -n "$PARTS" ] && args="$args --parts $PARTS"
           rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_jao_core.py $args --max-minutes 320 || rc=1
+          if [ -n "$REGION" ]; then regions="$REGION"; else regions="core nordic ibwt"; fi
+          for r in $regions; do
+            python $GITHUB_WORKSPACE/collectors/collect_jao_core.py --region $r $args --max-minutes 320 || rc=1
+          done
           git add data/jao
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "jao core $(date -u +%Y-%m-%d) (collector-public)"
