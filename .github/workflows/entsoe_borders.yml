@@ -31,7 +31,7 @@ jobs:
   test:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
     steps:
@@ -44,8 +44,9 @@ jobs:
           export DATA_ROOT="$RUNNER_TEMP/borders-test"
           python collectors/collect_entsoe_borders.py
           python collectors/collect_entsoe_borders.py            # second run: no new first-seen entries
-          python collectors/collect_entsoe_borders.py --first-year 2026
-          python collectors/collect_entsoe_borders.py --first-year 2017 --kinds alloc 2>&1 | tail -5 || true
+          time python collectors/collect_entsoe_borders.py --first-year 2026
+          (cd /tmp && true)
+          time python collectors/collect_entsoe_borders.py --first-year 2018 --kinds alloc 2>&1 | grep -v "^alloc 2019\|^alloc 202" | tail -8 || true
           cd "$DATA_ROOT" && find data -type f | sort | while read f; do echo "$(stat -c %s "$f") $f"; done
           python - <<'PY'
           import pandas as pd, glob

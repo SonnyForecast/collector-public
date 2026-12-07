@@ -90,12 +90,19 @@ def fetch(token, kind, a, b, t0, t1):
 
 
 def series(token, kind, a, b, t0, t1):
-    """Quarterly requests, failed quarter retried by month; a month that still fails is reported (red run)."""
-    got, s = {}, t0
+    """One request for the whole window (<= 1 year; split at the DE-AT-LU change); on failure by quarter, then by
+    month; a month that still fails is reported (red run)."""
+    got = {}
+    if t0 < SPLIT < t1:
+        return {**series(token, kind, a, b, t0, SPLIT), **series(token, kind, a, b, SPLIT, t1)}
+    try:
+        got.update(fetch(token, kind, a, b, t0, t1))
+        return got
+    except Exception as ex:
+        print(f"  retry by quarter {kind} {a}>{b} {t0.date()}: {str(ex)[:100]}", flush=True)
+    s = t0
     while s < t1:
         e = min(t1, (s.replace(day=1) + timedelta(days=95)).replace(day=1))
-        if s < SPLIT < e:
-            e = SPLIT
         try:
             got.update(fetch(token, kind, a, b, s, e))
         except Exception as ex:
