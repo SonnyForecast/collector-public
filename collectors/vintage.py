@@ -267,9 +267,9 @@ def backfill(repo: Path, root: Path, since: str | None = None, max_commits: int 
     """L0 from the git history of the watched files: each commit that changed a file = one capture at commit time.
     The first version seen of a file keeps only its last BASELINE_DAYS days (older values were final by then)."""
     t = now_utc()
-    rels = set()
-    for pat, _ in WATCH:                                  # all years that existed, not only current / previous
-        rels |= {l for l in _git(repo, "ls-files", "--", pat.replace("{Y}", "*")).decode().split("\n") if l}
+    # all paths in HEAD (ls-tree, not ls-files: the workflow's clone has no checkout, so its index is empty); every
+    # year that exists, not only current / previous
+    rels = {l for l in _git(repo, "ls-tree", "-r", "--name-only", "HEAD", "--", "data").decode().split("\n") if l}
     rels = sorted(r for r in rels if spec_of(r) is not None and
                   (not any(c.isdigit() for c in Path(r).stem[-4:]) or int(Path(r).stem.split(".")[0][-4:]) >= 2025))
     by_time: dict[str, list[pd.DataFrame]] = {}
