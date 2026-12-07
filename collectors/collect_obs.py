@@ -6,9 +6,10 @@ For every point of data/weather_fc/points.csv in area CH, the nearest SMN statio
 hourly files; the first one with air temperature AND global radiation is used, wind from the same station.
 
   data/obs/meteoswiss_hourly/<yyyy-mm>.csv.gz   (one file per UTC month, rows merged by time_utc + point)
-     time_utc     MeteoSwiss' reference_timestamp (UTC), stored as published; whether it marks the start or the end
-                  of the hourly interval is printed by every run (hour of the highest mean radiation; solar noon in
-                  Zurich ~11:25 UTC) and handled by the scorer
+     time_utc     MeteoSwiss' reference_timestamp (UTC), stored as published = END of the hourly interval (checked
+                  on real data 7 Dec 2026: mean radiation of the last 30 days peaks at label 12 UTC at all 5 points,
+                  solar noon ~11:25-11:40 UTC), so it lines up with the forecasts' "mean of the hour ending at t".
+                  Every run prints that peak hour again.
      point, station, station_masl, dist_km
      temp_c       tre200h0  air temperature 2 m, hourly mean (deg C)
      ghi_wm2      gre000h0  global radiation, hourly mean (W/m2)
