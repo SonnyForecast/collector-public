@@ -9,13 +9,13 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -q requests pandas
-      - run: python probes/borders_gap_probe.py
+      - run: python -u probes/borders_gap_probe.py
         env:
           ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
