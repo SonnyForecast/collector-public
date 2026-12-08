@@ -1,46 +1,31 @@
-"""JAO auction API structure for Swiss-border daily auctions (Best-inputs thread, 8 Dec 2026).
-Logs field names, types, counts and corridor codes only (no values)."""
-import json, os, requests
+"""JAO auction API: product-hour labels on DST days, time-field formats, 31-day window (Best-inputs, 8 Dec 2026).
+Logs labels / formats / counts only (no prices or capacities)."""
+import os, re, time, requests
 H = {"AUTH_API_KEY": os.environ["JAO_TOKEN"]}
 B = "https://api.jao.eu/OWSMP/"
 
 
-def get(ep, **p):
-    r = requests.get(B + ep, headers=H, params=p, timeout=120)
-    print(ep, p, "HTTP", r.status_code, "bytes", len(r.content), flush=True)
+def get(**p):
+    t = time.time(); r = requests.get(B + "getauctions", headers=H, params=p, timeout=120)
+    print(p, "HTTP", r.status_code, f"{time.time()-t:.1f}s", flush=True)
     return r.json() if r.ok else None
 
 
-def shape(x, pre="", depth=0):
-    if depth > 4:
-        return
-    if isinstance(x, list):
-        print(f"{pre}[list n={len(x)}]")
-        if x:
-            shape(x[0], pre + "  ", depth + 1)
-    elif isinstance(x, dict):
-        for k, v in x.items():
-            t = type(v).__name__
-            print(f"{pre}{k}: {t}" + (f" n={len(v)}" if isinstance(v, (list, dict)) else ""))
-            if isinstance(v, (list, dict)):
-                shape(v, pre + "  ", depth + 1)
-
-
-c = get("getcorridors")
-if c:
-    codes = sorted({(d.get("value") or d.get("corridorCode") or str(d)) if isinstance(d, dict) else str(d) for d in c})
-    print("Swiss corridors:", [x for x in codes if "CH" in x])
-h = get("gethorizons"); print("horizons:", h)
-for cor in ("CH-FR", "FR-CH", "CH-DE", "IT-CH"):
-    a = get("getauctions", corridor=cor, horizon="Daily", fromdate="2026-12-04", todate="2026-12-06")
-    if a:
-        print(cor, "auctions:", len(a), "ids:", [d.get("identification") for d in a][:5])
-        if cor == "CH-FR":
-            shape(a[0])
-            # which product fields exist and how many products per day
-            for d in a:
-                prods = d.get("results") or d.get("products") or []
-                print(" ", d.get("identification"), "marketPeriodStart", d.get("marketPeriodStart"),
-                      "n results", len(prods), "cancelled", d.get("cancelled"))
-a = get("getauctions", corridor="CH-FR", horizon="Daily", fromdate="2016-01-04", todate="2016-01-05")
-print("2016 history:", None if a is None else len(a))
+for d0, d1 in (("2026-10-24", "2026-10-26"), ("2026-03-28", "2026-03-30"), ("2018-10-27", "2018-10-29")):
+    a = get(corridor="CH-DE", horizon="Daily", fromdate=d0, todate=d1)
+    for x in a or []:
+        hrs = [r["productHour"] for r in x["results"]]
+        print(x["identification"], x["marketPeriodStart"], x["marketPeriodStop"], "n", len(hrs), hrs[:3], hrs[-3:],
+              "products", len(x["products"]))
+        print("  times:", {k: re.sub(r"\d", "9", str(x.get(k))) for k in ("lastDataUpdate", "provisionalAuctionresult",
+                                                                            "bidGateClosure")})
+        print("  delta provisional - bidGateClosure:", x.get("bidGateClosure"), x.get("provisionalAuctionresult"),
+              x.get("lastDataUpdate"))
+a = get(corridor="CH-IT", horizon="Daily", fromdate="2026-11-01", todate="2026-12-01")
+print("31-day window:", None if a is None else len(a))
+for x in (a or [])[:3]:
+    print("  CH-IT", x["identification"], "bidGateClosure", x["bidGateClosure"], "provisional",
+          x["provisionalAuctionresult"], "lastUpdate", x["lastDataUpdate"], "n", len(x["results"]))
+a = get(corridor="CH-AT", horizon="Daily", fromdate="2026-12-07", todate="2026-12-08")
+for x in a or []:
+    print("  CH-AT", x["identification"], "n results", len(x["results"]), [r["productHour"] for r in x["results"]][:3])
