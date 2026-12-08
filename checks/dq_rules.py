@@ -86,6 +86,8 @@ ACCEPTED = [
      "1 hour per year; gap left empty", "2026-12-05, user"),
     ("resolution:energy_charts/spot_years/CH", "Energy-Charts lacks CH 30 Nov 2026 22:15-22:45 UTC (ENTSO-E has them); "
      "3 quarter-hours left empty", "2026-12-05, user"),
+    ("outlier:entsoe/europe/gen_NO_4.csv", "NO_4 gas ~138 -> ~70 MW 3 Dec 12:00 - 4 Dec 02:00 UTC 2026, a plant dip "
+     "(similar dips Mar / Jun 2026), values kept", "2026-12-08, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
