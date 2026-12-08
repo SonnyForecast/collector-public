@@ -188,8 +188,8 @@ def _write(parts, pts):
         x = d[d.point_i == k].drop(columns="point_i")
         if f.exists():
             x = pd.concat([pd.read_csv(f), x.astype({"time_utc": str, "init_utc": str})])
-        x["time_utc"] = pd.to_datetime(x.time_utc).dt.strftime("%Y-%m-%d %H:%M:%S")
-        x["init_utc"] = pd.to_datetime(x.init_utc).dt.strftime("%Y-%m-%d %H:%M:%S")
+        x["time_utc"] = pd.to_datetime(x.time_utc, format="ISO8601").dt.strftime("%Y-%m-%d %H:%M:%S")
+        x["init_utc"] = pd.to_datetime(x.init_utc, format="ISO8601").dt.strftime("%Y-%m-%d %H:%M:%S")
         x = x.drop_duplicates("time_utc", keep="last").sort_values("time_utc")
         x.to_csv(f, index=False, compression={"method": "gzip", "mtime": 0})
     print(f"  written {len(d) // len(pts)} hours", flush=True)
