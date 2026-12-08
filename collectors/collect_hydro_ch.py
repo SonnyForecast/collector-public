@@ -163,6 +163,28 @@ def _q_rows(d):
     return x
 
 
+def _q_window(t0, t1):
+    """All stations' daily Q between t0 and t1. Since 6 Dec 2026 the 21-day window for all stations exceeds the API's
+    10 000-row cap: query 7-day pieces and halve a piece again whenever it still hits the cap."""
+    out, t = [], t0
+    while t < t1:
+        u = min(t + pd.Timedelta(days=7), t1)
+        out += _q_piece(t, u)
+        t = u
+    return out
+
+
+def _q_piece(t0, t1):
+    try:
+        return [_q_rows(gql(Q_DAILY % ("", ""), {"a": t0.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                                   "b": t1.strftime("%Y-%m-%dT%H:%M:%SZ")}))]
+    except RuntimeError as e:
+        if "10000 rows" not in str(e) or t1 - t0 <= pd.Timedelta(days=1):
+            raise
+    mid = t0 + (t1 - t0) / 2
+    return _q_piece(t0, mid) + _q_piece(mid, t1)
+
+
 def foen(history, start):
     st = foen_stations()
     active = st[st.status == "Aufgebaut"].no.tolist()
@@ -192,7 +214,7 @@ def foen(history, start):
     else:
         a = (NOW - timedelta(days=21)).strftime("%Y-%m-%dT00:00:00Z")
         b = (NOW + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
-        rows.append(_q_rows(gql(Q_DAILY % ("", ""), {"a": a, "b": b})))
+        rows += _q_window(pd.Timestamp(a), pd.Timestamp(b))
     x = pd.concat(rows) if rows else pd.DataFrame()
     if x.empty:
         print("  FOEN: no rows"); return
