@@ -1,6 +1,7 @@
-name: Swiss-border explicit auctions (ENTSO-E A25 / A31)
+name: Swiss-border explicit auctions (ENTSO-E A25 / A31 + JAO API)
 # Explicit day-ahead capacity auctions on the Swiss borders: allocated capacity + auction price (A25/B05) and offered
-# capacity (A31) from ENTSO-E (collectors/collect_entsoe_borders.py; Best-inputs thread, 7 Dec 2026). Data -> private
+# capacity (A31) from ENTSO-E (collectors/collect_entsoe_borders.py; Best-inputs thread, 7 Dec 2026) and the same auctions
+# from JAO's own API with publication times (collect_jao_borders.py, secret JAO_TOKEN, 8 Dec 2026). Data -> private
 # HPFC-data data/entsoe/borders/. Several morning runs on D-1 (JAO bids close 09:30-10:00 Zurich) log when each
 # delivery day first appears (first_seen.csv). Manual dispatch with first_year = backfill. A push to the branch
 # borders-ch tests into the runner's temp folder only (nothing pushed). Logs: counts and dates only.
@@ -20,8 +21,8 @@ on:
         description: "backfill from this year (e.g. 2016); empty = daily mode"
         default: ""
   push:
-    branches: [borders-ch]
-    paths: [collectors/collect_entsoe_borders.py, .github/workflows/entsoe_borders.yml]
+    branches: [borders-ch, jao-borders]
+    paths: [collectors/collect_entsoe_borders.py, collectors/collect_jao_borders.py, .github/workflows/entsoe_borders.yml]
 permissions:
   contents: read
 concurrency:
@@ -34,13 +35,40 @@ jobs:
     timeout-minutes: 60
     env:
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+      JAO_TOKEN: ${{ secrets.JAO_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -q requests pandas
-      - run: |
+      - name: JAO auction API (8 Dec 2026)
+        if: github.ref_name == 'jao-borders'
+        run: |
+          export DATA_ROOT="$RUNNER_TEMP/jao-test"
+          python collectors/collect_jao_borders.py
+          time python collectors/collect_jao_borders.py --first-year 2025
+          time python collectors/collect_jao_borders.py --first-year 2018 2>&1 | tail -4
+          cd "$DATA_ROOT" && find data -type f | sort | while read f; do echo "$(stat -c %s "$f") $f"; done
+          python - <<'PY'
+          import pandas as pd, glob
+          for f in sorted(glob.glob("data/jao/borders_ch/results_*.csv.gz")):
+              d = pd.read_csv(f, index_col=0, parse_dates=True)
+              step = d.index.to_series().diff().value_counts().head(2).to_dict()
+              pc = d.filter(like="_price")
+              loc = pc.index.tz_convert("Europe/Zurich")
+              n = pc.notna().groupby(loc.date).sum()
+              print(f, d.shape, "first", d.index.min(), "last", d.index.max(), "steps", step,
+                    "price nan share", round(pc.isna().mean().mean(), 3), "direction-days < 23 h", int((n < 23).sum().sum()))
+          for f in sorted(glob.glob("data/jao/borders_ch/auctions_*.csv.gz")):
+              a = pd.read_csv(f)
+              lag = (pd.to_datetime(a.provisional_result, utc=True) - pd.to_datetime(a.bid_gate_closure, utc=True)).dt.total_seconds() / 60
+              print(f, len(a), "cancelled", int(a.cancelled.sum()), "provisional present", int(a.provisional_result.notna().sum()),
+                    "lag min (minutes) by direction", lag.groupby(a.direction).median().round(0).to_dict())
+          PY
+      - name: ENTSO-E copy
+        if: github.ref_name == 'borders-ch'
+        run: |
           export DATA_ROOT="$RUNNER_TEMP/borders-test"
           python collectors/collect_entsoe_borders.py
           python collectors/collect_entsoe_borders.py            # second run: no new first-seen entries
@@ -63,6 +91,7 @@ jobs:
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+      JAO_TOKEN: ${{ secrets.JAO_TOKEN }}
       FIRST_YEAR: ${{ github.event.inputs.first_year }}
     steps:
       - uses: actions/checkout@v4
@@ -91,7 +120,9 @@ jobs:
           [ -n "$FIRST_YEAR" ] && args="--first-year $FIRST_YEAR"
           rc=0
           python $GITHUB_WORKSPACE/collectors/collect_entsoe_borders.py $args || rc=1
+          python $GITHUB_WORKSPACE/collectors/collect_jao_borders.py $args || rc=1   # JAO's own API (8 Dec 2026)
           git add data/entsoe/borders
+          [ -d data/jao/borders_ch ] && git add data/jao/borders_ch
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "borders $(date -u +%Y-%m-%d) (collector-public)"
           for i in 1 2 3 4 5; do
