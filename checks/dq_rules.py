@@ -88,6 +88,14 @@ ACCEPTED = [
      "3 quarter-hours left empty", "2026-12-05, user"),
     ("outlier:entsoe/europe/gen_NO_4.csv", "NO_4 gas ~138 -> ~70 MW 3 Dec 12:00 - 4 Dec 02:00 UTC 2026, a plant dip "
      "(similar dips Mar / Jun 2026), values kept", "2026-12-08, user"),
+    # CH actual load from ENTSO-E (user, input audit 4 Dec 2026 14:45/14:53 UTC): readers use Swissgrid where it exists,
+    # else ENTSO-E with hours outside 0.8-1.25 x the TSO forecast replaced by that forecast (spot-ensemble PRs 31, 32);
+    # live inputs blank values outside 0.4-2.5 x the 28-day median (collector-public PR 47). Stored values kept.
+    ("load_ratio:entsoe/load_CH", "CH actual load outside 0.8-1.25 x forecast: handled by readers (Swissgrid / "
+     "forecast replacement)", "2026-12-04, user"),
+    ("outlier:entsoe/load_CH.csv", "CH actual load spike (e.g. 3 Dec 2026 23:00 UTC), same at the ENTSO-E source; "
+     "handled by readers and the live gate", "2026-12-04, user"),
+    ("outlier:entsoe/europe/load_CH.csv", "same as outlier:entsoe/load_CH.csv", "2026-12-04, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
