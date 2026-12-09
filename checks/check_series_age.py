@@ -47,7 +47,9 @@ SERIES = [
     ("day-ahead prices (Energy-Charts, HPFC set)", "energy_charts/ec_spot_*.json", "unix_seconds", None, 8 * 24 + 36, None, 0),
     ("SDAC day-ahead prices (ENTSO-E)", "entsoe/sdac_*.csv", "ts_utc", "price_eur_mwh", 36, 2, 14),
     ("EXAA prices (ENTSO-E)", "entsoe/exaa_*.csv", "ts_utc", "price_eur_mwh", 36, 2, 14),
-    ("day-ahead prices Europe (ENTSO-E)", "entsoe/europe/price_*.csv", "ts_utc", None, 84, 2, 14),
+    # Europe files: rivers_europe.yml refreshes them on Saturdays only (plus data-quality re-fetches): weekly cadence
+    # + 36 h (9 Dec 2026; 84 h turned the check red mid-week, e.g. BG 5-8 Dec). Daily refresh = input audit P6.
+    ("day-ahead prices Europe (ENTSO-E)", "entsoe/europe/price_*.csv", "ts_utc", None, 8 * 24 + 36, 2, 14),
     # fundamentals
     ("generation (Energy-Charts)", "energy_charts/fundamentals/gen_*.csv.gz", "ts_utc", None, 48, 2, 14),
     ("load forecast (ENTSO-E)", "entsoe/load_*.csv", "ts_utc", "forecast_mw", 36, 2, 14),
@@ -57,9 +59,9 @@ SERIES = [
     ("DK1 / DK2 load from production + exchange (Energinet, backup)", "energinet/balance_*.csv", "ts_utc",
      "load_est_mw", 48, 3, 14),
     ("NTC CH (ENTSO-E)", "entsoe/ntc_ch_*.csv", "ts_utc", None, 48, None, 0),   # daily 10:20 input of the 10:55 shadow since 5 Dec 2026
-    ("generation Europe (ENTSO-E)", "entsoe/europe/gen_*.csv", "ts_utc", None, 84, 6, 14),
+    ("generation Europe (ENTSO-E)", "entsoe/europe/gen_*.csv", "ts_utc", None, 8 * 24 + 36, 6, 14),
     ("DK1 / DK2 generation (Energinet)", "energinet/prodex_*.csv", "ts_utc", None, 36, 3, 14),
-    ("load Europe (ENTSO-E)", "entsoe/europe/load_*.csv", "ts_utc", None, 84, 6, 14),
+    ("load Europe (ENTSO-E)", "entsoe/europe/load_*.csv", "ts_utc", None, 8 * 24 + 36, 6, 14),
     ("outage messages (ENTSO-E)", "entsoe/outages_*.csv.gz", "created_utc", None, 72, None, 0),
     ("reservoirs (ENTSO-E, weekly)", "entsoe/reservoirs_*.csv", "week_start_utc", None, 35 * 24, None, 0),
     ("reservoirs (BFE, weekly)", "bfe/reservoirs.csv", "Datum", None, 16 * 24, None, 0),
