@@ -27,6 +27,8 @@ jobs:
           path: data-repo
           fetch-depth: 1
           sparse-checkout: |
+            tools
+            DATA_BACKEND
             data/weather_fc/points.csv
             data/weather_fc/availability
             data/entsoe/load_DE_LU_2026.csv
