@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 
 from zoneinfo import ZoneInfo
@@ -29,6 +30,7 @@ from croniter import croniter
 REPO = os.environ.get("GITHUB_REPOSITORY", "SonnyForecast/collector-public")
 WF_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows")
 MAX_AGE_H = 20
+STAGGER_S = 40   # seconds between two dispatches
 # started elsewhere: Modal dispatches them at fixed times (CH/modal/app.py), or this workflow itself
 SKIP = {"dispatch_due.yml", "eex_day.yml", "live_probe.yml"}
 # Modal prep_cron starts these itself at 05:15 Zurich (energy_charts parts=load, eex_settlements) for the 07:00 run;
@@ -89,6 +91,8 @@ def main():
         inputs = INPUTS.get((wf, cron), {})
         if dry:
             print(f"{wf}: due since {fire:%m-%d %H:%M} UTC -> would dispatch {inputs or ''}"); continue
+        if done:  # stagger: a burst of clones hits the HF dataset's 1,000 calls / 5 min quota (429, 9 Dec 2026)
+            time.sleep(STAGGER_S)
         args = ["workflow", "run", wf, "-R", REPO]
         for k, v in inputs.items():
             args += ["-f", f"{k}={v}"]
