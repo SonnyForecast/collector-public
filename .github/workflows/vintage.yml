@@ -170,6 +170,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: pip install -q pandas
       - name: Append-only check on the data history (GitHub before the 9 Dec 2026 cut-over, Hugging Face after it)
         env:
           TOKEN: ${{ secrets.HPFC_DATA_TOKEN }}
