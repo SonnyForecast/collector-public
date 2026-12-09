@@ -71,14 +71,14 @@ def main():
             print(f"FAILED {zone}: {str(ex)[:120]}"); failed += 1; continue
         if not len(s):
             print(f"{zone} {d}: not published yet"); continue
-        sig = hashlib.sha1(s.round(1).to_json().encode()).hexdigest()
+        sig = hashlib.sha1(s.round(1).to_json(date_format="iso").encode()).hexdigest()
         old = prev[(prev.zone == zone) & (prev.target_day == str(d))]
         ver = int(old.version.max()) if len(old) else 0
         if ver:
             last = old[old.version == ver]
             ls = pd.Series(last.mw.values, index=pd.to_datetime(last.ts_utc, utc=True)).sort_index()
             ls.index.name = None
-            if hashlib.sha1(ls.round(1).to_json().encode()).hexdigest() == sig:
+            if hashlib.sha1(ls.round(1).to_json(date_format="iso").encode()).hexdigest() == sig:
                 print(f"{zone} {d}: unchanged (version {ver}, {len(s)} points)"); continue
         print(f"{zone} {d}: version {ver + 1}, {len(s)} points, fetched {now:%H:%M} UTC")
         rows += [{"fetched_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "zone": zone, "target_day": str(d),
