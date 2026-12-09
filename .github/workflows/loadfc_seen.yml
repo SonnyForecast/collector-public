@@ -1,0 +1,76 @@
+name: TSO day-ahead load forecast first-seen log (ENTSO-E A65)
+# Added 9 Dec 2026 (thread "Build CH balancing and fundamentals forecasts"; user asked when RTE's DA load forecast is
+# available). Every 15 min 04:00-12:45 UTC: fetch tomorrow's TSO load forecast for CH, DE_LU, FR, AT, IT_NORTH and
+# store a new version only when it changed (collectors/collect_loadfc_seen.py) -> publication times and as-fetched
+# versions for point-in-time scoring. A pull request runs one dry run on real data. Logs: counts and times only.
+on:
+  schedule:
+    - cron: "4-59/15 4-12 * * *"
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - collectors/collect_loadfc_seen.py
+      - .github/workflows/loadfc_seen.yml
+permissions:
+  contents: read
+concurrency:
+  group: loadfc-seen-${{ github.event_name }}
+  cancel-in-progress: false
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - run: python collectors/collect_loadfc_seen.py --dry-run
+  collect:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - name: Start delay (cron is a loose bound)
+        run: echo "started $(date -u +%H:%M:%S) UTC"
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            DATA_BACKEND
+            tools
+            data/entsoe/loadfc_seen
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_loadfc_seen.py || rc=1
+          git add data/entsoe/loadfc_seen 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "loadfc seen $(date -u +%Y-%m-%dT%H:%M) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep $((20 * i + RANDOM % 30))
+          done
+          echo "::error::could not push"; exit 1
