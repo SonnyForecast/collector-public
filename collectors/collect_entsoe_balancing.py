@@ -6,7 +6,8 @@ Kinds (controlArea / area = the zone's EIC; native resolution kept, timestamps =
     imb_price     A85                       imbalance prices (CH: single price since 1 Jan 2026)
     imb_volume    A86                       total imbalance volume (NRV)
     act_price     A84, processType A16      prices of activated balancing energy (FCR/aFRR/mFRR/RR, up/down)
-    act_volume    A83, processType A16      activated balancing energy volumes
+    act_price_mfrr_sa / _da  A84, processType A60 / A61   mFRR scheduled / direct activation prices (CH mFRR is here)
+    act_volume    A83                       activated balancing energy volumes
     cap_fcr       A81 / B95, A52, daily     contracted FCR: amount (MW) and price
     cap_afrr      A81 / B95, A51, daily     contracted aFRR
     cap_mfrr      A81 / B95, A47, daily     contracted mFRR
@@ -48,13 +49,15 @@ KINDS = {
     "imb_price": ({"documentType": "A85"}, "controlArea_Domain"),
     "imb_volume": ({"documentType": "A86"}, "controlArea_Domain"),
     "act_price": ({"documentType": "A84", "processType": "A16"}, "controlArea_Domain"),
-    "act_volume": ({"documentType": "A83", "processType": "A16"}, "controlArea_Domain"),
+    "act_price_mfrr_sa": ({"documentType": "A84", "processType": "A60"}, "controlArea_Domain"),
+    "act_price_mfrr_da": ({"documentType": "A84", "processType": "A61"}, "controlArea_Domain"),
+    "act_volume": ({"documentType": "A83"}, "controlArea_Domain"),
     "cap_fcr": ({"documentType": "A81", "businessType": "B95", "processType": "A52",
-                 "Type_MarketAgreement.Type": "A01"}, "area_Domain"),
+                 "Type_MarketAgreement.Type": "A01"}, "controlArea_Domain"),
     "cap_afrr": ({"documentType": "A81", "businessType": "B95", "processType": "A51",
-                  "Type_MarketAgreement.Type": "A01"}, "area_Domain"),
+                  "Type_MarketAgreement.Type": "A01"}, "controlArea_Domain"),
     "cap_mfrr": ({"documentType": "A81", "businessType": "B95", "processType": "A47",
-                  "Type_MarketAgreement.Type": "A01"}, "area_Domain"),
+                  "Type_MarketAgreement.Type": "A01"}, "controlArea_Domain"),
 }
 QTY_OK = {"MAW", "MWH"}
 SKIP_POINT = {"position"}

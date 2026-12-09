@@ -58,8 +58,8 @@ def links(page):
     return [u if u.startswith("http") else BASE + u for u in out]
 
 
-def local_index(s, end_label=False):
-    t = pd.to_datetime(s, format="%d.%m.%Y %H:%M")
+def local_index(s, end_label=False, fmt="%d.%m.%Y %H:%M"):
+    t = pd.to_datetime(s, format=fmt)
     if end_label:
         t = t - pd.Timedelta(minutes=15)
     t = t.dt.tz_localize("Europe/Zurich", ambiguous="infer", nonexistent="shift_forward")
@@ -86,8 +86,11 @@ def read_xlsx(raw):
     tcol = x.columns[0]
     keep = [c for c in x.columns[1:] if KEEP_XLSX.search(str(c))]
     ts = x[tcol].astype(str).str.slice(0, 16)
+    # 2020-2025 files label the interval END (first row 00:15); the 2026 file starts at 00:00 = interval START
+    end_label = ts.iloc[0].endswith("00:15")
     d = x[keep].apply(pd.to_numeric, errors="coerce")
-    d.index = local_index(ts, end_label=True)
+    d.index = local_index(ts, end_label=end_label, fmt="%Y-%m-%d %H:%M")
+    print(f"   xlsx time label: {'end' if end_label else 'start'} (first row {ts.iloc[0]})", flush=True)
     d.index.name = "ts_utc"
     return d
 
