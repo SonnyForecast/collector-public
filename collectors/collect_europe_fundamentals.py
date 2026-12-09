@@ -132,9 +132,18 @@ def parse_price(xml_bytes) -> pd.Series:
     return s.resample("1h").mean().dropna() if len(s) else s
 
 
+RECENT_DAYS = None     # --recent-days N: only the last N days (daily refresh, 9 Dec 2026); None = whole years
+
+
 def quarters(y):
     end = min(datetime(y + 1, 1, 1, tzinfo=timezone.utc),
               datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) + timedelta(days=1))
+    if RECENT_DAYS:
+        q0 = max(datetime(y, 1, 1, tzinfo=timezone.utc),
+                 datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=RECENT_DAYS))
+        if q0 < end:
+            yield q0, end
+        return
     for m in (1, 4, 7, 10):
         q0 = datetime(y, m, 1, tzinfo=timezone.utc)
         q1 = min(end, datetime(y + (m == 10), 1 if m == 10 else m + 3, 1, tzinfo=timezone.utc))
@@ -355,20 +364,28 @@ def main():
                     help="core = the 16 original zones (default); sdac = the 23 other SDAC zones; all = both")
     ap.add_argument("--parts", nargs="*", default=["gen", "load", "price", "installed", "units"])
     ap.add_argument("--force", action="store_true", help="re-fetch past years that are already stored (gap repair)")
+    ap.add_argument("--recent-days", type=int, default=None,
+                    help="daily refresh: fetch only the last N days of gen / load / price and merge them into the "
+                         "year files (newer values win); default = whole years as before")
     a = ap.parse_args()
+    global RECENT_DAYS
+    RECENT_DAYS = a.recent_days
     token = os.environ.get("ENTSOE_TOKEN")
     if not token:
         print("SKIPPED: set the ENTSOE_TOKEN secret"); return 0
     OUT.mkdir(parents=True, exist_ok=True)
     this = date.today().year
     years = a.years or list(range(FIRST_YEAR, this + 1))
+    if RECENT_DAYS:
+        y_first = (datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)).year
+        years = [y for y in years if y >= y_first]
     zset = ZONE_SETS[a.zone_set]
     zones = {z: ZONE_SETS["all"][z] for z in (a.zones or zset)}
     for zone, eic in zones.items():
         for part in [p for p in a.parts if p not in YEARLY]:
             for y in years:
                 f = OUT / f"{part}_{zone}_{y}.csv"
-                if f.exists() and y < this - 1 and not a.force:
+                if f.exists() and y < this - 1 and not a.force and not RECENT_DAYS:
                     continue
                 if part == "unitnames":          # names only: one day per month (cheap; fills unitgen_names_<zone>_<year>)
                     names = {}
