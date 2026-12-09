@@ -1,0 +1,89 @@
+name: CH balancing (ENTSO-E A81/A83/A84/A85/A86 + Swissgrid control-area balance)
+# Added 9 Dec 2026 (thread "Build CH balancing and fundamentals forecasts"; user chose "data + fundamentals now, models
+# 11 Jan"): CH imbalance prices / volumes (NRV), activated aFRR / mFRR energy prices and volumes, contracted FCR / aFRR /
+# mFRR capacity and prices from ENTSO-E (collectors/collect_entsoe_balancing.py), and Swissgrid's 15-min control-area
+# balance + control-energy files (collectors/collect_swissgrid_balance.py). Daily 07:11 UTC (last 21 days re-fetched:
+# TSOs revise up to ~2 weeks). Manual dispatch: first_year = ENTSO-E backfill, history = 1 also reads Swissgrid's yearly
+# xlsx files (2020 ->), zones = extra control areas (e.g. CH,AT,FR). A pull request that changes the collectors runs
+# them once on real data in dry-run mode (nothing written). Public repository: logs show counts, dates, column names.
+on:
+  schedule:
+    - cron: "11 7 * * *"
+  workflow_dispatch:
+    inputs:
+      first_year: {description: "ENTSO-E backfill from this year (e.g. 2017); empty = daily", required: false, default: ""}
+      history: {description: "1 = also Swissgrid yearly xlsx history", required: false, default: "0"}
+      zones: {description: "ENTSO-E control areas", required: false, default: "CH"}
+  pull_request:
+    paths:
+      - collectors/collect_entsoe_balancing.py
+      - collectors/collect_swissgrid_balance.py
+      - .github/workflows/balancing.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: balancing-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas openpyxl
+      - name: ENTSO-E balancing, last 4 days (CH, AT)
+        run: python collectors/collect_entsoe_balancing.py --dry-run --zones CH,AT
+      - name: Swissgrid balance (current year CSVs + first and last xlsx)
+        if: always()
+        run: python collectors/collect_swissgrid_balance.py --dry-run
+  collect:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas openpyxl
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          FY="${{ github.event.inputs.first_year }}"; ZONES="${{ github.event.inputs.zones }}"; ZONES="${ZONES:-CH}"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_entsoe_balancing.py --zones "$ZONES" ${FY:+--first-year $FY} || rc=1
+          H=""; [ "${{ github.event.inputs.history }}" = "1" ] && H="--history"
+          python $GITHUB_WORKSPACE/collectors/collect_swissgrid_balance.py $H || rc=1
+          git add data/entsoe/balancing data/swissgrid/balance 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "balancing $(date -u +%Y-%m-%d) (collector-public)"
+          du -sh data/entsoe/balancing data/swissgrid/balance 2>/dev/null || true
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed balancing"; exit $rc; fi
+            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+          done
+          echo "::error::could not push"; exit 1

@@ -2,6 +2,7 @@ name: Telescope Energy CH benchmark (public API)
 # Added 5 Dec 2026 (thread "Switch CH runs to 09:00, 10:00 and 10:55", user approved a daily head-to-head): the
 # competitor's public CH 15-min forecast (10:55, after delivery) and its MAE per decision time (09:00 / 10:00 / 10:55)
 # per delivery day, for spot-ensemble live scoring. Public API without key; history only 14 days -> daily.
+# Since 9 Dec 2026 also Telescope's CH FCR capacity-price forecast (--product fcr-ch, benchmark for our CH FCR forecast).
 # Data go to the private data repo; logs show counts and days only.
 on:
   schedule:
@@ -42,6 +43,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rc=0
           python $GITHUB_WORKSPACE/collectors/collect_telescope.py || rc=1
+          python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product fcr-ch || rc=1   # CH FCR benchmark (9 Dec 2026)
           git add data/competitor 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "telescope $(date -u +%Y-%m-%d) (collector-public)"
