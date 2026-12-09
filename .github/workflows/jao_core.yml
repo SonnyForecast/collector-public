@@ -98,6 +98,6 @@ jobs:
           git commit -q -m "jao core $(date -u +%Y-%m-%d) (collector-public)"
           for i in 1 2 3 4 5; do
             if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
-            sleep 15
+            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
           done
           echo "::error::could not push"; exit 1
