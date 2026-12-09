@@ -80,7 +80,7 @@ jobs:
             git commit -q -m "GEFS operational weather history $y (collector-public)"
             for i in 1 2 3 4 5; do
               if git pull -q --rebase && git push -q; then echo "pushed $y"; break; fi
-              sleep 15
+              sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
             done
           done
           exit $rc
