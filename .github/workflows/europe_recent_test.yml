@@ -1,0 +1,27 @@
+name: Europe recent-days test (temporary, branch daily-europe)
+on:
+  push:
+    branches: [daily-europe]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - run: |
+          export DATA_ROOT="$RUNNER_TEMP/eu"
+          time python -u collectors/collect_europe_fundamentals.py --zones DE_LU FR CH IT_NORTH --parts gen load price --recent-days 10 || echo "rc=$?"
+          cd "$DATA_ROOT" && python - <<'PY'
+          import pandas as pd, glob
+          for f in sorted(glob.glob("data/entsoe/europe/*.csv")):
+              d = pd.read_csv(f, index_col=0, parse_dates=True)
+              print(f, d.shape, "first", d.index.min(), "last", d.index.max(), "nan share", round(d.isna().mean().mean(), 3))
+          PY

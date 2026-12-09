@@ -3,7 +3,7 @@ name: ENTSO-E outages, outage revisions and Swiss border flows
 # ENTSO-E (secret ENTSOE_TOKEN): unavailability of generation/production units in CH and FR with every revision and its
 # publication time, older revisions per outage, DE_LU / IT_NORTH / AT outage documents updated in the last 3 days
 # (part outages_live, added 1 Dec 2026 for the supply-margin input; -> outages_live_<zone>.csv.gz), physical flows on the Swiss borders, EXAA (10:15 CET) auction prices AT/DE. Daily 05:41 UTC, before the
-# 07:00 Swiss forecast issue; flows on Saturdays. Each part is committed as soon as it is done.
+# 07:00 Swiss forecast issue; flows daily (Saturdays until 9 Dec 2026). Each part is committed as soon as it is done.
 # Code: this public repo. Data: written into the private data repo (checked out with the HPFC_DATA_TOKEN secret,
 # write access to that repo only) and pushed there. Logs show counts and dates only.
 on:
@@ -74,7 +74,7 @@ jobs:
           C=$GITHUB_WORKSPACE/collectors
           rc=0
           want() { [ -z "$PARTS" ] || echo " $PARTS " | grep -q " $1 "; }
-          if { [ -z "$PARTS" ] && [ "$(date -u +%u)" = 6 ]; } || echo " $PARTS " | grep -q " flows "; then
+          if [ -z "$PARTS" ] || echo " $PARTS " | grep -q " flows "; then   # daily since 9 Dec 2026 (was Saturdays)
             python $C/collect_entsoe_market.py flows || rc=1; commit "entsoe flows" || rc=1
           fi
           if echo " $PARTS " | grep -q " ntc "; then python $C/collect_entsoe_market.py ntc || rc=1; commit "entsoe ntc" || rc=1; fi

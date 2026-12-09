@@ -5,6 +5,8 @@ name: Rivers and European fundamentals
 #             Pegelonline Rhine water levels (only ~31 days served, so the archive starts now). Daily 06:53 UTC.
 #   europe  — ENTSO-E actual generation per type, actual load, day-ahead prices and installed capacity for 16 European
 #             zones (collect_europe_fundamentals.py). Saturdays; workflow_dispatch with years for the backfill.
+#             Other days (9 Dec 2026): part europe_recent = gen / load / price of the last 10 days for all zones
+#             (--recent-days 10), so multizone / PyPSA inputs are at most a day old instead of up to 7 days.
 #             Fails (red run) when a series has no row for 72 h (added 1 Dec 2026 after DK_1 generation stopped unseen).
 #             Since 1 Dec 2026 also part "units": ENTSO-E A71 installed capacity per production unit (>= 100 MW),
 #             data/entsoe/europe/units_<zone>.csv (supply-margin input, task 77); current and next year every run.
@@ -17,7 +19,7 @@ on:
     - cron: "53 6 * * *"
   workflow_dispatch:
     inputs:
-      parts: {description: "rivers europe (empty = schedule default)", required: false, default: ""}
+      parts: {description: "rivers energinet europe europe_recent (empty = schedule default: daily europe_recent, Saturday europe)", required: false, default: ""}
       rivers_history: {description: "1 = GloFAS from 2015", required: false, default: "0"}
       rivers_snap: {description: "1 = find each point's main-river GloFAS cell, then its history (snapped files)", required: false, default: "0"}
       years: {description: "europe: years, e.g. '2021 2022' (empty = default)", required: false, default: ""}
@@ -81,7 +83,7 @@ jobs:
           }
           PARTS="${{ github.event.inputs.parts }}"
           if [ -z "$PARTS" ]; then
-            PARTS="rivers energinet"; [ "$(date -u +%u)" = "6" ] && PARTS="rivers energinet europe"
+            PARTS="rivers energinet europe_recent"; [ "$(date -u +%u)" = "6" ] && PARTS="rivers energinet europe"
           fi
           rc=0
           if echo "$PARTS" | grep -qw rivers; then
@@ -104,5 +106,10 @@ jobs:
             ZS="${{ github.event.inputs.zone_set }}"; ZS="${ZS:-all}"
             python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set $ZS ${Y:+--years $Y} ${Z:+--zones $Z} ${EP:+--parts $EP} $F || rc=1
             commit "europe fundamentals" data/entsoe/europe || rc=1
+          fi
+          if echo "$PARTS" | grep -qw europe_recent; then   # daily refresh of the last 10 days (Best-inputs thread, 9 Dec 2026)
+            ZS="${{ github.event.inputs.zone_set }}"; ZS="${ZS:-all}"
+            python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set $ZS --parts gen load price --recent-days 10 || rc=1
+            commit "europe fundamentals (last 10 days)" data/entsoe/europe || rc=1
           fi
           exit $rc
