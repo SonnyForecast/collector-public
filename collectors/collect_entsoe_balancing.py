@@ -177,6 +177,7 @@ def store(kind, zone, df):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--first-year", type=int)
+    ap.add_argument("--last-year", type=int, help="backfill up to this year only (chunked backfills under the job timeout)")
     ap.add_argument("--zones", default="CH")
     ap.add_argument("--kinds", default=",".join(KINDS))
     ap.add_argument("--days", type=int, default=21, help="daily mode: days back")
@@ -205,7 +206,7 @@ def main():
                         print(f"    {c}: {int(df[c].notna().sum())} values", flush=True)
                     continue
                 if args.first_year:
-                    for y in range(args.first_year, now.year + 1):
+                    for y in range(args.first_year, (args.last_year or now.year) + 1):
                         f = OUT / f"{kind}_{zone}_{y}.csv.gz"
                         if f.exists() and y < now.year and not args.force:
                             continue

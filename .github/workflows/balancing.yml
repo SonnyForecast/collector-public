@@ -12,6 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       first_year: {description: "ENTSO-E backfill from this year (e.g. 2017); empty = daily", required: false, default: ""}
+      last_year: {description: "ENTSO-E backfill up to this year (chunks under the 5 h timeout); empty = current", required: false, default: ""}
       history: {description: "1 = also Swissgrid yearly xlsx history", required: false, default: "0"}
       zones: {description: "ENTSO-E control areas", required: false, default: "CH"}
   pull_request:
@@ -73,9 +74,9 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          FY="${{ github.event.inputs.first_year }}"; ZONES="${{ github.event.inputs.zones }}"; ZONES="${ZONES:-CH}"
+          FY="${{ github.event.inputs.first_year }}"; LY="${{ github.event.inputs.last_year }}"; ZONES="${{ github.event.inputs.zones }}"; ZONES="${ZONES:-CH}"
           rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_entsoe_balancing.py --zones "$ZONES" ${FY:+--first-year $FY} || rc=1
+          python $GITHUB_WORKSPACE/collectors/collect_entsoe_balancing.py --zones "$ZONES" ${FY:+--first-year $FY} ${LY:+--last-year $LY} || rc=1
           H=""; [ "${{ github.event.inputs.history }}" = "1" ] && H="--history"
           python $GITHUB_WORKSPACE/collectors/collect_swissgrid_balance.py $H || rc=1
           git add data/entsoe/balancing data/swissgrid/balance 2>/dev/null || true
