@@ -44,7 +44,10 @@ jobs:
           token: ${{ secrets.HPFC_DATA_TOKEN }}
           path: data-repo
           fetch-depth: 1
-          sparse-checkout: data/entsoe
+          sparse-checkout: |
+            tools
+            DATA_BACKEND
+            data/entsoe
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
