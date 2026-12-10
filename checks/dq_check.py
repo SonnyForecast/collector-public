@@ -223,8 +223,10 @@ def value_checks(stem, path, tcol, now):
                 if len(prev) < 3:
                     continue
                 ref = statistics.median(prev)
-                nxt = seq[i + 1][1] if i + 1 < len(seq) else None
-                if ref > floor and R.SPIKE_LO <= v / ref <= R.SPIKE_HI and (nxt is None or nxt < v / R.SPIKE_LO):
+                if i + 1 >= len(seq):   # newest hour: "isolated" needs the next hour (a morning ramp at the file
+                    continue            # end looked like a 2x jump, IT_CSUD 10 Dec 2026 07:00 UTC)
+                nxt = seq[i + 1][1]
+                if ref > floor and R.SPIKE_LO <= v / ref <= R.SPIKE_HI and nxt < v / R.SPIKE_LO:
                     jumps.append((t, v / ref))
             if jumps:
                 t0, r0 = jumps[0]
