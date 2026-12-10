@@ -6,6 +6,8 @@ name: TSO day-ahead load forecast first-seen log (ENTSO-E A65)
 # 10 Dec 2026: the 15-min runs no longer touch Hugging Face (each clone counted against the shared 1,000 calls / 5 min
 # quota and collided with other collectors -> 429). The day's log lives in the Actions cache between runs; one push to
 # HF per day at 13:23 UTC (also on manual dispatch). A pull request runs one dry run. Logs: counts and times only.
+# 10 Dec 2026 (fix): GitHub dropped every 15-min cron fire; dispatch_due.yml starts this workflow by workflow_dispatch
+# instead, so a dispatch now takes a snapshot too, and pushes to HF only from 13:00 UTC (once the D-1 window is over).
 on:
   schedule:
     - cron: "4-59/15 4-12 * * *"
@@ -35,7 +37,7 @@ jobs:
       - run: pip install -q requests pandas
       - run: python collectors/collect_loadfc_seen.py --dry-run
   snapshot:
-    if: github.event_name == 'schedule' && github.event.schedule != '23 13 * * *'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule != '23 13 * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -60,20 +62,27 @@ jobs:
           path: buf
           key: loadfc-seen-${{ github.run_id }}
   push:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '23 13 * * *')
+    needs: snapshot
+    if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '23 13 * * *'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
     steps:
+      - name: Push window (dispatches push from 13:00 UTC only)
+        id: gate
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "$(date -u +%H)" -ge 13 ]; then echo "go=1" >> "$GITHUB_OUTPUT"; else echo "go=0" >> "$GITHUB_OUTPUT"; echo "before 13:00 UTC - snapshot only"; fi
       - uses: actions/checkout@v4
       - name: Restore today's buffer
+        if: steps.gate.outputs.go == '1'
         uses: actions/cache/restore@v4
         with:
           path: buf
           key: loadfc-seen-none
           restore-keys: loadfc-seen-
-      - uses: actions/checkout@v4
+      - if: steps.gate.outputs.go == '1'
+        uses: actions/checkout@v4
         with:
           repository: SonnyForecast/HPFC-data
           token: ${{ secrets.HPFC_DATA_TOKEN }}
@@ -84,15 +93,19 @@ jobs:
             tools
             data/entsoe/loadfc_seen
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        if: steps.gate.outputs.go == '1'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         working-directory: ${{ github.workspace }}
         run: |
           if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
-      - uses: actions/setup-python@v5
+      - if: steps.gate.outputs.go == '1'
+        uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -q pandas
+      - if: steps.gate.outputs.go == '1'
+        run: pip install -q pandas
       - name: Merge buffer into the month files and push
+        if: steps.gate.outputs.go == '1'
         working-directory: data-repo
         run: |
           git config user.name "collector-public"
