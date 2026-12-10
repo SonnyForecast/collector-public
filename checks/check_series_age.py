@@ -165,8 +165,9 @@ SINGLE = {"weather_fc/live/*/*.csv.gz"}
 # glob matches that belong to another series
 EXCLUDE = {"entsoe/load_*.csv": re.compile(r"load_weekahead_"),
            # since 1 Dec 2026 DE_LU / IT_NORTH / AT outages arrive daily in outages_live_<zone> (checked as its own
-           # series); the per-year files are only rebuilt by outages_history.yml, so their age says nothing
-           "entsoe/outages_*.csv.gz": re.compile(r"outages_(DE_LU|IT_NORTH|AT)_(19|20)\d\d\.")}
+           # series), CH / FR daily in outages_<zone>.csv.gz; the per-year files of every zone (CH / FR too since
+           # 10 Dec 2026) are only rebuilt by outages_history.yml, so their age says nothing
+           "entsoe/outages_*.csv.gz": re.compile(r"outages_[A-Z][A-Z0-9_]*_(19|20)\d\d\.")}
 
 
 def parse_ts(s):
