@@ -86,10 +86,12 @@ def read_xlsx(raw):
     tcol = x.columns[0]
     keep = [c for c in x.columns[1:] if KEEP_XLSX.search(str(c))]
     ts = x[tcol].astype(str).str.slice(0, 16)
-    # 2020-2025 files label the interval END (first row 00:15); the 2026 file starts at 00:00 = interval START
+    # files whose first row is 00:15 label the interval END (2020-2024); 00:00 = interval START (2025, 2026)
     end_label = ts.iloc[0].endswith("00:15")
     d = x[keep].apply(pd.to_numeric, errors="coerce")
-    d.index = local_index(ts, end_label=end_label, fmt="%Y-%m-%d %H:%M")
+    # cells are datetimes in some years (2020, 2026) and "dd.mm.yyyy HH:MM" strings in others (2021-2025)
+    fmt = "%d.%m.%Y %H:%M" if "." in ts.iloc[0][:6] else "%Y-%m-%d %H:%M"
+    d.index = local_index(ts, end_label=end_label, fmt=fmt)
     print(f"   xlsx time label: {'end' if end_label else 'start'} (first row {ts.iloc[0]})", flush=True)
     d.index.name = "ts_utc"
     return d
