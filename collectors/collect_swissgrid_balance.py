@@ -86,11 +86,29 @@ def read_xlsx(raw):
     tcol = x.columns[0]
     keep = [c for c in x.columns[1:] if KEEP_XLSX.search(str(c))]
     ts = x[tcol].astype(str).str.slice(0, 16)
-    # 2020-2025 files label the interval END (first row 00:15); the 2026 file starts at 00:00 = interval START
+    # files whose first row is 00:15 label the interval END (2020-2024); 00:00 = interval START (2025, 2026)
     end_label = ts.iloc[0].endswith("00:15")
     d = x[keep].apply(pd.to_numeric, errors="coerce")
-    d.index = local_index(ts, end_label=end_label, fmt="%Y-%m-%d %H:%M")
-    print(f"   xlsx time label: {'end' if end_label else 'start'} (first row {ts.iloc[0]})", flush=True)
+    # cells are datetimes in some years (2020, 2026) and "dd.mm.yyyy HH:MM" strings in others (2021-2025)
+    fmt = "%d.%m.%Y %H:%M" if "." in ts.iloc[0][:6] else "%Y-%m-%d %H:%M"
+    naive = pd.to_datetime(ts, format=fmt) - (pd.Timedelta(minutes=15) if end_label else pd.Timedelta(0))
+    y = naive.iloc[0].year if naive.iloc[0].month == 1 else naive.iloc[0].year + 1
+    start = pd.Timestamp(f"{y}-01-01", tz="Europe/Zurich").tz_convert("UTC")
+    n_year = int((pd.Timestamp(f"{y + 1}-01-01", tz="Europe/Zurich") - pd.Timestamp(f"{y}-01-01", tz="Europe/Zurich"))
+                 / pd.Timedelta(minutes=15))
+    if len(naive) == n_year and naive.iloc[0] == pd.Timestamp(f"{y}-01-01"):
+        # one row per quarter-hour in order (the DST hour is listed twice in autumn): positional UTC index
+        d.index = pd.date_range(start, periods=n_year, freq="15min")
+        how = "positional"
+    else:
+        # incomplete year: local labels, autumn DST duplicates that cannot be told apart are dropped
+        loc = naive.dt.tz_localize("Europe/Zurich", ambiguous="NaT", nonexistent="NaT")
+        keep_rows = loc.notna().values
+        d = d[keep_rows]
+        d.index = pd.DatetimeIndex(loc[keep_rows].dt.tz_convert("UTC"))
+        how = f"local labels, {int((~keep_rows).sum())} ambiguous rows dropped"
+    print(f"   xlsx time label: {'end' if end_label else 'start'} (first row {ts.iloc[0]}), {len(ts)} rows, {how}",
+          flush=True)
     d.index.name = "ts_utc"
     return d
 

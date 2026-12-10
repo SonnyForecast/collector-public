@@ -12,6 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       first_year: {description: "ENTSO-E backfill from this year (e.g. 2017); empty = daily", required: false, default: ""}
+      last_year: {description: "ENTSO-E backfill up to this year (chunks under the 5 h timeout); empty = current", required: false, default: ""}
       history: {description: "1 = also Swissgrid yearly xlsx history", required: false, default: "0"}
       zones: {description: "ENTSO-E control areas", required: false, default: "CH"}
   pull_request:
@@ -40,10 +41,10 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -q requests pandas openpyxl
       - name: ENTSO-E balancing, last 4 days (CH, AT)
-        run: python collectors/collect_entsoe_balancing.py --dry-run --zones CH,AT
-      - name: Swissgrid balance (current year CSVs + first and last xlsx)
+        run: python collectors/collect_entsoe_balancing.py --dry-run --zones CH
+      - name: Swissgrid balance (current year CSVs + every xlsx year)
         if: always()
-        run: python collectors/collect_swissgrid_balance.py --dry-run
+        run: python collectors/collect_swissgrid_balance.py --dry-run --history
   collect:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -73,9 +74,9 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          FY="${{ github.event.inputs.first_year }}"; ZONES="${{ github.event.inputs.zones }}"; ZONES="${ZONES:-CH}"
+          FY="${{ github.event.inputs.first_year }}"; LY="${{ github.event.inputs.last_year }}"; ZONES="${{ github.event.inputs.zones }}"; ZONES="${ZONES:-CH}"
           rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_entsoe_balancing.py --zones "$ZONES" ${FY:+--first-year $FY} || rc=1
+          python $GITHUB_WORKSPACE/collectors/collect_entsoe_balancing.py --zones "$ZONES" ${FY:+--first-year $FY} ${LY:+--last-year $LY} || rc=1
           H=""; [ "${{ github.event.inputs.history }}" = "1" ] && H="--history"
           python $GITHUB_WORKSPACE/collectors/collect_swissgrid_balance.py $H || rc=1
           git add data/entsoe/balancing data/swissgrid/balance 2>/dev/null || true
