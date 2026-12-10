@@ -1,11 +1,15 @@
 name: TSO day-ahead load forecast first-seen log (ENTSO-E A65)
 # Added 9 Dec 2026 (thread "Build CH balancing and fundamentals forecasts"; user asked when RTE's DA load forecast is
 # available). Every 15 min 04:00-12:45 UTC: fetch tomorrow's TSO load forecast for CH, DE_LU, FR, AT, IT_NORTH and
-# store a new version only when it changed (collectors/collect_loadfc_seen.py) -> publication times and as-fetched
-# versions for point-in-time scoring. A pull request runs one dry run on real data. Logs: counts and times only.
+# keep a new version only when it changed (collectors/collect_loadfc_seen.py) -> publication times and as-fetched
+# versions for point-in-time scoring.
+# 10 Dec 2026: the 15-min runs no longer touch Hugging Face (each clone counted against the shared 1,000 calls / 5 min
+# quota and collided with other collectors -> 429). The day's log lives in the Actions cache between runs; one push to
+# HF per day at 13:23 UTC (also on manual dispatch). A pull request runs one dry run. Logs: counts and times only.
 on:
   schedule:
     - cron: "4-59/15 4-12 * * *"
+    - cron: "23 13 * * *"
   workflow_dispatch: {}
   pull_request:
     paths:
@@ -13,6 +17,7 @@ on:
       - .github/workflows/loadfc_seen.yml
 permissions:
   contents: read
+  actions: write
 concurrency:
   group: loadfc-seen-${{ github.event_name }}
   cancel-in-progress: false
@@ -29,17 +34,45 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -q requests pandas
       - run: python collectors/collect_loadfc_seen.py --dry-run
-  collect:
-    if: github.event_name != 'pull_request'
+  snapshot:
+    if: github.event_name == 'schedule' && github.event.schedule != '23 13 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      DATA_ROOT: ${{ github.workspace }}/data-repo
+      DATA_ROOT: ${{ github.workspace }}/buf
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
     steps:
-      - name: Start delay (cron is a loose bound)
-        run: echo "started $(date -u +%H:%M:%S) UTC"
+      - run: echo "started $(date -u +%H:%M:%S) UTC (cron start delay = loose bound)"
       - uses: actions/checkout@v4
+      - name: Restore today's buffer
+        uses: actions/cache/restore@v4
+        with:
+          path: buf
+          key: loadfc-seen-${{ github.run_id }}
+          restore-keys: loadfc-seen-
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - run: python collectors/collect_loadfc_seen.py
+      - name: Save buffer
+        uses: actions/cache/save@v4
+        with:
+          path: buf
+          key: loadfc-seen-${{ github.run_id }}
+  push:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '23 13 * * *')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore today's buffer
+        uses: actions/cache/restore@v4
+        with:
+          path: buf
+          key: loadfc-seen-none
+          restore-keys: loadfc-seen-
       - uses: actions/checkout@v4
         with:
           repository: SonnyForecast/HPFC-data
@@ -58,19 +91,31 @@ jobs:
           if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -q requests pandas
-      - name: Collect and push
+      - run: pip install -q pandas
+      - name: Merge buffer into the month files and push
         working-directory: data-repo
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_loadfc_seen.py || rc=1
+          python - <<'PY'
+          import glob, gzip, os, pandas as pd
+          root = os.path.join(os.environ["GITHUB_WORKSPACE"], "buf", "data", "entsoe", "loadfc_seen")
+          out = os.path.join("data", "entsoe", "loadfc_seen"); os.makedirs(out, exist_ok=True)
+          for f in sorted(glob.glob(os.path.join(root, "*.csv.gz"))):
+              new = pd.read_csv(f, dtype=str)
+              dst = os.path.join(out, os.path.basename(f))
+              if os.path.exists(dst):
+                  new = pd.concat([pd.read_csv(dst, dtype=str), new]).drop_duplicates(
+                      ["zone", "target_day", "version", "ts_utc"], keep="first")
+              with gzip.open(dst, "wt") as fh:
+                  new.to_csv(fh, index=False)
+              print(os.path.basename(f), len(new), "rows")
+          PY
           git add data/entsoe/loadfc_seen 2>/dev/null || true
-          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
-          git commit -q -m "loadfc seen $(date -u +%Y-%m-%dT%H:%M) (collector-public)"
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -q -m "loadfc seen $(date -u +%Y-%m-%d) (collector-public)"
           for i in 1 2 3 4 5; do
-            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit 0; fi
             sleep $((20 * i + RANDOM % 30))
           done
           echo "::error::could not push"; exit 1
