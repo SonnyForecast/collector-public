@@ -33,12 +33,15 @@ NOW = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 def get(path, **params):
     for k in range(4):
-        r = requests.get(BASE + path, params=params, headers=UA, timeout=60)
+        try:
+            r = requests.get(BASE + path, params=params, headers=UA, timeout=60)
+        except requests.ConnectionError:            # 10 Dec 2026: "connection reset by peer" from the runner
+            time.sleep(20 * (k + 1)); continue
         if r.status_code == 429:
             time.sleep(int(r.headers.get("Retry-After", "10")) + 1); continue
         r.raise_for_status()
         return r.json()
-    raise RuntimeError(f"{path}: rate limited")
+    raise RuntimeError(f"{path}: rate limited or connection failed 4 times")
 
 
 def upsert(f: Path, new: pd.DataFrame, keys: list[str]):
