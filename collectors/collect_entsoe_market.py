@@ -229,7 +229,37 @@ def chunks(t0, t1, months):
         a = b
 
 
-def outages_by_year(token, zone, y0, y1, max_min=330, force=False):
+def store_outages(new, f):
+    new = new.copy()
+    new["start_utc"] = pd.to_datetime(new.start_utc, utc=True).dt.strftime("%Y-%m-%d %H:%M")
+    new["end_utc"] = pd.to_datetime(new.end_utc, utc=True).dt.strftime("%Y-%m-%d %H:%M")
+    new = new.drop_duplicates(KEY, keep="last").sort_values(["created_utc", "mrid", "revision", "start_utc"])
+    new.to_csv(f, index=False, compression={"method": "gzip", "compresslevel": 9, "mtime": 0})
+    return new
+
+
+def quarter_bounds(y, q, now):
+    a = datetime(y, 3 * q - 2, 1, tzinfo=UTC)
+    b = datetime(y + 1, 1, 1, tzinfo=UTC) if q == 4 else datetime(y, 3 * q + 1, 1, tzinfo=UTC)
+    return a, min(b, now)
+
+
+def merge_outage_parts(zone, y, parts_dir):
+    """--merge-parts DIR (10 Dec 2026): build outages_<zone>_<y>.csv.gz from the quarter files written by --part
+    (one job per quarter fits the 6-h job limit; a German year takes 5-10 h). Stored only if every quarter that has
+    started is there; the result is the same as one year-long fetch (same KEY de-duplication)."""
+    now = datetime.now(UTC)
+    need = [q for q in range(1, 5) if quarter_bounds(y, q, now)[0] < now]
+    files = [Path(parts_dir) / f"outages_{zone}_{y}_q{q}.csv.gz" for q in need]
+    missing = [str(q) for q, f in zip(need, files) if not f.exists()]
+    if missing:
+        print(f"outages {zone} {y}: quarter(s) {','.join(missing)} missing, NOT stored (failures or no rows), rerun",
+              flush=True); return
+    new = store_outages(pd.concat([pd.read_csv(f) for f in files], ignore_index=True), OUT / f"outages_{zone}_{y}.csv.gz")
+    print(f"outages {zone} {y}: {len(new)} rows, {new.mrid.nunique()} outages, stored", flush=True)
+
+
+def outages_by_year(token, zone, y0, y1, max_min=330, force=False, part=None, parts_dir=None):
     """History backfill for zones with many documents (DE_LU, IT_NORTH): one file per year,
     outages_<zone>_<year>.csv.gz = every outage overlapping that calendar year (UTC), latest revision only. An outage
     spanning two years appears in both files: deduplicate on (mrid, revision, start_utc) when reading. A past year is
@@ -248,6 +278,9 @@ def outages_by_year(token, zone, y0, y1, max_min=330, force=False):
         spans = [(zone, None, a, b)]
         if zone == "DE_LU" and a < SPLIT:
             spans = [("DE_AT_LU", DE_AT_LU, a, min(b, SPLIT))] + ([(zone, None, SPLIT, b)] if b > SPLIT else [])
+        if part:                                       # --part Q: only quarter Q, written to parts_dir
+            qa, qb = quarter_bounds(y, part, now)
+            spans = [(z_, e_, max(s0, qa), min(s1, qb)) for z_, e_, s0, s1 in spans if s0 < qb and s1 > qa]
         rows, ok = [], True
         for zname, eic, s0, s1 in spans:
             for doc in OUTAGE_DOCS:
@@ -270,12 +303,13 @@ def outages_by_year(token, zone, y0, y1, max_min=330, force=False):
                             else:
                                 time.sleep(120 * attempt)
         new = pd.DataFrame(rows)
+        if part:
+            f = Path(parts_dir) / f"outages_{zone}_{y}_q{part}.csv.gz"
+            f.parent.mkdir(parents=True, exist_ok=True)
         if ok and len(new):
-            new["start_utc"] = pd.to_datetime(new.start_utc, utc=True).dt.strftime("%Y-%m-%d %H:%M")
-            new["end_utc"] = pd.to_datetime(new.end_utc, utc=True).dt.strftime("%Y-%m-%d %H:%M")
-            new = new.drop_duplicates(KEY, keep="last").sort_values(["created_utc", "mrid", "revision", "start_utc"])
-            new.to_csv(f, index=False, compression={"method": "gzip", "compresslevel": 9, "mtime": 0})
-        print(f"outages {zone} {y}: {len(new)} rows, {new.mrid.nunique() if len(new) else 0} outages, "
+            new = store_outages(new, f)
+        print(f"outages {zone} {y}{f' q{part}' if part else ''}: {len(new)} rows, "
+              f"{new.mrid.nunique() if len(new) else 0} outages, "
               f"{'stored' if ok and len(new) else 'NOT stored (failures or no rows), rerun'}", flush=True)
 
 
@@ -427,8 +461,14 @@ def main(argv):
             if "--by-year" in argv:            # DE_LU, IT_NORTH history (see outages_by_year)
                 mm = float(argv[argv.index("--max-min") + 1]) if "--max-min" in argv else 330
                 y1 = int(argv[argv.index("--to-year") + 1]) if "--to-year" in argv else datetime.now(UTC).year
+                part = int(argv[argv.index("--part") + 1]) if "--part" in argv else None
+                pdir = argv[argv.index("--parts-dir") + 1] if "--parts-dir" in argv else "parts"
                 for z in zones or ["DE_LU", "IT_NORTH"]:
-                    outages_by_year(token, z, bf or 2015, y1, mm, "--force" in argv)
+                    if "--merge-parts" in argv:
+                        for y in range(bf or 2015, y1 + 1):
+                            merge_outage_parts(z, y, argv[argv.index("--merge-parts") + 1])
+                    else:
+                        outages_by_year(token, z, bf or 2015, y1, mm, "--force" in argv, part, pdir)
             else:
                 su = float(argv[argv.index("--since-update") + 1]) if "--since-update" in argv else None
                 outages(token, first, "--full" in argv, zones, bf, su)

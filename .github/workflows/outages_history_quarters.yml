@@ -1,0 +1,118 @@
+name: Outage history by quarter (DE_LU / IT_NORTH, one job per quarter)
+# 10 Dec 2026: a German year takes 5-10 h with complete (split) windows, longer than the 6-h job limit, so
+# outages_history.yml times out. Here each quarter is one job (collect_entsoe_market.py --part Q, kept as an artifact)
+# and one merge job per year writes data/entsoe/outages_<zone>_<year>.csv.gz only when every quarter succeeded.
+# Same rows as a year-long fetch (same KEY de-duplication). Re-fetches stored years (force).
+on:
+  workflow_dispatch:
+    inputs:
+      zones:
+        description: "JSON list of zones"
+        default: '["DE_LU"]'
+      years:
+        description: "JSON list of years"
+        default: '[2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026]'
+      parallel:
+        description: "max parallel quarter jobs"
+        default: "8"
+      chunk_months:
+        description: "window length inside a quarter (months; 0 = whole quarter)"
+        default: "0"
+      tries:
+        description: "attempts per window (ENTSO-E 527 interruptions)"
+        default: "3"
+permissions:
+  contents: read
+jobs:
+  quarter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(github.event.inputs.parallel) }}
+      matrix:
+        zone: ${{ fromJSON(github.event.inputs.zones) }}
+        year: ${{ fromJSON(github.event.inputs.years) }}
+        q: [1, 2, 3, 4]
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Fetch ${{ matrix.zone }} ${{ matrix.year }} Q${{ matrix.q }}
+        run: |
+          mkdir -p data-repo/data/entsoe parts
+          if [ "$(date -u +%Y%m%d)" \< "${{ matrix.year }}$(printf %02d $((3 * ${{ matrix.q }} - 2)))01" ]; then
+            echo "quarter not started"; exit 0; fi
+          python collectors/collect_entsoe_market.py outages --by-year --zone ${{ matrix.zone }} \
+            --backfill-from ${{ matrix.year }} --to-year ${{ matrix.year }} --max-min 330 --split-pages --force \
+            --part ${{ matrix.q }} --parts-dir parts \
+            --chunk-months ${{ github.event.inputs.chunk_months }} --tries ${{ github.event.inputs.tries }} | tee log.txt
+          grep -q ": .* stored$" log.txt || { echo "::error::${{ matrix.zone }} ${{ matrix.year }} Q${{ matrix.q }} not stored"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parts-${{ matrix.zone }}-${{ matrix.year }}-q${{ matrix.q }}
+          path: parts/
+          if-no-files-found: ignore
+          retention-days: 7
+  merge:
+    needs: quarter
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        zone: ${{ fromJSON(github.event.inputs.zones) }}
+        year: ${{ fromJSON(github.event.inputs.years) }}
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            tools
+            DATA_BACKEND
+            data/entsoe
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: parts-${{ matrix.zone }}-${{ matrix.year }}-q*
+          path: parts
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Merge ${{ matrix.zone }} ${{ matrix.year }} and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python $GITHUB_WORKSPACE/collectors/collect_entsoe_market.py outages --by-year --zone ${{ matrix.zone }} \
+            --backfill-from ${{ matrix.year }} --to-year ${{ matrix.year }} --merge-parts $GITHUB_WORKSPACE/parts | tee log.txt
+          grep -q ": .* stored$" log.txt || { echo "::error::${{ matrix.zone }} ${{ matrix.year }} not stored"; exit 1; }
+          git add data/entsoe/outages_${{ matrix.zone }}_${{ matrix.year }}.csv.gz
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -q -m "entsoe outages ${{ matrix.zone }} ${{ matrix.year }} backfill by quarter $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5 6 7 8; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit 0; fi
+            sleep $((10 + RANDOM % 30))
+          done
+          echo "::error::could not push"; exit 1
