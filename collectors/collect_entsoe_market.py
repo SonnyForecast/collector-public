@@ -213,6 +213,22 @@ DE_AT_LU = "10Y1001A1001A63L"
 SPLIT = datetime(2018, 9, 30, 22, tzinfo=UTC)          # DE-LU / AT split, delivery 1 Oct 2018 00:00 CET
 
 
+CHUNK_MONTHS = 0   # --chunk-months N (9 Dec 2026): request N-month windows instead of one year (DE_LU: ENTSO-E 527
+TRIES = 1          # interruptions after ~1 h); --tries N: retry a failed window (2 and 6 min pauses). Rows are the same:
+                   # an outage in two windows is returned twice and dropped by the KEY de-duplication below.
+
+
+def chunks(t0, t1, months):
+    if not months:
+        yield t0, t1; return
+    a = t0
+    while a < t1:
+        m = a.month - 1 + months
+        b = min(datetime(a.year + m // 12, m % 12 + 1, 1, tzinfo=UTC), t1)
+        yield a, b
+        a = b
+
+
 def outages_by_year(token, zone, y0, y1, max_min=330, force=False):
     """History backfill for zones with many documents (DE_LU, IT_NORTH): one file per year,
     outages_<zone>_<year>.csv.gz = every outage overlapping that calendar year (UTC), latest revision only. An outage
@@ -233,19 +249,26 @@ def outages_by_year(token, zone, y0, y1, max_min=330, force=False):
         if zone == "DE_LU" and a < SPLIT:
             spans = [("DE_AT_LU", DE_AT_LU, a, min(b, SPLIT))] + ([(zone, None, SPLIT, b)] if b > SPLIT else [])
         rows, ok = [], True
-        for zname, eic, t0, t1 in spans:
+        for zname, eic, s0, s1 in spans:
             for doc in OUTAGE_DOCS:
-                try:
-                    tw = time.time(); n0 = len(rows)
-                    r = outage_window(token, zone, doc, t0, t1, eic=eic, max_depth=6)
-                    for x in r:
-                        x["zone"] = zname
-                    rows += r
-                    print(f"  {zname} {doc} {t0:%Y-%m-%d}..{t1:%Y-%m-%d}: {len(rows) - n0} rows, {time.time() - tw:.0f} s",
-                          flush=True)
-                except Exception as e:
-                    ok = False
-                    print("  FAILED outages", zname, doc, t0.date(), e, flush=True)
+                for t0, t1 in chunks(s0, s1, CHUNK_MONTHS):
+                    for attempt in range(1, TRIES + 1):   # TRIES=1, CHUNK_MONTHS=0: one year-long request, as before
+                        try:
+                            tw = time.time(); n0 = len(rows)
+                            r = outage_window(token, zone, doc, t0, t1, eic=eic, max_depth=6)
+                            for x in r:
+                                x["zone"] = zname
+                            rows += r
+                            print(f"  {zname} {doc} {t0:%Y-%m-%d}..{t1:%Y-%m-%d}: {len(rows) - n0} rows, "
+                                  f"{time.time() - tw:.0f} s", flush=True)
+                            break
+                        except Exception as e:
+                            print(f"  FAILED outages {zname} {doc} {t0.date()} try {attempt}/{TRIES}: {str(e)[:120]}",
+                                  flush=True)
+                            if attempt == TRIES:
+                                ok = False
+                            else:
+                                time.sleep(120 * attempt)
         new = pd.DataFrame(rows)
         if ok and len(new):
             new["start_utc"] = pd.to_datetime(new.start_utc, utc=True).dt.strftime("%Y-%m-%d %H:%M")
@@ -396,8 +419,10 @@ def main(argv):
         t = time.time()
         zones = argv[argv.index("--zone") + 1].split(",") if "--zone" in argv else None
         if p == "outages":
-            global SPLIT_PAGES
+            global SPLIT_PAGES, CHUNK_MONTHS, TRIES
             SPLIT_PAGES = "--split-pages" in argv
+            CHUNK_MONTHS = int(argv[argv.index("--chunk-months") + 1]) if "--chunk-months" in argv else 0
+            TRIES = int(argv[argv.index("--tries") + 1]) if "--tries" in argv else 1
             bf = int(argv[argv.index("--backfill-from") + 1]) if "--backfill-from" in argv else None
             if "--by-year" in argv:            # DE_LU, IT_NORTH history (see outages_by_year)
                 mm = float(argv[argv.index("--max-min") + 1]) if "--max-min" in argv else 330

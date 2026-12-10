@@ -21,6 +21,12 @@ on:
       split_pages:
         description: "1 = split windows instead of paging (complete answers; supply-margin probes 5/6, 2 Dec 2026)"
         default: "0"
+      chunk_months:
+        description: "N = request N-month windows instead of one year (0 = one year, as before; DE_LU: 3, 9 Dec 2026)"
+        default: "0"
+      tries:
+        description: "attempts per window before the year counts as failed (1 = as before; ENTSO-E 527: 3)"
+        default: "1"
 permissions:
   contents: read
 jobs:
@@ -66,7 +72,8 @@ jobs:
           python $GITHUB_WORKSPACE/collectors/collect_entsoe_market.py outages --by-year --zone ${{ matrix.zone }} \
             --backfill-from ${{ matrix.year }} --to-year ${{ matrix.year }} --max-min 330 \
             $([ "${{ github.event.inputs.split_pages }}" = "1" ] && echo --split-pages) \
-            $([ "${{ github.event.inputs.force }}" = "1" ] && echo --force) | tee log.txt
+            $([ "${{ github.event.inputs.force }}" = "1" ] && echo --force) \
+            --chunk-months ${{ github.event.inputs.chunk_months }} --tries ${{ github.event.inputs.tries }} | tee log.txt
           grep -q ": .* stored$\|stored, skipped" log.txt || { echo "::error::${{ matrix.zone }} ${{ matrix.year }} not stored"; exit 1; }
           git add data/entsoe/outages_${{ matrix.zone }}_${{ matrix.year }}.csv.gz
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
