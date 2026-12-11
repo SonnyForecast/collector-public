@@ -96,6 +96,8 @@ ACCEPTED = [
     ("outlier:entsoe/load_CH.csv", "CH actual load spike (e.g. 3 Dec 2026 23:00 UTC), same at the ENTSO-E source; "
      "handled by readers and the live gate", "2026-12-04, user"),
     ("outlier:entsoe/europe/load_CH.csv", "same as outlier:entsoe/load_CH.csv", "2026-12-04, user"),
+    ("outlier:entsoe/europe/gen_BE.csv", "BE oil 216 / 229 MW on 7 Dec 2026 16-17 UTC (prior max 107), peakers on a "
+     "cold evening; values kept", "2026-12-11, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
