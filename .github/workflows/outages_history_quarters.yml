@@ -21,6 +21,12 @@ on:
       tries:
         description: "attempts per window (ENTSO-E 527 interruptions)"
         default: "3"
+      part_months:
+        description: "months per job (3 = quarters; 1 = months for the heavy DE-AT-LU years 2016-2018)"
+        default: "3"
+      parts:
+        description: "JSON list of part numbers (1-4 for quarters, 1-12 for months)"
+        default: '[1, 2, 3, 4]'
 permissions:
   contents: read
 jobs:
@@ -33,7 +39,7 @@ jobs:
       matrix:
         zone: ${{ fromJSON(github.event.inputs.zones) }}
         year: ${{ fromJSON(github.event.inputs.years) }}
-        q: [1, 2, 3, 4]
+        q: ${{ fromJSON(github.event.inputs.parts) }}
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
@@ -46,11 +52,11 @@ jobs:
       - name: Fetch ${{ matrix.zone }} ${{ matrix.year }} Q${{ matrix.q }}
         run: |
           mkdir -p data-repo/data/entsoe parts
-          if [ "$(date -u +%Y%m%d)" \< "${{ matrix.year }}$(printf %02d $((3 * ${{ matrix.q }} - 2)))01" ]; then
+          if [ "$(date -u +%Y%m%d)" \< "${{ matrix.year }}$(printf %02d $((${{ github.event.inputs.part_months }} * (${{ matrix.q }} - 1) + 1)))01" ]; then
             echo "quarter not started"; exit 0; fi
           python collectors/collect_entsoe_market.py outages --by-year --zone ${{ matrix.zone }} \
             --backfill-from ${{ matrix.year }} --to-year ${{ matrix.year }} --max-min 330 --split-pages --force \
-            --part ${{ matrix.q }} --parts-dir parts \
+            --part ${{ matrix.q }} --part-months ${{ github.event.inputs.part_months }} --parts-dir parts \
             --chunk-months ${{ github.event.inputs.chunk_months }} --tries ${{ github.event.inputs.tries }} | tee log.txt
           grep -q ": .* stored$" log.txt || { echo "::error::${{ matrix.zone }} ${{ matrix.year }} Q${{ matrix.q }} not stored"; exit 1; }
       - uses: actions/upload-artifact@v4
@@ -106,7 +112,8 @@ jobs:
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python $GITHUB_WORKSPACE/collectors/collect_entsoe_market.py outages --by-year --zone ${{ matrix.zone }} \
-            --backfill-from ${{ matrix.year }} --to-year ${{ matrix.year }} --merge-parts $GITHUB_WORKSPACE/parts | tee log.txt
+            --backfill-from ${{ matrix.year }} --to-year ${{ matrix.year }} --merge-parts $GITHUB_WORKSPACE/parts \
+            --part-months ${{ github.event.inputs.part_months }} | tee log.txt
           grep -q ": .* stored$" log.txt || { echo "::error::${{ matrix.zone }} ${{ matrix.year }} not stored"; exit 1; }
           git add data/entsoe/outages_${{ matrix.zone }}_${{ matrix.year }}.csv.gz
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi

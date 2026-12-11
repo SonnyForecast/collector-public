@@ -43,7 +43,7 @@ def fetch(token, params, tries=6):
             return r.content
         if b"No matching data" in r.content:
             return None
-        if r.status_code in (429, 500, 502, 503, 504, 599):
+        if r.status_code in (429, 500, 502, 503, 504, 527, 599):   # 527 = gateway interruptedConnection (Dec 2026)
             last = f"{r.status_code}"; time.sleep(15 * (i + 1)); continue
         _raise(r)
     raise RuntimeError(f"ENTSO-E: gave up after {tries} tries ({last})")
