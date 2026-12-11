@@ -1,0 +1,69 @@
+name: BESS weather collectors (WeatherForecasts, private)
+# Moved here 11 Dec 2026 (user card 18:55 UTC, thread "Cut Modal and GitHub Actions costs"): the 4x-a-day collect job
+# of the private repo SonnyForecast/WeatherForecasts (its .github/workflows/collect.yml, ~15 private Actions min a day)
+# runs here, where Actions minutes are free. The collector CODE stays in the private repo (checked out at run time);
+# only this file is public. The data are committed to the private repo as before.
+# This log is public: every collector writes its output to the log files committed to the private repo
+# (data/**/last_output.log, as before); here only step outcomes and the number of changed files are printed.
+# Secret WF_TOKEN: fine-grained token, Contents read/write on SonnyForecast/WeatherForecasts only.
+on:
+  schedule:
+    - cron: "50 3,9,15,21 * * *"   # ICON-CH2 00/06/12/18 UTC runs + ~3.5 h (same as WeatherForecasts collect.yml)
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: wf-collect
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/WeatherForecasts
+          token: ${{ secrets.WF_TOKEN }}
+          path: wf
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        working-directory: wf
+        run: pip install -q -r requirements.txt > /dev/null 2>&1 && echo "installed"
+      - name: Collect (outputs go to the private repo's log files only)
+        working-directory: wf
+        run: |
+          rc=0
+          mkdir -p data/forecast_archive/meteoswiss data/library data/observations
+          python collect_forecasts.py > data/forecast_archive/last_output.log 2>&1 || { rc=1; echo "forecasts: failed"; }
+          if pip install -q eccodes eccodes-cosmo-resources-python > data/forecast_archive/meteoswiss/install.log 2>&1 \
+             && python -c "import eccodes, eccodes_cosmo_resources" >> data/forecast_archive/meteoswiss/install.log 2>&1; then
+            python collect_meteoswiss.py > data/forecast_archive/meteoswiss/full_output.log 2>&1 || { rc=1; echo "meteoswiss: failed"; }
+            tail -60 data/forecast_archive/meteoswiss/full_output.log > data/forecast_archive/meteoswiss/last_output.log
+            rm -f data/forecast_archive/meteoswiss/full_output.log
+          else
+            rc=1; echo "meteoswiss install: failed"
+          fi
+          python collect_library.py > data/library/full_output.log 2>&1 || { rc=1; echo "library: failed"; }
+          tail -80 data/library/full_output.log > data/library/last_output.log; rm -f data/library/full_output.log
+          python collect_observations.py > data/observations/full_output.log 2>&1 || { rc=1; echo "observations: failed"; }
+          tail -40 data/observations/full_output.log > data/observations/last_output.log; rm -f data/observations/full_output.log
+          echo "collectors done, failures: $rc"
+          echo "rc=$rc" >> "$GITHUB_ENV"
+      - name: Commit to the private repo
+        working-directory: wf
+        run: |
+          git config user.name "forecast-collector"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/forecast_archive data/library data/observations data/horizon 2>/dev/null || true
+          n=$(git diff --cached --name-only | wc -l)
+          echo "changed files: $n"
+          if [ "$n" -eq 0 ]; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "forecasts $(date -u +%Y-%m-%dT%H:%MZ) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase > /dev/null 2>&1 && git push -q > /dev/null 2>&1; then echo "pushed"; exit $rc; fi
+            sleep $((10 * i))
+          done
+          echo "::error::could not push"; exit 1
