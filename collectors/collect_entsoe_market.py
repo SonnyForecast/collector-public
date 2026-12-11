@@ -238,9 +238,13 @@ def store_outages(new, f):
     return new
 
 
-def quarter_bounds(y, q, now):
-    a = datetime(y, 3 * q - 2, 1, tzinfo=UTC)
-    b = datetime(y + 1, 1, 1, tzinfo=UTC) if q == 4 else datetime(y, 3 * q + 1, 1, tzinfo=UTC)
+PART_MONTHS = 3   # --part-months N: length of a --part (3 = quarters; 1 = months for the heavy DE-AT-LU years)
+
+
+def quarter_bounds(y, q, now, months=None):
+    m = months or PART_MONTHS
+    a = datetime(y, m * (q - 1) + 1, 1, tzinfo=UTC)
+    b = datetime(y + 1, 1, 1, tzinfo=UTC) if m * q >= 12 else datetime(y, m * q + 1, 1, tzinfo=UTC)
     return a, min(b, now)
 
 
@@ -249,7 +253,7 @@ def merge_outage_parts(zone, y, parts_dir):
     (one job per quarter fits the 6-h job limit; a German year takes 5-10 h). Stored only if every quarter that has
     started is there; the result is the same as one year-long fetch (same KEY de-duplication)."""
     now = datetime.now(UTC)
-    need = [q for q in range(1, 5) if quarter_bounds(y, q, now)[0] < now]
+    need = [q for q in range(1, 12 // PART_MONTHS + 1) if quarter_bounds(y, q, now)[0] < now]
     files = [Path(parts_dir) / f"outages_{zone}_{y}_q{q}.csv.gz" for q in need]
     missing = [str(q) for q, f in zip(need, files) if not f.exists()]
     if missing:
@@ -462,6 +466,8 @@ def main(argv):
                 mm = float(argv[argv.index("--max-min") + 1]) if "--max-min" in argv else 330
                 y1 = int(argv[argv.index("--to-year") + 1]) if "--to-year" in argv else datetime.now(UTC).year
                 part = int(argv[argv.index("--part") + 1]) if "--part" in argv else None
+                global PART_MONTHS
+                PART_MONTHS = int(argv[argv.index("--part-months") + 1]) if "--part-months" in argv else 3
                 pdir = argv[argv.index("--parts-dir") + 1] if "--parts-dir" in argv else "parts"
                 for z in zones or ["DE_LU", "IT_NORTH"]:
                     if "--merge-parts" in argv:
