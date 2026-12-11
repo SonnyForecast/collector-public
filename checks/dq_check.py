@@ -446,6 +446,14 @@ def write_outputs(out, now, items, notes, info, state, log):
     status = {"generated_utc": iso(now),
               "series": {s: {"status": "blocked" if s in blocked else "ok", **v} for s, v in sorted(info.items())}}
     (out / "dq_status.json").write_text(json.dumps(status, indent=1) + "\n", encoding="utf-8")
+    # e-mail (red run) only once per flag: a flag already reported in an earlier run stays in the report but turns
+    # the run red no more (user, 11 Dec 2026: repeated failure e-mails for flags waiting on the user)
+    new_flags = []
+    for it in flagged:
+        st = state.get(it["id"])
+        if st is not None and not st.get("flag_notified"):
+            st["flag_notified"] = iso(now)
+            new_flags.append(it)
     (out / "dq_state.json").write_text(json.dumps(state, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     fl = out / "dq_fixlog.csv"
     new = not fl.exists()
@@ -454,7 +462,7 @@ def write_outputs(out, now, items, notes, info, state, log):
         if new:
             w.writerow(FIXLOG_COLS)
         w.writerows(log)
-    return flagged
+    return flagged, new_flags
 
 
 def main(argv):
@@ -466,7 +474,7 @@ def main(argv):
     items, notes, info = scan(now)
     todo, log = plan(items, state, now, info)
     log += run_fixes(todo, items, state, now, "--fix" in argv)
-    flagged = write_outputs(out, now, items, notes, info, state, log)
+    flagged, new_flags = write_outputs(out, now, items, notes, info, state, log)
     # public log: names, kinds, counts, timestamps only
     for it in sorted(items.values(), key=lambda x: x["id"]):
         tag = "FLAG   " if it["status"] == "flagged" else "FIXING "
@@ -474,8 +482,10 @@ def main(argv):
               f"attempts {it['attempts']})")
     for r in log:
         print(f"LOG     {r[2]:8s} {r[1]}  {r[3]} {r[7]}")
-    print(f"{len(flagged)} flagged, {len(items) - len(flagged)} being fixed, {len(notes)} notes")
-    return 1 if flagged else 0
+    print(f"{len(flagged)} flagged ({len(new_flags)} new), {len(items) - len(flagged)} being fixed, {len(notes)} notes")
+    if flagged and not new_flags:
+        print("::warning::flags already reported, still waiting for review: see quality/dq_report.json")
+    return 1 if new_flags else 0
 
 
 if __name__ == "__main__":
