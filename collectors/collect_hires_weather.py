@@ -89,13 +89,14 @@ def _arr_dwd(init):
     return [("icon_d2", step, ok, t)]
 
 
-def _arr_stac(init):
+def _arr_stac(init, src="icon_ch2"):
     """MeteoSwiss ICON-CH2 control T_2M items of this run: complete when the item for the needed horizon exists;
     time = latest 'created' among items up to that horizon."""
-    if init.hour % 6:
+    every, cap = (6, 999) if src == "icon_ch2" else (3, 33)              # icon_ch1: 3-hourly, horizon 33 h
+    if init.hour % every:
         return []
-    step = _end_step(init)
-    feats, body = [], {"collections": ["ch.meteoschweiz.ogd-forecasting-icon-ch2"],
+    step = min(_end_step(init), cap)
+    feats, body = [], {"collections": [f"ch.meteoschweiz.ogd-forecasting-{src.replace('_', '-')}"],
                        "forecast:reference_datetime": f"{init:%Y-%m-%dT%H}:00:00Z", "forecast:variable": "T_2M",
                        "forecast:perturbed": False, "limit": 100}
     url = "https://data.geo.admin.ch/api/stac/v1/search"
@@ -103,7 +104,7 @@ def _arr_stac(init):
         for _ in range(5):
             r = requests.post(url, json=body, headers=UA, timeout=60)
             if not r.ok:
-                return [("icon_ch2", step, -1, None)]
+                return [(src, step, -1, None)]
             j = r.json()
             feats += j.get("features", [])
             nxt = [ln for ln in j.get("links", []) if ln.get("rel") == "next"]
@@ -111,13 +112,17 @@ def _arr_stac(init):
                 break
             url, body = nxt[0]["href"], nxt[0].get("body", body)
     except (requests.RequestException, ValueError):
-        return [("icon_ch2", step, -1, None)]
+        return [(src, step, -1, None)]
     hz = {pd.Timedelta(f["properties"]["forecast:horizon"].replace("P", "").replace("DT", "D ").replace("H", "h")
                        .replace("M", "m").replace("S", "s")) / pd.Timedelta(hours=1): f for f in feats}
     need = [h for h in hz if h <= step]
     if step not in hz:
-        return [("icon_ch2", step, 0, None)]
-    return [("icon_ch2", step, 1, max(pd.Timestamp(hz[h]["properties"]["created"]) for h in need))]
+        return [(src, step, 0, None)]
+    return [(src, step, 1, max(pd.Timestamp(hz[h]["properties"]["created"]) for h in need))]
+
+
+def _arr_stac_ch1(init):
+    return _arr_stac(init, "icon_ch1")
 
 
 def _arr_arome(init):
@@ -159,7 +164,7 @@ def arrival():
     rows = []
     for k in range(1, 10):                                   # runs of the last ~27 h
         init = t0 - pd.Timedelta(hours=3 * k)
-        for fn in (_arr_dwd, _arr_stac, _arr_arome, _arr_ecmwf):
+        for fn in (_arr_dwd, _arr_stac, _arr_stac_ch1, _arr_arome, _arr_ecmwf):
             for src, step, ok, t in fn(init):
                 rows.append(dict(check_utc=NOW.strftime("%Y-%m-%d %H:%M:%S"), source=src,
                                  init_utc=init.strftime("%Y-%m-%d %H:%M"), step_h=step, available=ok,
@@ -498,7 +503,22 @@ def _hz_hours(h):
     return int(d) * 24 + int(rest.split("H")[0])
 
 
-def ch2_official():
+ICON_CH = {   # MeteoSwiss OGD, control run; ch1 (12 Dec 2026): 1 km, runs every 3 h, leads 0-33 h, CH1+CH2 splice test
+    "ch2": dict(coll=CH2_COLL, const="horizontal_constants_icon-ch2-eps.grib2", hours=(0, 6), every=6, max_lead=120,
+                vars=CH2_VARS, opt=[], out="history_icon_ch2"),
+    "ch1": dict(coll="ch.meteoschweiz.ogd-forecasting-icon-ch1", const="horizontal_constants_icon-ch1-eps.grib2",
+                hours=(0, 3, 6), every=3, max_lead=33, vars=CH2_VARS, opt=["CLCL", "H_SNOW"], out="history_icon_ch1"),
+}
+OPT_COLS = {"CLCL": "low_cloud_pct", "H_SNOW": "snow_depth_m"}
+
+
+def ch1_official():
+    """ICON-CH1-EPS control run (CC BY 4.0), 00/03/06 UTC runs (the ones before the 09:00-10:55 cut-offs), leads 0-33 h,
+    -> data/weather_fc/history_icon_ch1/<point>/<yyyy-mm>.csv.gz: the ICON-CH2 columns + low_cloud_pct, snow_depth_m."""
+    return ch2_official("ch1")
+
+
+def ch2_official(model: str = "ch2"):
     """MeteoSwiss ICON-CH2-EPS control run (CC BY 4.0, "Source: MeteoSwiss"), 00 and 06 UTC runs of the last 24 h
     (MeteoSwiss keeps each run 24 h), leads 0 to the end of D+1 local, nearest native-grid cell at the points inside
     the domain (< 10 km from a cell centre) -> data/weather_fc/history_icon_ch2/<point>/<yyyy-mm>.csv.gz
@@ -508,11 +528,13 @@ def ch2_official():
     from concurrent.futures import ThreadPoolExecutor
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import collect_fresh_runs as F
-    out_dir = WX / "history_icon_ch2"
+    c = ICON_CH[model]
+    COLL, VARS, OPT = c["coll"], c["vars"], c["opt"]
+    out_dir = WX / c["out"]
     pts = pd.read_csv(WX / "points.csv")
     sess = requests.Session()
-    coll = sess.get(f"https://data.geo.admin.ch/api/stac/v1/collections/{CH2_COLL}", headers=UA, timeout=60).json()
-    href = coll["assets"]["horizontal_constants_icon-ch2-eps.grib2"]["href"]
+    coll = sess.get(f"https://data.geo.admin.ch/api/stac/v1/collections/{COLL}", headers=UA, timeout=60).json()
+    href = coll["assets"][c["const"]]["href"]
     raw = sess.get(href, headers=UA, timeout=300).content
     import eccodes
     import tempfile
@@ -536,24 +558,24 @@ def ch2_official():
                     lon = eccodes.codes_get_values(h)
                 eccodes.codes_release(h)
     if lat is None or lon is None:
-        print(f"icon_ch2: cell centres not found in the constants file (fields {sorted(set(names))[:20]})")
+        print(f"icon_{model}: cell centres not found in the constants file (fields {sorted(set(names))[:20]})")
         return 1
     cells, _ = F._nearest_cells(lat, lon, pts)
     inside = F._nearest_cells.dist < 10
-    print(f"icon_ch2: {int(inside.sum())} of {len(pts)} points inside the domain", flush=True)
+    print(f"icon_{model}: {int(inside.sum())} of {len(pts)} points inside the domain", flush=True)
     rc, t0 = 0, time.time()
-    last = pd.Timestamp(NOW).floor("6h")
-    for init in sorted(last - pd.Timedelta(hours=6 * k) for k in range(5)):
-        if init.hour not in (0, 6) or (NOW - init.to_pydatetime()) > timedelta(hours=23):
+    last = pd.Timestamp(NOW).floor(f"{c['every']}h")
+    for init in sorted(last - pd.Timedelta(hours=c["every"] * k) for k in range(24 // c["every"] + 1)):
+        if init.hour not in c["hours"] or (NOW - init.to_pydatetime()) > timedelta(hours=23):
             continue
         key = init.strftime("%Y-%m-%d %H:%M")
         f0 = out_dir / pts.point[inside].iloc[0] / f"{init:%Y-%m}.csv.gz"
         if f0.exists() and key in set(pd.read_csv(f0, usecols=["init_utc"]).init_utc):
             print(f"{key}: stored"); continue
-        leads = range(0, _end_step(init) + 1)
+        leads = range(0, min(_end_step(init), c["max_lead"]) + 1)
         urls, other = {}, {}
-        for v in CH2_VARS:
-            body = {"collections": [CH2_COLL], "forecast:reference_datetime": f"{init:%Y-%m-%dT%H}:00:00Z",
+        for v in VARS + OPT:
+            body = {"collections": [COLL], "forecast:reference_datetime": f"{init:%Y-%m-%dT%H}:00:00Z",
                     "forecast:variable": v, "forecast:perturbed": False, "limit": 100}
             url = "https://data.geo.admin.ch/api/stac/v1/search"
             for _ in range(5):
@@ -562,7 +584,7 @@ def ch2_official():
                     break
                 j = r.json()
                 for ft in j.get("features", []):
-                    if ft.get("collection", CH2_COLL) != CH2_COLL:      # 06 UTC searches also returned ICON-CH1 items
+                    if ft.get("collection", COLL) != COLL:      # CH2 06 UTC searches also returned ICON-CH1 items
                         other[ft["collection"]] = other.get(ft["collection"], 0) + 1
                         continue
                     n = _hz_hours(ft["properties"]["forecast:horizon"])
@@ -574,8 +596,10 @@ def ch2_official():
                 url, body = nxt[0]["href"], nxt[0].get("body", body)
         if other:
             print(f"{key}: ignored items of other collections {other}", flush=True)
-        need = [(v, n) for v in CH2_VARS for n in leads]
+        need = [(v, n) for v in VARS for n in leads]
         miss = [k for k in need if k not in urls]
+        opt = [v for v in OPT if all((v, n) in urls for n in leads)]           # optional fields: all leads or none
+        need += [(v, n) for v in opt for n in leads]
         if miss:
             print(f"{key}: {len(miss)} of {len(need)} fields not published yet, skipped", flush=True); continue
 
@@ -614,12 +638,13 @@ def ch2_official():
                 rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
                              vals[("T_2M", n)][k] - 273.15,
                              float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
-                             None if ghi is None else float(ghi[k]), vals[("CLCT", n)][k]))
+                             None if ghi is None else float(ghi[k]), vals[("CLCT", n)][k],
+                             *[vals[(v, n)][k] if v in opt else None for v in OPT]))
         d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
-                                        "cloud_pct"])
+                                        "cloud_pct"] + [OPT_COLS[v] for v in OPT])
         for p, g in d.groupby("point"):
             F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
-        print(f"{key}: {len(need)} files, {d.point.nunique()} points written ({time.time() - t0:.0f} s)", flush=True)
+        print(f"{model} {key}: {len(need)} files ({len(opt)} of {len(OPT)} optional fields), {d.point.nunique()} points written ({time.time() - t0:.0f} s)", flush=True)
     return rc
 
 
@@ -712,5 +737,5 @@ def arome_official():
 
 if __name__ == "__main__":
     r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens, "om_prev": om_prev,
-         "ch2_official": ch2_official}[sys.argv[1]]()
+         "ch2_official": ch2_official, "ch1_official": ch1_official}[sys.argv[1]]()
     sys.exit(r or 0)
