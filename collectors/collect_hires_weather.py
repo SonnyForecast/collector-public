@@ -264,6 +264,73 @@ def om_history():
     print(f"done: {calls} calls, {time.time() - t0:.0f} s")
 
 
+# ------------------------------------------------------------------ Open-Meteo Previous Runs archive (RESEARCH ONLY)
+OM_PREV = "https://previous-runs-api.open-meteo.com/v1/forecast"
+PREV_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "shortwave_radiation": "ghi_wm2",
+             "cloud_cover": "cloud_pct"}
+
+
+def om_prev():
+    """Open-Meteo Previous Runs archive (free tier = RESEARCH ONLY, non-commercial) for models whose single-runs
+    archive is short: per point and valid hour the value of the run ~1 day and ~2 days earlier (Open-Meteo
+    previous_day1 / previous_day2: newest run with init <= valid - 24 h / - 48 h). ICON-CH2 from 29 Jul 2025.
+    -> data/weather_fc/history_om_prev/<model>/<point>.csv.gz (valid_utc, <var>_d1, <var>_d2; GHI = mean of the
+    hour ending at valid_utc). One call per point and ~2 months (counted as several calls by Open-Meteo)."""
+    models = (_arg("--models") or "icon_ch2").split(",")
+    start = pd.Timestamp(_arg("--start", "2025-07-29"))
+    end = pd.Timestamp(NOW).tz_localize(None).floor("D") - pd.Timedelta(days=2)
+    pts = pd.read_csv(WX / "points.csv")
+    sess, calls, t0 = requests.Session(), 0, time.time()
+    hourly = ",".join(f"{v}_previous_day{n}" for v in PREV_VARS for n in (1, 2))
+    for m in models:
+        om_id = RUNS[m][0]
+        outside = _empty(m)
+        stored = 0
+        for p in pts.itertuples():
+            if p.point in outside:
+                continue
+            f = WX / "history_om_prev" / m / f"{p.point}.csv.gz"
+            old = pd.read_csv(f) if f.exists() else None
+            s0 = start if old is None else max(start, pd.Timestamp(old.valid_utc.max()).floor("D"))
+            parts = []
+            for a in pd.date_range(s0, end, freq="60D"):
+                b = min(a + pd.Timedelta(days=59), end)
+                for k in range(4):
+                    try:
+                        r = sess.get(OM_PREV, params=dict(latitude=p.lat, longitude=p.lon, hourly=hourly, models=om_id,
+                                                          start_date=f"{a:%Y-%m-%d}", end_date=f"{b:%Y-%m-%d}",
+                                                          timezone="GMT", wind_speed_unit="ms"), headers=UA, timeout=120)
+                        calls += 1
+                        if r.status_code == 429:
+                            time.sleep(65 * (k + 1)); continue
+                        break
+                    except requests.RequestException:
+                        time.sleep(10)
+                if not r.ok:
+                    print(f"  {p.point}: status {r.status_code}", flush=True); continue
+                h = pd.DataFrame(r.json().get("hourly", {}))
+                if h.empty:
+                    continue
+                ren = {f"{v}_previous_day{n}": f"{c}_d{n}" for v, c in PREV_VARS.items() for n in (1, 2)}
+                h = h.rename(columns=ren).rename(columns={"time": "valid_utc"})
+                parts.append(h)
+                time.sleep(0.5)
+            if not parts:
+                continue
+            d = pd.concat(parts)
+            if d.drop(columns="valid_utc").notna().sum().sum() == 0:      # outside the model domain
+                continue
+            d["valid_utc"] = pd.to_datetime(d.valid_utc).dt.strftime("%Y-%m-%d %H:%M")
+            if old is not None:
+                d = pd.concat([old, d])
+            d = d.drop_duplicates("valid_utc", keep="last").sort_values("valid_utc")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            d.to_csv(f, index=False)
+            stored += 1
+        print(f"{m}: previous-runs history stored for {stored} points ({calls} calls, {time.time() - t0:.0f} s)",
+              flush=True)
+
+
 # ------------------------------------------------------------------ AIFS from ECMWF open data (licence-clean)
 AIFS_STEPS = range(18, 55, 6)
 AIFS_PARAMS = ("2t", "100u", "100v", "ssrd", "tcc")
@@ -644,6 +711,6 @@ def arome_official():
 
 
 if __name__ == "__main__":
-    r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens,
+    r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens, "om_prev": om_prev,
          "ch2_official": ch2_official}[sys.argv[1]]()
     sys.exit(r or 0)
