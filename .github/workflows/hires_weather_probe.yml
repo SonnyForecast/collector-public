@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "dwd | stac | arome | aifs | om_runs | all | detail"
+        description: "dwd | stac | arome | aifs | om_runs | all | detail | ch1"
         default: all
 permissions:
   contents: read

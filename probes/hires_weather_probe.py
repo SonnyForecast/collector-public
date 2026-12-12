@@ -227,3 +227,50 @@ def detail():
 
 if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "detail":
     detail()
+
+
+def ch1():
+    """ICON-CH1-EPS sizes (12 Dec 2026): items per run (control / perturbed), horizon, bytes per field, grid size.
+    Prints counts and sizes only."""
+    import eccodes
+    S = requests.Session()
+    coll = "ch.meteoschweiz.ogd-forecasting-icon-ch1"
+    url = "https://data.geo.admin.ch/api/stac/v1/search"
+    now = datetime.now(timezone.utc)
+    for back in (6, 9):
+        init = (now - timedelta(hours=back)).replace(minute=0, second=0, microsecond=0)
+        init = init.replace(hour=init.hour // 3 * 3)
+        ref = init.strftime("%Y-%m-%dT%H:00:00Z")
+        for pert in (False, True):
+            body = {"collections": [coll], "forecast:reference_datetime": ref, "forecast:variable": "T_2M",
+                    "forecast:perturbed": pert, "limit": 100}
+            hz, sizes, cols, u, b = [], [], set(), url, body
+            for _ in range(10):
+                r = S.post(u, json=b, timeout=60)
+                if not r.ok:
+                    print(ref, pert, "search status", r.status_code); break
+                j = r.json()
+                for ft in j.get("features", []):
+                    cols.add(ft.get("collection"))
+                    hz.append(ft["properties"].get("forecast:horizon"))
+                    a = list(ft["assets"].values())[0]
+                    sizes.append((a.get("file:size"), a["href"]))
+                nx = [ln for ln in j.get("links", []) if ln.get("rel") == "next"]
+                if not nx:
+                    break
+                u, b = nx[0]["href"], nx[0].get("body", b)
+            print(f"{ref} perturbed={pert}: {len(hz)} items, collections {sorted(c for c in cols if c)}, "
+                  f"horizons {sorted(hz)[:1]}..{sorted(hz)[-1:]}")
+            if sizes:
+                href = sizes[len(sizes) // 2][1]
+                raw = S.get(href, timeout=120).content
+                h = eccodes.codes_new_from_message(raw[:])
+                n = eccodes.codes_get_size(h, "values")
+                nmsg = raw.count(b"GRIB")
+                print(f"  one item: {len(raw) / 1e6:.2f} MB, {nmsg} GRIB messages, {n} values per message, "
+                      f"listed size {sizes[len(sizes) // 2][0]}")
+                eccodes.codes_release(h)
+
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "ch1":
+    ch1()
