@@ -484,7 +484,7 @@ def ch2_official():
         if f0.exists() and key in set(pd.read_csv(f0, usecols=["init_utc"]).init_utc):
             print(f"{key}: stored"); continue
         leads = range(0, _end_step(init) + 1)
-        urls = {}
+        urls, other = {}, {}
         for v in CH2_VARS:
             body = {"collections": [CH2_COLL], "forecast:reference_datetime": f"{init:%Y-%m-%dT%H}:00:00Z",
                     "forecast:variable": v, "forecast:perturbed": False, "limit": 100}
@@ -495,6 +495,9 @@ def ch2_official():
                     break
                 j = r.json()
                 for ft in j.get("features", []):
+                    if ft.get("collection", CH2_COLL) != CH2_COLL:      # 06 UTC searches also returned ICON-CH1 items
+                        other[ft["collection"]] = other.get(ft["collection"], 0) + 1
+                        continue
                     n = _hz_hours(ft["properties"]["forecast:horizon"])
                     if n in leads:
                         urls[(v, n)] = list(ft["assets"].values())[0]["href"]
@@ -502,6 +505,8 @@ def ch2_official():
                 if not nxt:
                     break
                 url, body = nxt[0]["href"], nxt[0].get("body", body)
+        if other:
+            print(f"{key}: ignored items of other collections {other}", flush=True)
         need = [(v, n) for v in CH2_VARS for n in leads]
         miss = [k for k in need if k not in urls]
         if miss:
@@ -526,10 +531,11 @@ def ch2_official():
             for k, b in got.items():
                 v, g = F._grib_values(b)
                 if g["gridType"] != "unstructured_grid" or len(v) != len(lat):
-                    raise ValueError(f"{k}: grid {g['gridType']} / {len(v)} values")
+                    raise ValueError(f"{k}: grid {g['gridType']} / {len(v)} values, item "
+                                     f"{urls[k].split('?')[0].rsplit('/', 2)[-2]}")
                 vals[k] = v[cells]
         except Exception as e:
-            print(f"{key}: decode failed ({type(e).__name__}: {str(e)[:80]})", flush=True); rc = 1; continue
+            print(f"{key}: decode failed ({type(e).__name__}: {str(e)[:200]})", flush=True); rc = 1; continue
         rows = []
         for n in leads:
             ghi = None if n == 0 else np.clip(n * (vals[("ASWDIR_S", n)] + vals[("ASWDIFD_S", n)])
