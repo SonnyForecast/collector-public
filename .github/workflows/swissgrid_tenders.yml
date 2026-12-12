@@ -1,0 +1,79 @@
+name: CH ancillary-service auction results (Swissgrid FCR / aFRR / mFRR)
+# Added 12 Dec 2026 (thread "Build CH balancing and fundamentals forecasts"): Swissgrid's auction results file has the CH
+# FCR and aFRR capacity prices right after each auction (FCR ~07:30 UTC on D-1), while ENTSO-E has them ~2 days (FCR)
+# and ~1 day (aFRR) later; the 7-day FCR / aFRR forecasts need them at the 07:30 / 14:00 Zurich issue times.
+# collectors/collect_swissgrid_tenders.py -> data/swissgrid/tenders/as_results_<Y>.csv.gz (one row per auction and
+# block, ~0.3 MB/year) + first_seen.csv. Runs 05:41 and 12:41 UTC. Manual dispatch: history = 1 also reads the archive
+# (2015 ->). A pull request that changes the collector runs it once on real data in dry-run mode (nothing written).
+# Public repository: logs show counts and dates only.
+on:
+  schedule:
+    - cron: "41 5 * * *"
+    - cron: "41 12 * * *"
+  workflow_dispatch:
+    inputs:
+      history: {description: "1 = also the archive file (2015 ->)", required: false, default: "0"}
+  pull_request:
+    paths:
+      - collectors/collect_swissgrid_tenders.py
+      - .github/workflows/swissgrid_tenders.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swissgrid-tenders-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Swissgrid auction results (current year + archive), dry run
+        run: python collectors/collect_swissgrid_tenders.py --dry-run --history
+  collect:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          H=""; [ "${{ github.event.inputs.history }}" = "1" ] && H="--history"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_swissgrid_tenders.py $H || rc=1
+          git add data/swissgrid/tenders 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "swissgrid tenders $(date -u +%Y-%m-%d) (collector-public)"
+          du -sh data/swissgrid/tenders 2>/dev/null || true
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed swissgrid tenders"; exit $rc; fi
+            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off
+          done
+          echo "::error::could not push"; exit 1
