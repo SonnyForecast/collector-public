@@ -12,7 +12,12 @@ The World Bank file URL carries a hash that changes monthly, so it is read from 
      ICE Dutch TTF natural gas (TTF=F, EUR/MWh) and ICE Rotterdam coal API2 (MTF=F, USD/t)
      -> data/fuels/futures_daily.csv (trade_date, symbol, open, high, low, close, volume). Rows already stored are kept
      as they are (only new trade dates are added), so backtests stay reproducible. Personal, non-commercial use
-     (Yahoo terms); the close of trade date t is known the evening of t."""
+     (Yahoo terms); the close of trade date t is known the evening of t.
+
+  Hourly front-month TTF bars (added 13 Dec 2026, "mood signals" test: morning gas move from the previous settlement to
+  09:00 / 10:00 Zurich), Yahoo Finance chart API interval 1h; Yahoo keeps the last ~730 days only, so every run adds
+  the finished bars it has not stored yet -> data/fuels/futures_hourly.csv (ts_utc = bar start, symbol, open, high,
+  low, close, volume). A bar is stored only once it has ended; stored rows are never rewritten. Same Yahoo terms."""
 import re
 import sys
 from datetime import date
@@ -123,10 +128,59 @@ def futures_daily():
         w = csv.DictWriter(h, fieldnames=fields); w.writeheader(); w.writerows(rows)
 
 
+HOURLY_SYMBOLS = ("TTF=F",)
+
+
+def futures_hourly():
+    import csv
+    import datetime as dt
+    import time
+    f = OUT / "futures_hourly.csv"
+    fields = ["ts_utc", "symbol", "open", "high", "low", "close", "volume"]
+    have = {}
+    if f.exists():
+        for r in csv.DictReader(f.open(encoding="utf-8")):
+            have[(r["ts_utc"], r["symbol"])] = r
+    now = time.time()
+    for sym in HOURLY_SYMBOLS:
+        added = 0
+        # Yahoo refuses 1h requests reaching back more than 730 days: ask in 60-day windows from 725 days ago
+        start = now - 725 * 86400
+        while start < now:
+            end = min(start + 60 * 86400, now)
+            r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}",
+                             params={"period1": int(start), "period2": int(end), "interval": "1h"},
+                             headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
+            start = end
+            if r.status_code != 200:
+                print("futures hourly", sym, "status", r.status_code); continue
+            res = (r.json().get("chart", {}).get("result") or [None])[0]
+            if not res or not res.get("timestamp"):
+                continue
+            q = res["indicators"]["quote"][0]
+            for i, t in enumerate(res["timestamp"]):
+                if t + 3600 > now:
+                    continue           # bar not finished yet
+                ts = dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                c = (q.get("close") or [None] * len(res["timestamp"]))[i]
+                if c is None or (ts, sym) in have:
+                    continue
+                have[(ts, sym)] = {"ts_utc": ts, "symbol": sym, "volume": q.get("volume", [None])[i] or "",
+                                   **{k: round(q[k][i], 4) if q.get(k) and q[k][i] is not None else ""
+                                      for k in ("open", "high", "low", "close")}}
+                added += 1
+        stored = sorted(k[0] for k in have if k[1] == sym)
+        print(f"futures hourly {sym}: +{added} rows, {len(stored)} stored",
+              f"{stored[0]} .. {stored[-1]}" if stored else "")
+    rows = sorted(have.values(), key=lambda r: (r["symbol"], r["ts_utc"]))
+    with f.open("w", encoding="utf-8", newline="") as h:
+        w = csv.DictWriter(h, fieldnames=fields); w.writeheader(); w.writerows(rows)
+
+
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
     ok = True
-    for f in (worldbank, eua, eurusd, futures_daily):
+    for f in (worldbank, eua, eurusd, futures_daily, futures_hourly):
         try:
             f()
         except Exception as e:  # keep the other source even if one fails
