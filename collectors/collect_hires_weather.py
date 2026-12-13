@@ -290,10 +290,11 @@ def om_prev():
     for m in models:
         om_id = RUNS[m][0]
         outside = _empty(m)
-        stored = 0
+        stored, new_out = 0, set()
         for p in pts.itertuples():
             if p.point in outside:
                 continue
+            codes = []
             f = WX / "history_om_prev" / m / f"{p.point}.csv.gz"
             old = pd.read_csv(f) if f.exists() else None
             s0 = start if old is None else max(start, pd.Timestamp(old.valid_utc.max()).floor("D"))
@@ -311,6 +312,9 @@ def om_prev():
                         break
                     except requests.RequestException:
                         time.sleep(10)
+                codes.append(r.status_code)
+                if r.status_code == 400 and len(codes) == 1:       # outside the model domain: one try is enough
+                    break
                 if not r.ok:
                     print(f"  {p.point}: status {r.status_code}", flush=True); continue
                 h = pd.DataFrame(r.json().get("hourly", {}))
@@ -320,10 +324,13 @@ def om_prev():
                 h = h.rename(columns=ren).rename(columns={"time": "valid_utc"})
                 parts.append(h)
                 time.sleep(0.5)
+            if codes == [400]:
+                new_out.add(p.point)
             if not parts:
                 continue
             d = pd.concat(parts)
             if d.drop(columns="valid_utc").notna().sum().sum() == 0:      # outside the model domain
+                new_out.add(p.point)
                 continue
             d["valid_utc"] = pd.to_datetime(d.valid_utc).dt.strftime("%Y-%m-%d %H:%M")
             if old is not None:
@@ -332,6 +339,11 @@ def om_prev():
             f.parent.mkdir(parents=True, exist_ok=True)
             d.to_csv(f, index=False)
             stored += 1
+        if new_out:      # the single-runs archive answers these points with 400 too: om_history skips them from now on
+            f = WX / "history_om_runs" / m / "_outside_domain.csv"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            pd.DataFrame({"point": sorted(outside | new_out)}).to_csv(f, index=False)
+            print(f"{m}: {len(new_out)} points outside the domain recorded", flush=True)
         print(f"{m}: previous-runs history stored for {stored} points ({calls} calls, {time.time() - t0:.0f} s)",
               flush=True)
 

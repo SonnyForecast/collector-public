@@ -97,8 +97,9 @@ jobs:
           if [ "$MODE" = "official" ] || [ "$MODE" = "aifs_ens" ] || [ "$MODE" = "both" ]; then
             python $C aifs_ens --max-minutes "${AENS_MIN:-60}" || rc=1
           fi
-          if [ "$MODE" = "om_history" ] || [ "$MODE" = "both" ]; then python $C om_history --max-calls "$MAX_CALLS" || rc=1; fi
+          # om_prev first: it is cheap (~20 calls) and records the points outside each domain, which om_history skips
           if [ "$MODE" = "om_prev" ] || [ "$MODE" = "om_history" ]; then python $C om_prev || rc=1; fi
+          if [ "$MODE" = "om_history" ] || [ "$MODE" = "both" ]; then python $C om_history --max-calls "$MAX_CALLS" || rc=1; fi
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "High-resolution weather runs $(date -u +%Y-%m-%d) (collector-public)"
