@@ -1,0 +1,53 @@
+name: EEX day futures morning snapshots (CH DE FR AT IT)
+# Pre-auction snapshots of the day contracts (D..D+4) at ~08:50, 09:50, 10:45 Zurich -> HPFC-data
+# data/eex/day_futures_morning.csv, appended as fetched (fetched_utc + first_seen_utc), never overwritten, for
+# point-in-time tests of a D-1 morning day-future price as a CH run input (OTC day-ahead thread, 13 Dec 2026).
+# Cron times in UTC cover winter and summer; the script labels each fetch with the nearest Zurich slot and keeps the
+# real fetch time, so a late cron only shows up as a later fetched_utc. Personal, non-commercial research use.
+on:
+  schedule:
+    - cron: "40 6,7,8 * * 1-5"   # winter 07:40/08:40/09:40 Zurich, summer 08:40/09:40/10:40
+    - cron: "35 9 * * 1-5"       # winter 10:35 Zurich (10:45 slot)
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: eex_day_morning
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python $GITHUB_WORKSPACE/collectors/collect_eex_day.py --morning
+          git add data/eex/day_futures_morning.csv 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
+          git commit -q -m "eex day futures morning $(date -u +%Y-%m-%dT%H:%M) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo pushed; exit 0; fi
+            sleep $((20 * i + RANDOM % 30))
+          done
+          echo "::error::could not push"; exit 1

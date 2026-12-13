@@ -6,14 +6,22 @@ Saturday; for crash-depth tests on solar-surplus weekends). One row per (area, p
 trade date). Why (25 Nov 2026): the CH day contract for D settled on the evening of D−2 is known at the 07:00 issue on
 D−1 and carried the level the members missed on 26 Nov (settled 288, actual 280, ensemble 258); 37-day test in
 spot-ensemble CH/results/day_futures_20261125. Personal, non-commercial research use (EEX Market Data Hub).
-    python collect_eex_day.py [--days 12]     (first run / after a gap: --days 46)"""
+    python collect_eex_day.py [--days 12]     (first run / after a gap: --days 46)
+    python collect_eex_day.py --morning [--check]
+--morning (13 Dec 2026, OTC day-ahead thread): pre-auction snapshots of the day contracts delivering in the next
+4 days, at ~08:50 / 09:50 / 10:45 Zurich, to see what had traded on D-1 morning (last price, time, volume) before
+each CH run. Appended as fetched, never overwritten -> data/eex/day_futures_morning.csv: fetched_utc, slot, contract
+keys, first_seen_utc (first fetch that returned this exact row) and the raw EEX row (non-null fields, JSON), so the
+field set does not need to be known in advance. --check writes nothing and logs only field names, counts and
+minutes since the last trade (public log). Personal, non-commercial research use."""
 import argparse
 import base64
 import csv
 import json
 import os
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 
 import requests
@@ -62,9 +70,13 @@ WE_FIELDS = FIELDS + ["maturity", "weekend_n"]
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--days", type=int, default=12); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--days", type=int, default=12)
+    ap.add_argument("--morning", action="store_true"); ap.add_argument("--check", action="store_true")
+    a = ap.parse_args()
     s = requests.Session(); s.headers.update(H)
     full = catalogue(s)
+    if a.morning:
+        return morning(s, full, a.check)
     for mtype, name in FILES.items():
         collect(s, full, mtype, Path(os.environ.get("DATA_ROOT", ".")) / "data" / "eex" / name, a.days)
 
@@ -121,6 +133,106 @@ def collect(s, full, mtype, out, days):
     with open(out, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=WE_FIELDS if mtype == "Weekend" else FIELDS); w.writeheader(); w.writerows(rows)
     print(f"{mtype} futures: {len(cat)} contracts listed, {n_fail} failed, {n_new} new rows, {len(rows)} in {out}")
+
+
+ZRH = ZoneInfo("Europe/Zurich")
+SLOTS = ((8, 50), (9, 50), (10, 45))       # Zurich; before the 09:00, 10:00 and 10:55 runs
+M_FIELDS = ["fetched_utc", "slot", "area", "product", "delivery", "short_code", "trade_date", "first_seen_utc", "raw"]
+TIME_KEYS = ("time", "Time", "timestamp", "Timestamp")
+
+
+def slot_of(now_utc):
+    """Nearest target slot in Zurich time, e.g. '0850'; 'off' when > 40 min from all (manual runs)."""
+    loc = now_utc.astimezone(ZRH)
+    best = min(SLOTS, key=lambda t: abs((loc.hour * 60 + loc.minute) - (t[0] * 60 + t[1])))
+    off = abs((loc.hour * 60 + loc.minute) - (best[0] * 60 + best[1]))
+    return f"{best[0]:02d}{best[1]:02d}" if off <= 40 else "off"
+
+
+def morning(s, full, check):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    today = now.astimezone(ZRH).date()
+    cat = [c for c in full if c.get("area") in AREAS and c.get("maturityType") == "Day" and c.get("product") in ("Base", "Peak")]
+    want = []
+    for c in cat:
+        try:
+            d = date.fromisoformat(deliv_of(c, "Day"))
+        except (KeyError, ValueError, TypeError):
+            continue
+        if today <= d <= today + timedelta(days=4):
+            want.append((c, d))
+    start = today - timedelta(days=5)
+    got, n_fail, fields_today, fields_prev, ages = [], 0, {}, {}, []
+    for c, d in want:
+        p = dict(shortCode=c["shortCode"], commodity="POWER", pricing="F", area=c["area"], product=c["product"],
+                 maturity=c["maturity"], startDate=str(start), endDate=str(today + timedelta(days=1)), maturityType="Day",
+                 isRolling="true")
+        for i in range(3):
+            try:
+                r = s.get(API, params=p, timeout=60)
+                if r.status_code == 200:
+                    j = r.json(); hx = j.get("header") or []
+                    for x in j.get("data") or []:
+                        raw = {h: val for h, val in zip(hx, x) if val is not None}
+                        td = str(raw.get("tradeDate", ""))[:10]
+                        bucket = fields_today if td == str(today) else fields_prev
+                        for k in raw:
+                            bucket[k] = bucket.get(k, 0) + 1
+                        if td == str(today):
+                            for k, val in raw.items():          # minutes since a time-like field (status only)
+                                if any(t in k for t in TIME_KEYS) and isinstance(val, str) and len(val) >= 16:
+                                    try:
+                                        tt = datetime.fromisoformat(val.replace("Z", "+00:00"))
+                                        tt = tt if tt.tzinfo else tt.replace(tzinfo=ZRH)
+                                        ages.append((k, round((now - tt).total_seconds() / 60)))
+                                    except ValueError:
+                                        pass
+                        got.append(dict(area=c["area"], product=c["product"], delivery=d.isoformat(),
+                                        short_code=c["shortCode"], trade_date=td,
+                                        raw=json.dumps(raw, sort_keys=True, separators=(",", ":"))))
+                    break
+                if r.status_code in (400, 404):
+                    break
+            except (requests.RequestException, ValueError):
+                pass
+            time.sleep(3 * (i + 1))
+        else:
+            n_fail += 1
+        time.sleep(0.3)
+    print(f"morning {now.isoformat()} slot {slot_of(now)}: {len(want)} day contracts D..D+4, {n_fail} failed, "
+          f"{len(got)} rows, {sum(1 for g in got if g['trade_date'] == str(today))} with today's trade date")
+    print("fields on today's rows (name: count):", dict(sorted(fields_today.items())))
+    print("fields on earlier rows (name: count):", dict(sorted(fields_prev.items())))
+    tr = [len(g["raw"]) for g in got if g["trade_date"] == str(today)]
+    if tr:
+        print(f"mean raw row size today: {sum(tr) / len(tr):.0f} bytes")
+    if ages:
+        print("minutes since time-like fields on today's rows (field: min/max):",
+              {k: (min(a for f, a in ages if f == k), max(a for f, a in ages if f == k)) for k in {f for f, _ in ages}})
+    if check:
+        return
+    if slot_of(now) == "off" and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        print("scheduled run outside the 08:50 / 09:50 / 10:45 Zurich slots (other season): nothing written")
+        return
+    out = Path(os.environ.get("DATA_ROOT", ".")) / "data" / "eex" / "day_futures_morning.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    seen = {}
+    if out.exists():
+        with open(out, newline="") as f:
+            for r in csv.DictReader(f):
+                k = (r["area"], r["product"], r["delivery"], r["trade_date"], r["raw"])
+                seen.setdefault(k, r["first_seen_utc"])
+    new = out.exists()
+    with open(out, "a", newline="") as f:             # append only: earlier snapshots are never rewritten
+        w = csv.DictWriter(f, fieldnames=M_FIELDS)
+        if not new:
+            w.writeheader()
+        for g in got:
+            if g["trade_date"] != str(today):          # settled days: already in day_futures.csv
+                continue
+            k = (g["area"], g["product"], g["delivery"], g["trade_date"], g["raw"])
+            w.writerow(dict(g, fetched_utc=now.isoformat(), slot=slot_of(now), first_seen_utc=seen.get(k, now.isoformat())))
+    print(f"appended {sum(1 for g in got if g['trade_date'] == str(today))} rows to {out.name}")
 
 
 def v(x):
