@@ -1,0 +1,60 @@
+name: Kaggle data upload (spot ensemble jobs, from HPFC-data)
+# Moved here 13 Dec 2026 (thread "Cut Modal and GitHub Actions costs"): HPFC-data's kaggle_data.yml ran weekly on private
+# Actions minutes, so the private Kaggle dataset sonnycrockett/spot-ensemble-hpfc-data lagged up to 7 days (13 Dec: it
+# ended on 7 Dec and a GPU job lost 1.5 h). Here it runs daily on free minutes. HPFC-data's kaggle_upload.py (private
+# code, checked out at run time) packs the model package + data folders read from the Hugging Face dataset.
+# Public log: sizes and status lines only. Secrets: HPFC_DATA_TOKEN, HF_TOKEN, KAGGLE_API_TOKEN.
+on:
+  schedule:
+    - cron: "47 6 * * *"     # after the morning collectors, before the Kaggle research jobs
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: kaggle-data
+  cancel-in-progress: false
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: LFS cache day
+        id: hfd
+        run: echo "d=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      - name: Restore the LFS cache
+        id: hfc
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.hflfs
+          key: hflfs-kaggle-${{ steps.hfd.outputs.d }}
+          restore-keys: hflfs-kaggle-
+      - name: Data backend (Hugging Face; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        id: hfs
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: bash data-repo/tools/hf_data.sh data-repo
+      - name: Save the LFS cache
+        if: steps.hfc.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.hflfs
+          key: hflfs-kaggle-${{ steps.hfd.outputs.d }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "kaggle>=2.2" six > /dev/null 2>&1 && echo "installed"
+      - name: Upload
+        working-directory: data-repo
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        run: |
+          set -o pipefail
+          python kaggle_upload.py 2>&1 | grep -E "^archive|successful|SKIPPED|rror|being created" | grep -v "%|" || true
+          test -f kaggle_dataset/hpfc-data.tar.gz
