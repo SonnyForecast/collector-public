@@ -57,8 +57,8 @@ jobs:
         run: |
           rc=0
           python kaggle_upload.py > upload.log 2>&1 || rc=$?
-          tr '\r' '\n' < upload.log | grep -iE "^archive|Upload successful|SKIPPED|being created|error|fail|forbidden|denied|conflict|not found|unauthor|too many|limit|quota|exceed|pending|processing|traceback|exception|[1-5][0-9][0-9] " | grep -v "%|" | cut -c1-160 || true
-          echo "upload exit code $rc"
+          tr '\r' '\n' < upload.log | grep -v "%|" | grep -v '^[[:space:]]*$' | sed -E 's#https?://[^ ]*#<url>#g' | cut -c1-160 || true
+          echo "upload.log lines: $(wc -l < upload.log); kaggle CLI $(python -m kaggle --version 2>&1 | head -1 | cut -c1-40); upload exit code $rc"
           rm -f upload.log
           test -f kaggle_dataset/hpfc-data.tar.gz
           exit $rc
