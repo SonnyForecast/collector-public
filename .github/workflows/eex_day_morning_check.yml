@@ -1,0 +1,19 @@
+name: EEX day futures morning check (one run)
+# One-off check (13-14 Dec 2026): does the public EEX hub show D-1 morning trading (last price / time / volume) for the
+# day contracts? Writes nothing; the public log shows field names, counts and minutes since the last trade only.
+on:
+  push:
+    branches: [claude/project-thread-8u6sml]
+    paths: [.github/workflows/eex_day_morning_check.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests
+      - run: python collectors/collect_eex_day.py --morning --check
