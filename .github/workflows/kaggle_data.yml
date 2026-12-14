@@ -57,7 +57,7 @@ jobs:
         run: |
           rc=0
           python kaggle_upload.py > upload.log 2>&1 || rc=$?
-          tr '\r' '\n' < upload.log | grep -v "%|" | grep -v '^[[:space:]]*$' | sed -E 's#https?://[^ ]*#<url>#g' | cut -c1-160 || true
+          tr '\r' '\n' < upload.log | grep -v "%|" | grep -v '^[[:space:]]*$' | sed -E 's#https?://[^ ]*#<url>#g' | cut -c1-160 | awk '!seen[$0]++' || true
           echo "upload.log lines: $(wc -l < upload.log); kaggle CLI $(python -m kaggle --version 2>&1 | head -1 | cut -c1-40); upload exit code $rc"
           rm -f upload.log
           test -f kaggle_dataset/hpfc-data.tar.gz
