@@ -28,7 +28,7 @@ def _scrub(msg):
 
 def fetch(token, params, tries=6):
     params = dict(params, securityToken=token)
-    last = ""
+    last, io_err = "", 0
     for i in range(tries):
         try:
             r = requests.get(API, params=params, timeout=180)
@@ -45,6 +45,11 @@ def fetch(token, params, tries=6):
             return None
         if r.status_code in (429, 500, 502, 503, 504, 527, 599):   # 527 = gateway interruptedConnection (Dec 2026)
             last = f"{r.status_code}"; time.sleep(15 * (i + 1)); continue
+        if r.status_code == 400 and b"I/O error on POST request" in r.content and io_err < 2:
+            # server-side fault reported as 400 "An unexpected error occurred: I/O error on POST request for
+            # http://usy-tp-dipubli..." (A31 offered capacity at night, 12-14 Dec 2026): the same request works later.
+            # At most 2 retries (30 s, 60 s) so callers that split the window and retry stay short.
+            io_err += 1; last = "400 I/O error"; time.sleep(30 * io_err); continue
         _raise(r)
     raise RuntimeError(f"ENTSO-E: gave up after {tries} tries ({last})")
 
