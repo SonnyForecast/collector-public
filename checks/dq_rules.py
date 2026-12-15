@@ -98,6 +98,8 @@ ACCEPTED = [
     ("outlier:entsoe/europe/load_CH.csv", "same as outlier:entsoe/load_CH.csv", "2026-12-04, user"),
     ("outlier:entsoe/europe/gen_BE.csv", "BE oil 216 / 229 MW on 7 Dec 2026 16-17 UTC (prior max 107), peakers on a "
      "cold evening; values kept", "2026-12-11, user"),
+    ("flat:entsoe/europe/gen_NO_2.csv", "NO_2 gas at 14.0 MW for 53 h to 14 Dec 2026 (its usual floor since late Nov, "
+     "max 18.5 MW); small plant, values kept", "2026-12-15, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
