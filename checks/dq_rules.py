@@ -100,6 +100,8 @@ ACCEPTED = [
      "cold evening; values kept", "2026-12-11, user"),
     ("flat:entsoe/europe/gen_NO_2.csv", "NO_2 gas at 14.0 MW for 53 h to 14 Dec 2026 (its usual floor since late Nov, "
      "max 18.5 MW); small plant, values kept", "2026-12-15, user"),
+    ("timezone:entsoe/load_CH.csv", "CH actual load noisy and ~1 h late vs Swissgrid from 2 Nov 2026 (same in the "
+     "europe/ copy, not DST); readers use the TSO forecast there until Swissgrid covers it", "2026-12-15, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
