@@ -70,6 +70,12 @@ WATCH = [
     ("data/ida/*/*_{Y}.csv.gz", ["ts_utc"]),
     ("data/hydro_ch/meteoswiss_*_daily.csv", ["date"]),
     ("data/rivers/glofas_discharge_daily.csv", ["date"]),
+    # CH balancing (thread "Collect Swissgrid aFRR tender data", 17 Dec 2026): capture time of every aFRR / mFRR
+    # capacity and energy price, volume and tender result = upper bound of when it was published (no look-ahead)
+    ("data/entsoe/balancing/*_{Y}.csv.gz", ["ts_utc"]),
+    ("data/swissgrid/balance/control_energy_{Y}.csv.gz", ["ts_utc"]),
+    ("data/swissgrid/balance/control_area_balance_{Y}.csv.gz", ["ts_utc"]),
+    ("data/swissgrid/tenders/as_results_*.csv.gz", ["auction", "direction", "block"]),   # also next year's file
 ]
 EXCLUDE = ["*unitgen_names_*", "*_snapped*"]
 
