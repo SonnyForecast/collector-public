@@ -65,9 +65,15 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # as-fetched vintages (collectors/vintage.py): every new / changed value gets its capture time, an upper bound of
+          # its publication time (aFRR capacity / energy prices, tender results: no look-ahead in backtests)
+          VT="python $GITHUB_WORKSPACE/collectors/vintage.py"
+          $VT stash --root . --stash $RUNNER_TEMP/vstash || echo "::warning::vintage stash failed"
           H=""; [ "${{ github.event.inputs.history }}" = "1" ] && H="--history"
           rc=0
           python $GITHUB_WORKSPACE/collectors/collect_swissgrid_tenders.py $H || rc=1
+          $VT capture --root . --stash $RUNNER_TEMP/vstash --tag swissgrid_tenders || echo "::warning::vintage capture failed"
+          [ -d data/vintage ] && git add data/vintage
           git add data/swissgrid/tenders 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "swissgrid tenders $(date -u +%Y-%m-%d) (collector-public)"
