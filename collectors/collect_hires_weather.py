@@ -801,7 +801,98 @@ def arome_official(model: str = "arome"):
 def mf_official():
     return arome_official(sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "arome")
 
+
+I2I_BASE = "https://meteohub.agenziaitaliameteo.it/nwp/ICON-2I_SURFACE_PRESSURE_LEVELS"
+I2I_VARS = ("T_2M", "U_10M", "V_10M", "ASWDIR_S", "ASWDIFD_S", "CLCT")
+
+
+def i2i_official():
+    """ItaliaMeteo-ARPAE ICON-2I (~2.2 km, Italy and surroundings) from MeteoHub open data (added 18 Dec 2026, PV
+    multi-weather test; licence: see the MeteoHub "Attribuzioni e licenze" page, to confirm before any product use).
+    00 UTC runs of the last --days days (MeteoHub keeps ~3 days, one GRIB file per variable and run), leads 0 to the
+    end of D+1 local, nearest grid point within 5 km of each point (others = outside the domain) ->
+    data/weather_fc/history_icon_2i/<point>/<yyyy-mm>.csv.gz (init_utc, lead_h, valid_utc, temp_c, wind10_ms,
+    ghi_wm2 = direct + diffuse, mean of the hour ending at valid_utc from the means since the run start, cloud_pct)."""
+    import tempfile
+    import eccodes
+    import numpy as np
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import collect_fresh_runs as F
+    out_dir = WX / "history_icon_2i"
+    pts = pd.read_csv(WX / "points.csv")
+    sess, rc, t0 = requests.Session(), 0, time.time()
+    today = pd.Timestamp(NOW).floor("D")
+    for init in [today - pd.Timedelta(days=k) for k in range(int(_arg("--days", "2")) - 1, -1, -1)]:
+        key = init.strftime("%Y-%m-%d %H:%M")
+        done = [f for f in out_dir.glob(f"*/{init:%Y-%m}.csv.gz")]
+        if done and key in set(pd.read_csv(done[0], usecols=["init_utc"]).init_utc):
+            print(f"icon_2i {key}: stored"); continue
+        end = _end_step(init)
+        run = init.strftime("%Y%m%d%H")
+        vals, near = {}, None
+        for var in I2I_VARS:
+            try:
+                r = sess.get(f"{I2I_BASE}/{run}/{var}/", headers=UA, timeout=60)
+                names = re.findall(r'href="([^"?/]+\.grib2?)"', r.text) if r.ok else []
+            except requests.RequestException:
+                names = []
+            if not names:
+                print(f"icon_2i {key}: {var} not served", flush=True); break
+            try:
+                r = sess.get(f"{I2I_BASE}/{run}/{var}/{names[0]}", headers=UA, timeout=900)
+            except requests.RequestException:
+                r = None
+            if r is None or not r.ok:
+                print(f"icon_2i {key}: {var} download failed", flush=True); break
+            with tempfile.NamedTemporaryFile(suffix=".grib") as tf:
+                tf.write(r.content); tf.flush()
+                with open(tf.name, "rb") as fh:
+                    while True:
+                        h = eccodes.codes_grib_new_from_file(fh)
+                        if h is None:
+                            break
+                        try:
+                            step = int(eccodes.codes_get(h, "endStep"))
+                            if step > end:
+                                continue
+                            if f"{eccodes.codes_get(h, 'dataDate')}{eccodes.codes_get(h, 'dataTime'):04d}" != init.strftime("%Y%m%d%H%M"):
+                                raise ValueError("run time in the file differs from the folder name")
+                            if near is None:          # nearest grid index per point, once per run (same grid for all)
+                                near = []
+                                for p in pts.itertuples():
+                                    n = eccodes.codes_grib_find_nearest(h, float(p.lat), float(p.lon))[0]
+                                    near.append(n.index if n.distance <= 5.0 else -1)
+                                near = np.array(near)
+                            v = eccodes.codes_get_values(h)
+                            vals[(var, step)] = np.where(near >= 0, v[np.clip(near, 0, None)], np.nan)
+                        finally:
+                            eccodes.codes_release(h)
+        leads = range(0, end + 1)
+        miss = [(v, n) for v in ("T_2M", "U_10M", "V_10M") for n in leads if (v, n) not in vals]
+        if near is None or miss:
+            print(f"icon_2i {key}: {len(miss)} fields missing, run skipped", flush=True); rc = 1; continue
+        inside = near >= 0
+        rows = []
+        for n in leads:
+            ghi = None
+            if n > 0 and all((v, m) in vals for v in ("ASWDIR_S", "ASWDIFD_S") for m in (n, n - 1)):
+                cur = vals[("ASWDIR_S", n)] + vals[("ASWDIFD_S", n)]
+                prev = vals[("ASWDIR_S", n - 1)] + vals[("ASWDIFD_S", n - 1)]
+                ghi = np.clip(n * cur - (n - 1) * prev, 0, None)      # means since the run start -> hourly mean
+            for k, p in enumerate(pts.point):
+                if not inside[k]:
+                    continue
+                cl = vals.get(("CLCT", n))
+                rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
+                             vals[("T_2M", n)][k] - 273.15, float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
+                             None if ghi is None else float(ghi[k]), None if cl is None else float(cl[k])))
+        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2", "cloud_pct"])
+        for p, g in d.groupby("point"):
+            F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
+        print(f"icon_2i {key}: {int(inside.sum())} points inside, {len(leads)} leads written ({time.time() - t0:.0f} s)", flush=True)
+    return rc
+
 if __name__ == "__main__":
     r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens, "om_prev": om_prev,
-         "ch2_official": ch2_official, "ch1_official": ch1_official, "mf_official": mf_official}[sys.argv[1]]()
+         "ch2_official": ch2_official, "ch1_official": ch1_official, "mf_official": mf_official, "i2i_official": i2i_official}[sys.argv[1]]()
     sys.exit(r or 0)

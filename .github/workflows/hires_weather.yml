@@ -8,6 +8,7 @@ name: High-resolution weather runs (ICON-D2, ICON-CH2, AROME, AIFS, HARMONIE, IC
 #    00/06 UTC (ch2_official -> history_icon_ch2, ~0.5 MB a month) and Meteo-France AROME 0.025 03 UTC
 #    (arome_official -> history_arome, ~0.5 MB a month; the bucket keeps ~14 days, so a first run can take --days 14)
 #    and Meteo-France ARPEGE Europe 0.1 00 UTC (mf_official arpege -> history_arpege, from 18 Dec 2026, ~0.5 MB a month)
+#    and ItaliaMeteo ICON-2I 00 UTC from MeteoHub (i2i_official -> history_icon_2i, from 18 Dec 2026, ~0.3 MB a month)
 #    and MeteoSwiss ICON-CH1 00/03/06 UTC control run (ch1_official -> history_icon_ch1, leads 0-33 h, ~0.7 MB a month)
 #    and the ECMWF AIFS ensemble 00 UTC, control + 50 members (aifs_ens -> history_aifs_ens, from Jul 2025,
 #    ~4 MB a month, ~70 MB once; ~40 s per run, so the backfill runs <= 60 min a day, newest run first).
@@ -50,7 +51,7 @@ jobs:
       MAX_CALLS: ${{ github.event.inputs.max_calls || '8500' }}
       AENS_MIN: ${{ github.event_name == 'push' && '10' || github.event.inputs.mode == 'aifs_ens' && '140' || '60' }}
       AROME_DAYS: ${{ github.event_name == 'push' && '14' || '3' }}
-      DIRS: data/weather_fc/history_arpege data/weather_fc/availability_hires data/weather_fc/history_om_runs data/weather_fc/history_icon_d2 data/weather_fc/history_aifs data/weather_fc/history_icon_ch2 data/weather_fc/history_arome data/weather_fc/history_aifs_ens data/weather_fc/history_om_prev data/weather_fc/history_icon_ch1
+      DIRS: data/weather_fc/history_arpege data/weather_fc/history_icon_2i data/weather_fc/availability_hires data/weather_fc/history_om_runs data/weather_fc/history_icon_d2 data/weather_fc/history_aifs data/weather_fc/history_icon_ch2 data/weather_fc/history_arome data/weather_fc/history_aifs_ens data/weather_fc/history_om_prev data/weather_fc/history_icon_ch1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -71,11 +72,12 @@ jobs:
             data/weather_fc/history_om_prev
             data/weather_fc/history_icon_ch1
             data/weather_fc/history_arpege
+            data/weather_fc/history_icon_2i
             tools
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_LFS_INCLUDE: data/weather_fc/points.csv,data/weather_fc/availability_hires,data/weather_fc/history_om_runs,data/weather_fc/history_icon_d2,data/weather_fc/history_aifs,data/weather_fc/history_icon_ch2,data/weather_fc/history_arome,data/weather_fc/history_aifs_ens,data/weather_fc/history_om_prev,data/weather_fc/history_icon_ch1,data/weather_fc/history_arpege
+          HF_LFS_INCLUDE: data/weather_fc/points.csv,data/weather_fc/availability_hires,data/weather_fc/history_om_runs,data/weather_fc/history_icon_d2,data/weather_fc/history_aifs,data/weather_fc/history_icon_ch2,data/weather_fc/history_arome,data/weather_fc/history_aifs_ens,data/weather_fc/history_om_prev,data/weather_fc/history_icon_ch1,data/weather_fc/history_arpege,data/weather_fc/history_icon_2i
         working-directory: ${{ github.workspace }}
         run: |
           if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
@@ -98,6 +100,7 @@ jobs:
             python $C ch1_official || rc=1
             python $C arome_official --days "${AROME_DAYS:-3}" || rc=1
             python $C mf_official arpege --days "${AROME_DAYS:-3}" || rc=1
+            python $C i2i_official --days 2 || rc=1
           fi
           if [ "$MODE" = "official" ] || [ "$MODE" = "aifs_ens" ] || [ "$MODE" = "both" ]; then
             python $C aifs_ens --max-minutes "${AENS_MIN:-60}" || rc=1
