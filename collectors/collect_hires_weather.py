@@ -995,7 +995,7 @@ def meps_official():
             tv = nc.variables["time"]
             valid = pd.to_datetime([str(t) for t in num2date(tv[:], tv.units, only_use_cftime_datetimes=False)])
             leads = np.round((valid - init) / pd.Timedelta(hours=1)).astype(int)
-            end = _end_step(init)
+            end = _end_step(init.tz_localize("UTC"))
             keep = np.where((leads >= 0) & (leads <= end))[0]
             if len(keep) == 0 or leads[0] != 0:
                 print(f"meps {key}: unexpected time axis", flush=True); rc = 1; continue
