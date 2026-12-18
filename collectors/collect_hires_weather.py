@@ -866,7 +866,8 @@ def i2i_official():
                         if h is None:
                             break
                         try:
-                            step = int(eccodes.codes_get(h, "endStep"))
+                            eccodes.codes_set(h, "stepUnits", "h")   # ICON-2I files count steps in minutes ("0m")
+                            step = int(eccodes.codes_get_long(h, "endStep"))
                             if step > end:
                                 continue
                             if f"{eccodes.codes_get(h, 'dataDate')}{eccodes.codes_get(h, 'dataTime'):04d}" != init.strftime("%Y%m%d%H%M"):
