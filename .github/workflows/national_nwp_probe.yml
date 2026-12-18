@@ -1,0 +1,21 @@
+name: National NWP open-data probe
+# MET Norway MEPS, DMI, GeoSphere, FMI, CHMI, IMGW, IPMA: listings, variable names, archive dates.
+# Thread "Test a multi-weather TSFM ensemble for PV" (18 Dec 2026). No data written; public log shows names, counts and sizes only.
+on:
+  push:
+    branches: [claude/pv-official-weather]
+    paths: [probes/national_nwp_probe.py, .github/workflows/national_nwp_probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests
+      - run: python probes/national_nwp_probe.py
