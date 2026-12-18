@@ -33,6 +33,12 @@ on:
       max_calls:
         description: "Open-Meteo call budget for om_history"
         default: "8500"
+      prev_models:
+        description: "om_prev models (comma list, e.g. icon_d2,arome,harmonie,icon_2i,arpege)"
+        default: "icon_ch2"
+      prev_start:
+        description: "om_prev first valid day"
+        default: "2025-07-29"
 
 permissions:
   contents: read
@@ -49,6 +55,8 @@ jobs:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       MODE: ${{ github.event.schedule == '41 11 * * *' && 'official' || github.event.schedule == '23 15 * * *' && 'om_history' || github.event.inputs.mode || 'official' }}
       MAX_CALLS: ${{ github.event.inputs.max_calls || '8500' }}
+      PREV_MODELS: ${{ github.event.inputs.prev_models || 'icon_ch2' }}
+      PREV_START: ${{ github.event.inputs.prev_start || '2025-07-29' }}
       AENS_MIN: ${{ github.event_name == 'push' && '10' || github.event.inputs.mode == 'aifs_ens' && '140' || '60' }}
       AROME_DAYS: ${{ github.event_name == 'push' && '14' || '3' }}
       DIRS: data/weather_fc/history_arpege data/weather_fc/history_icon_2i data/weather_fc/availability_hires data/weather_fc/history_om_runs data/weather_fc/history_icon_d2 data/weather_fc/history_aifs data/weather_fc/history_icon_ch2 data/weather_fc/history_arome data/weather_fc/history_aifs_ens data/weather_fc/history_om_prev data/weather_fc/history_icon_ch1
@@ -106,7 +114,7 @@ jobs:
             python $C aifs_ens --max-minutes "${AENS_MIN:-60}" || rc=1
           fi
           # om_prev first: it is cheap (~20 calls) and records the points outside each domain, which om_history skips
-          if [ "$MODE" = "om_prev" ] || [ "$MODE" = "om_history" ]; then python $C om_prev || rc=1; fi
+          if [ "$MODE" = "om_prev" ] || [ "$MODE" = "om_history" ]; then python $C om_prev --models "$PREV_MODELS" --start "$PREV_START" || rc=1; fi
           if [ "$MODE" = "om_history" ] || [ "$MODE" = "both" ]; then python $C om_history --max-calls "$MAX_CALLS" || rc=1; fi
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
