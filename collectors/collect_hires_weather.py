@@ -32,6 +32,7 @@ Public log: counts, run times and status only.
                                                [--models icon_d2,aifs,...]
 """
 import os
+import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -55,7 +56,7 @@ RUNS = {
     "aifs": ("ecmwf_aifs025_single", (0,)),              # 00Z ~06:00 UTC; 06Z ~12:00 UTC (too late)
     # Added 18 Dec 2026 (thread "Test a multi-weather TSFM ensemble for PV"; user: collect every model needed for
     # DE, AT, CH, IT, FR). Run hours are first guesses for a 09:00 Zurich issue; arrival is not measured yet.
-    "harmonie": ("knmi_harmonie_arome_europe", (0, 3)),  # KNMI 5.5 km, CC BY 4.0; KNMI itself keeps only 72 h
+    "harmonie": ("knmi_harmonie_arome_europe", (3,)),     # KNMI 5.5 km; 03Z lands ~2h36 after init, CC BY 4.0; KNMI itself keeps only 72 h
     "icon_2i": ("italia_meteo_arpae_icon_2i", (0,)),     # ItaliaMeteo-ARPAE ~2 km, Italy + Mediterranean, 00/12Z
     "arpege": ("meteofrance_arpege_europe", (0,)),       # Meteo-France 0.1 deg Europe, Licence Ouverte 2.0
 }
@@ -65,6 +66,20 @@ OM = "https://single-runs-api.open-meteo.com/v1/forecast"
 OM_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "wind_speed_100m": "wind100_ms",
            "shortwave_radiation": "ghi_wm2", "cloud_cover": "cloud_pct"}
 COLS = ["init_utc", "lead_h", "valid_utc"] + list(OM_VARS.values())
+
+
+EXTRA_POINTS = Path(__file__).resolve().parent.parent / "points" / "extra_points.csv"
+
+
+def _points(extra: bool = True):
+    """The 37 weather points of HPFC-data points.csv, plus (18 Dec 2026, PV / per-country MW work) the extra points of
+    this repo's points/extra_points.csv (BE, NL, DK, Nordics, Baltics, CEE/SEE, ES, PT, offshore). Point names don't
+    overlap, so the existing points' files are unchanged; new points get their own files."""
+    pts = pd.read_csv(WX / "points.csv")
+    if extra and EXTRA_POINTS.exists():
+        x = pd.read_csv(EXTRA_POINTS)
+        pts = pd.concat([pts, x[~x.point.isin(pts.point)]], ignore_index=True)
+    return pts
 
 
 def _arg(name, default=None):
@@ -207,7 +222,7 @@ def om_history():
     end = min(pd.Timestamp(_arg("--end"), tz="UTC") if _arg("--end") else last_ok, last_ok)
     max_calls = int(_arg("--max-calls", "8500"))
     models = (_arg("--models") or ",".join(OM_DEFAULT)).split(",")
-    pts = pd.read_csv(WX / "points.csv")
+    pts = _points()
     sess, calls, t0 = requests.Session(), 0, time.time()
     for m in models:
         om_id, hours = RUNS[m]
@@ -295,7 +310,7 @@ def om_prev():
     models = (_arg("--models") or "icon_ch2").split(",")
     start = pd.Timestamp(_arg("--start", "2025-07-29"))
     end = pd.Timestamp(NOW).tz_localize(None).floor("D") - pd.Timedelta(days=2)
-    pts = pd.read_csv(WX / "points.csv")
+    pts = _points()
     sess, calls, t0 = requests.Session(), 0, time.time()
     hourly = ",".join(f"{v}_previous_day{n}" for v in PREV_VARS for n in (1, 2))
     for m in models:
@@ -372,7 +387,7 @@ def aifs_history():
     IO._run_paths = lambda init, step: [f"{init:%Y%m%d}/{init:%H}z/aifs-single/0p25/oper/"
                                        f"{init:%Y%m%d%H}0000-{step}h-oper-fc"]
     IO.BASES = IO.MIRRORS[:1] + [IO.ECMWF]
-    pts = pd.read_csv(WX / "points.csv")
+    pts = _points()
     lat, lon = pts.lat.values, pts.lon.values
     out_dir = WX / "history_aifs"
     done = None
@@ -676,69 +691,108 @@ AROME_BASE = "https://meteofrance-pnt.s3.rbx.io.cloud.ovh.net/pnt"
 AROME_BLOCKS = [(0, 6), (7, 12), (13, 18), (19, 24), (25, 30), (31, 36), (37, 42), (43, 48), (49, 51)]
 
 
-def arome_official():
-    """Meteo-France AROME 0.025 deg (Licence Ouverte 2.0 / Etalab, "Source: Meteo-France"), package SP1 (2t, 10u, 10v,
-    ssrd), 03 UTC runs of the last ~2 days (the bucket keeps ~14 days), leads 0 to the end of D+1 local, nearest grid
-    point at the points inside the domain -> data/weather_fc/history_arome/<point>/<yyyy-mm>.csv.gz (init_utc, lead_h,
-    valid_utc, temp_c, wind10_ms, ghi_wm2 = mean of the hour ending at valid_utc from the accumulated ssrd)."""
+MF = {   # Meteo-France open data (Licence Ouverte 2.0 / Etalab, "Source: Meteo-France"); the bucket keeps ~14 days
+    "arome": dict(path="arome/0025", name="arome__0025", pkgs=("SP1",), blocks=AROME_BLOCKS, digits=2, hour=3,
+                  box=((37.5, 55.4), (-12, 16)), out="history_arome"),                  # AROME 0.025 grid EURW1S40
+    # ARPEGE Europe 0.1 deg (EURAT01), added 18 Dec 2026 (PV multi-weather test): 00 UTC run; its time blocks are read
+    # from the bucket listing (fallback: 12-hour blocks); ssrd from SP2 if SP1 lacks it.
+    "arpege": dict(path="arpege/01", name="arpege__01", pkgs=("SP1", "SP2"), blocks=None, digits=3, hour=0,
+                   box=((20.0, 72.0), (-32.0, 42.0)), out="history_arpege"),
+}
+
+
+def _mf_blocks(sess, cfg, iso):
+    """(first, last) lead of each file of package SP1 for one run: from the bucket listing, else the fallback."""
+    if cfg["blocks"]:
+        return cfg["blocks"]
+    pre = f"pnt/{iso}/{cfg['path']}/SP1/"
+    try:
+        r = sess.get(AROME_BASE.rsplit("/", 1)[0] + "/", params={"list-type": "2", "prefix": pre}, headers=UA, timeout=60)
+        keys = re.findall(r"<Key>([^<]+)</Key>", r.text) if r.ok else []
+    except requests.RequestException:
+        keys = []
+    out = sorted({(int(m.group(1)), int(m.group(2))) for k in keys
+                  for m in [re.search(r"__(\d+)H(\d+)H__", k)] if m})
+    return out or [(0, 12), (13, 24), (25, 36), (37, 48), (49, 60)]
+
+
+def arome_official(model: str = "arome"):
+    """Meteo-France AROME 0.025 deg (default) or ARPEGE Europe 0.1 deg (`mf_official arpege`), package SP1 (2t, 10u,
+    10v, ssrd; ARPEGE: ssrd from SP2 if missing), the runs of the last --days days (the bucket keeps ~14 days), leads 0
+    to the end of D+1 local, nearest grid point at the points inside the domain ->
+    data/weather_fc/<history_arome|history_arpege>/<point>/<yyyy-mm>.csv.gz (init_utc, lead_h, valid_utc, temp_c,
+    wind10_ms, ghi_wm2 = mean of the hour ending at valid_utc from the accumulated ssrd)."""
     import tempfile
     import eccodes
     import numpy as np
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import collect_fresh_runs as F
-    out_dir = WX / "history_arome"
-    pts = pd.read_csv(WX / "points.csv")
-    inside = (pts.lat.between(37.5, 55.4) & pts.lon.between(-12, 16)).values     # AROME 0.025 grid EURW1S40
+    cfg = MF[model]
+    out_dir = WX / cfg["out"]
+    pts = _points()
+    (la0, la1), (lo0, lo1) = cfg["box"]
+    inside = (pts.lat.between(la0, la1) & pts.lon.between(lo0, lo1)).values
     sess, rc, t0 = requests.Session(), 0, time.time()
     today = pd.Timestamp(NOW).floor("D")
-    for init in [today - pd.Timedelta(days=k) + pd.Timedelta(hours=3) for k in range(int(_arg("--days", "2")) - 1, -1, -1)]:
+    hr, dg = cfg["hour"], cfg["digits"]
+    for init in [today - pd.Timedelta(days=k) + pd.Timedelta(hours=hr) for k in range(int(_arg("--days", "2")) - 1, -1, -1)]:
         if init > pd.Timestamp(NOW) - pd.Timedelta(hours=3):
             continue
         key = init.strftime("%Y-%m-%d %H:%M")
         f0 = out_dir / pts.point[inside].iloc[0] / f"{init:%Y-%m}.csv.gz"
         if f0.exists() and key in set(pd.read_csv(f0, usecols=["init_utc"]).init_utc):
-            print(f"{key}: stored"); continue
+            print(f"{model} {key}: stored"); continue
         end = _end_step(init)
         iso = f"{init:%Y-%m-%dT%H}:00:00Z"
         vals = {}
         ok = True
-        for a, b in [x for x in AROME_BLOCKS if x[0] <= end]:
-            u = f"{AROME_BASE}/{iso}/arome/0025/SP1/arome__0025__SP1__{a:02d}H{b:02d}H__{iso}.grib2"
-            r = None
-            for k in range(3):
-                try:
-                    r = sess.get(u, headers=UA, timeout=600)
-                    if r.ok:
-                        break
-                except requests.RequestException:
-                    r = None
-                time.sleep(10 * (k + 1))
-            if r is None or not r.ok:
-                print(f"{key}: block {a}-{b} h not served, run skipped", flush=True); ok = False; break
-            with tempfile.NamedTemporaryFile(suffix=".grib2") as tf:
-                tf.write(r.content); tf.flush()
-                with open(tf.name, "rb") as fh:
-                    while True:
-                        h = eccodes.codes_grib_new_from_file(fh)
-                        if h is None:
+        for a, b in [x for x in _mf_blocks(sess, cfg, iso) if x[0] <= end]:
+            for pkg in cfg["pkgs"]:
+                if pkg != cfg["pkgs"][0] and any(("ssrd", n) in vals for n in range(max(a, 1), b + 1)):
+                    break                                       # the first package already had ssrd
+                u = (f"{AROME_BASE}/{iso}/{cfg['path']}/{pkg}/{cfg['name']}__{pkg}__"
+                     f"{a:0{dg}d}H{b:0{dg}d}H__{iso}.grib2")
+                r = None
+                for k in range(3):
+                    try:
+                        r = sess.get(u, headers=UA, timeout=600)
+                        if r.ok:
                             break
-                        try:
-                            sn = eccodes.codes_get(h, "shortName")
-                            if sn in ("2t", "10u", "10v", "ssrd"):
-                                step = eccodes.codes_get(h, "endStep")
-                                raw = eccodes.codes_get_message(h)
-                                v, g = F._grib_points(raw, pts[inside])
-                                if f"{g['dataDate']}{g['dataTime']:04d}" != init.strftime("%Y%m%d%H%M"):
-                                    raise ValueError("run time in the file differs from the file name")
-                                vals[(sn, int(step))] = v
-                        finally:
-                            eccodes.codes_release(h)
+                    except requests.RequestException:
+                        r = None
+                    time.sleep(10 * (k + 1))
+                if r is None or not r.ok:
+                    if pkg == cfg["pkgs"][0]:
+                        print(f"{model} {key}: block {a}-{b} h not served, run skipped", flush=True); ok = False
+                    break
+                with tempfile.NamedTemporaryFile(suffix=".grib2") as tf:
+                    tf.write(r.content); tf.flush()
+                    with open(tf.name, "rb") as fh:
+                        while True:
+                            h = eccodes.codes_grib_new_from_file(fh)
+                            if h is None:
+                                break
+                            try:
+                                sn = eccodes.codes_get(h, "shortName")
+                                if sn in ("2t", "10u", "10v", "ssrd"):
+                                    step = eccodes.codes_get(h, "endStep")
+                                    raw = eccodes.codes_get_message(h)
+                                    v, g = F._grib_points(raw, pts[inside])
+                                    if f"{g['dataDate']}{g['dataTime']:04d}" != init.strftime("%Y%m%d%H%M"):
+                                        raise ValueError("run time in the file differs from the file name")
+                                    vals[(sn, int(step))] = v
+                            finally:
+                                eccodes.codes_release(h)
+            if not ok:
+                break
         if not ok:
             continue
         leads = range(0, end + 1)
         miss = [(v, n) for v in ("2t", "10u", "10v") for n in leads if (v, n) not in vals]
         if miss:
-            print(f"{key}: {len(miss)} fields missing, run skipped", flush=True); rc = 1; continue
+            print(f"{model} {key}: {len(miss)} fields missing, run skipped", flush=True); rc = 1; continue
+        if not any(k[0] == "ssrd" for k in vals):
+            print(f"{model} {key}: no ssrd in the files (ghi left empty)", flush=True)
         rows = []
         pin = pts.point[inside].tolist()
         for n in leads:
@@ -754,11 +808,105 @@ def arome_official():
         d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2"])
         for p, g in d.groupby("point"):
             F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
-        print(f"{key}: {len(pin)} points, {len(leads)} leads written ({time.time() - t0:.0f} s)", flush=True)
+        print(f"{model} {key}: {len(pin)} points, {len(leads)} leads written ({time.time() - t0:.0f} s)", flush=True)
     return rc
 
 
+def mf_official():
+    return arome_official(sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "arome")
+
+
+I2I_BASE = "https://meteohub.agenziaitaliameteo.it/nwp/ICON-2I_SURFACE_PRESSURE_LEVELS"
+I2I_VARS = ("T_2M", "U_10M", "V_10M", "ASWDIR_S", "ASWDIFD_S", "CLCT")
+
+
+def i2i_official():
+    """ItaliaMeteo-ARPAE ICON-2I (~2.2 km, Italy and surroundings) from MeteoHub open data (added 18 Dec 2026, PV
+    multi-weather test; licence: see the MeteoHub "Attribuzioni e licenze" page, to confirm before any product use).
+    00 UTC runs of the last --days days (MeteoHub keeps ~3 days, one GRIB file per variable and run), leads 0 to the
+    end of D+1 local, nearest grid point within 5 km of each point (others = outside the domain) ->
+    data/weather_fc/history_icon_2i/<point>/<yyyy-mm>.csv.gz (init_utc, lead_h, valid_utc, temp_c, wind10_ms,
+    ghi_wm2 = direct + diffuse, mean of the hour ending at valid_utc from the means since the run start, cloud_pct)."""
+    import tempfile
+    import eccodes
+    import numpy as np
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import collect_fresh_runs as F
+    out_dir = WX / "history_icon_2i"
+    pts = _points()
+    sess, rc, t0 = requests.Session(), 0, time.time()
+    today = pd.Timestamp(NOW).floor("D")
+    for init in [today - pd.Timedelta(days=k) for k in range(int(_arg("--days", "2")) - 1, -1, -1)]:
+        key = init.strftime("%Y-%m-%d %H:%M")
+        done = [f for f in out_dir.glob(f"*/{init:%Y-%m}.csv.gz")]
+        if done and key in set(pd.read_csv(done[0], usecols=["init_utc"]).init_utc):
+            print(f"icon_2i {key}: stored"); continue
+        end = _end_step(init)
+        run = init.strftime("%Y%m%d%H")
+        vals, near = {}, None
+        for var in I2I_VARS:
+            try:
+                r = sess.get(f"{I2I_BASE}/{run}/{var}/", headers=UA, timeout=60)
+                names = re.findall(r'href="([^"?/]+\.grib2?)"', r.text) if r.ok else []
+            except requests.RequestException:
+                names = []
+            if not names:
+                print(f"icon_2i {key}: {var} not served", flush=True); break
+            try:
+                r = sess.get(f"{I2I_BASE}/{run}/{var}/{names[0]}", headers=UA, timeout=900)
+            except requests.RequestException:
+                r = None
+            if r is None or not r.ok:
+                print(f"icon_2i {key}: {var} download failed", flush=True); break
+            with tempfile.NamedTemporaryFile(suffix=".grib") as tf:
+                tf.write(r.content); tf.flush()
+                with open(tf.name, "rb") as fh:
+                    while True:
+                        h = eccodes.codes_grib_new_from_file(fh)
+                        if h is None:
+                            break
+                        try:
+                            step = int(eccodes.codes_get(h, "endStep"))
+                            if step > end:
+                                continue
+                            if f"{eccodes.codes_get(h, 'dataDate')}{eccodes.codes_get(h, 'dataTime'):04d}" != init.strftime("%Y%m%d%H%M"):
+                                raise ValueError("run time in the file differs from the folder name")
+                            if near is None:          # nearest grid index per point, once per run (same grid for all)
+                                near = []
+                                for p in pts.itertuples():
+                                    n = eccodes.codes_grib_find_nearest(h, float(p.lat), float(p.lon))[0]
+                                    near.append(n.index if n.distance <= 5.0 else -1)
+                                near = np.array(near)
+                            v = eccodes.codes_get_values(h)
+                            vals[(var, step)] = np.where(near >= 0, v[np.clip(near, 0, None)], np.nan)
+                        finally:
+                            eccodes.codes_release(h)
+        leads = range(0, end + 1)
+        miss = [(v, n) for v in ("T_2M", "U_10M", "V_10M") for n in leads if (v, n) not in vals]
+        if near is None or miss:
+            print(f"icon_2i {key}: {len(miss)} fields missing, run skipped", flush=True); rc = 1; continue
+        inside = near >= 0
+        rows = []
+        for n in leads:
+            ghi = None
+            if n > 0 and all((v, m) in vals for v in ("ASWDIR_S", "ASWDIFD_S") for m in (n, n - 1)):
+                cur = vals[("ASWDIR_S", n)] + vals[("ASWDIFD_S", n)]
+                prev = vals[("ASWDIR_S", n - 1)] + vals[("ASWDIFD_S", n - 1)]
+                ghi = np.clip(n * cur - (n - 1) * prev, 0, None)      # means since the run start -> hourly mean
+            for k, p in enumerate(pts.point):
+                if not inside[k]:
+                    continue
+                cl = vals.get(("CLCT", n))
+                rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
+                             vals[("T_2M", n)][k] - 273.15, float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
+                             None if ghi is None else float(ghi[k]), None if cl is None else float(cl[k])))
+        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2", "cloud_pct"])
+        for p, g in d.groupby("point"):
+            F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
+        print(f"icon_2i {key}: {int(inside.sum())} points inside, {len(leads)} leads written ({time.time() - t0:.0f} s)", flush=True)
+    return rc
+
 if __name__ == "__main__":
     r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens, "om_prev": om_prev,
-         "ch2_official": ch2_official, "ch1_official": ch1_official}[sys.argv[1]]()
+         "ch2_official": ch2_official, "ch1_official": ch1_official, "mf_official": mf_official, "i2i_official": i2i_official}[sys.argv[1]]()
     sys.exit(r or 0)
