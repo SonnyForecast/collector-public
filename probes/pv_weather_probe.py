@@ -77,7 +77,12 @@ def meteohub():
     runs = sorted(x.strip("/") for x in re.findall(r'href="(\d{10}/)"', r.text))
     if runs:
         r2 = S.get(f"{d}/{runs[-2]}/", headers=UA, timeout=60)
-        files = re.findall(r'href="([^"?/]+)"', r2.text)
+        files = re.findall(r'href="([^"?]+)"', r2.text)
+        sub = [x for x in files if x.endswith("/") and x != "../"]
+        if sub:
+            r4 = S.get(f"{d}/{runs[-2]}/{sub[0]}", headers=UA, timeout=60)
+            print(f"  {sub[0]}: {re.findall(r'href=\"([^\"?]+)\"', r4.text)[:30]}")
+            print("  raw listing tail: " + " | ".join(l.strip()[:120] for l in r4.text.splitlines()[-6:]))
         sizes = re.findall(r"(\d+(?:\.\d+)?[KMG]?)\s*$", r2.text, re.M)
         print(f"  run {runs[-2]}: {len(files)} files; first 40: {files[:40]}")
         print(f"  size column sample: {sizes[:10]}")
