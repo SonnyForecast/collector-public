@@ -943,6 +943,7 @@ def meps_official():
     variable and point), --workers parallel. Nearest grid point within 3 km (others = outside the domain) ->
     data/weather_fc/history_meps/<point>/<yyyy-mm>.csv.gz (init_utc, lead_h, valid_utc, temp_c, wind10_ms,
     ghi_wm2 / dni_wm2 = mean of the hour ending at valid_utc from the accumulations, cloud_pct)."""
+    import threading
     from concurrent.futures import ThreadPoolExecutor
     import numpy as np
     from netCDF4 import Dataset, num2date
@@ -1001,8 +1002,13 @@ def meps_official():
                 print(f"meps {key}: unexpected time axis", flush=True); rc = 1; continue
             t1 = int(keep[-1]) + 1
 
+            local = threading.local()      # netCDF4 handles are not thread-safe: one per worker thread
+
             def read(var, yx):
-                v = nc.variables[var]
+                if not hasattr(local, "nc"):
+                    local.nc = Dataset(url)
+                    opened.append(local.nc)
+                v = local.nc.variables[var]
                 sl = []
                 for dim in v.dimensions:
                     sl.append(slice(0, t1) if dim == "time" else yx[0] if dim == "y" else yx[1] if dim == "x" else 0)
@@ -1010,10 +1016,15 @@ def meps_official():
 
             jobs = [(p, yx, k, names[k]) for p, yx in zip(pts.point, idx) if yx is not None
                     for k in names if names[k]]
-            with ThreadPoolExecutor(workers) as ex:
-                res = dict(zip([(p, k) for p, _, k, _ in jobs], ex.map(lambda j: read(j[3], j[1]), jobs)))
+            opened = []
+            try:
+                with ThreadPoolExecutor(workers) as ex:
+                    res = dict(zip([(p, k) for p, _, k, _ in jobs], ex.map(lambda j: read(j[3], j[1]), jobs)))
+            finally:
+                for h in opened:
+                    h.close()
         except (OSError, RuntimeError, KeyError) as e:
-            print(f"meps {key}: read failed ({type(e).__name__})", flush=True); rc = 1; continue
+            print(f"meps {key}: read failed ({type(e).__name__}: {str(e)[:80]})", flush=True); rc = 1; continue
         finally:
             nc.close()
         rows = []
