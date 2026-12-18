@@ -975,8 +975,11 @@ def meps_official():
             print(f"meps {key}: not archived", flush=True); continue
         try:
             nc = Dataset(url)
-        except OSError:
-            print(f"meps {key}: open failed", flush=True); rc = 1; continue
+        except OSError as e:
+            print(f"meps {key}: open failed ({str(e)[:80]})", flush=True); rc = 1
+            if "Access" in str(e) or "40" in str(e):
+                break                       # refused: stop, do not hammer the server
+            continue
         try:
             names = {k: next((c for c in cands if c in nc.variables), None) for k, cands in MEPS_VARS.items()}
             if not all(names[k] for k in ("temp", "u", "v")):
