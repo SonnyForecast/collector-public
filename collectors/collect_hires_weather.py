@@ -56,7 +56,7 @@ RUNS = {
     "aifs": ("ecmwf_aifs025_single", (0,)),              # 00Z ~06:00 UTC; 06Z ~12:00 UTC (too late)
     # Added 18 Dec 2026 (thread "Test a multi-weather TSFM ensemble for PV"; user: collect every model needed for
     # DE, AT, CH, IT, FR). Run hours are first guesses for a 09:00 Zurich issue; arrival is not measured yet.
-    "harmonie": ("knmi_harmonie_arome_europe", (0, 3)),  # KNMI 5.5 km, CC BY 4.0; KNMI itself keeps only 72 h
+    "harmonie": ("knmi_harmonie_arome_europe", (3,)),     # KNMI 5.5 km; 03Z lands ~2h36 after init, CC BY 4.0; KNMI itself keeps only 72 h
     "icon_2i": ("italia_meteo_arpae_icon_2i", (0,)),     # ItaliaMeteo-ARPAE ~2 km, Italy + Mediterranean, 00/12Z
     "arpege": ("meteofrance_arpege_europe", (0,)),       # Meteo-France 0.1 deg Europe, Licence Ouverte 2.0
 }
@@ -66,6 +66,20 @@ OM = "https://single-runs-api.open-meteo.com/v1/forecast"
 OM_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "wind_speed_100m": "wind100_ms",
            "shortwave_radiation": "ghi_wm2", "cloud_cover": "cloud_pct"}
 COLS = ["init_utc", "lead_h", "valid_utc"] + list(OM_VARS.values())
+
+
+EXTRA_POINTS = Path(__file__).resolve().parent.parent / "points" / "extra_points.csv"
+
+
+def _points(extra: bool = True):
+    """The 37 weather points of HPFC-data points.csv, plus (18 Dec 2026, PV / per-country MW work) the extra points of
+    this repo's points/extra_points.csv (BE, NL, DK, Nordics, Baltics, CEE/SEE, ES, PT, offshore). Point names don't
+    overlap, so the existing points' files are unchanged; new points get their own files."""
+    pts = pd.read_csv(WX / "points.csv")
+    if extra and EXTRA_POINTS.exists():
+        x = pd.read_csv(EXTRA_POINTS)
+        pts = pd.concat([pts, x[~x.point.isin(pts.point)]], ignore_index=True)
+    return pts
 
 
 def _arg(name, default=None):
@@ -208,7 +222,7 @@ def om_history():
     end = min(pd.Timestamp(_arg("--end"), tz="UTC") if _arg("--end") else last_ok, last_ok)
     max_calls = int(_arg("--max-calls", "8500"))
     models = (_arg("--models") or ",".join(OM_DEFAULT)).split(",")
-    pts = pd.read_csv(WX / "points.csv")
+    pts = _points()
     sess, calls, t0 = requests.Session(), 0, time.time()
     for m in models:
         om_id, hours = RUNS[m]
@@ -296,7 +310,7 @@ def om_prev():
     models = (_arg("--models") or "icon_ch2").split(",")
     start = pd.Timestamp(_arg("--start", "2025-07-29"))
     end = pd.Timestamp(NOW).tz_localize(None).floor("D") - pd.Timedelta(days=2)
-    pts = pd.read_csv(WX / "points.csv")
+    pts = _points()
     sess, calls, t0 = requests.Session(), 0, time.time()
     hourly = ",".join(f"{v}_previous_day{n}" for v in PREV_VARS for n in (1, 2))
     for m in models:
@@ -373,7 +387,7 @@ def aifs_history():
     IO._run_paths = lambda init, step: [f"{init:%Y%m%d}/{init:%H}z/aifs-single/0p25/oper/"
                                        f"{init:%Y%m%d%H}0000-{step}h-oper-fc"]
     IO.BASES = IO.MIRRORS[:1] + [IO.ECMWF]
-    pts = pd.read_csv(WX / "points.csv")
+    pts = _points()
     lat, lon = pts.lat.values, pts.lon.values
     out_dir = WX / "history_aifs"
     done = None
@@ -715,7 +729,7 @@ def arome_official(model: str = "arome"):
     import collect_fresh_runs as F
     cfg = MF[model]
     out_dir = WX / cfg["out"]
-    pts = pd.read_csv(WX / "points.csv")
+    pts = _points()
     (la0, la1), (lo0, lo1) = cfg["box"]
     inside = (pts.lat.between(la0, la1) & pts.lon.between(lo0, lo1)).values
     sess, rc, t0 = requests.Session(), 0, time.time()
@@ -819,7 +833,7 @@ def i2i_official():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import collect_fresh_runs as F
     out_dir = WX / "history_icon_2i"
-    pts = pd.read_csv(WX / "points.csv")
+    pts = _points()
     sess, rc, t0 = requests.Session(), 0, time.time()
     today = pd.Timestamp(NOW).floor("D")
     for init in [today - pd.Timedelta(days=k) for k in range(int(_arg("--days", "2")) - 1, -1, -1)]:
