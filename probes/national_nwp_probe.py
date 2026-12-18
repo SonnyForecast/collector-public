@@ -23,6 +23,9 @@ def get(url, **kw):
 
 def meps():
     base = "https://thredds.met.no/thredds/catalog/meps25epsarchive"
+    for u in (f"{base}/catalog.html", f"{base}/catalog.xml", "https://thredds.met.no/thredds/catalog.html"):
+        x = get(u)
+        print(f"MEPS {u}: HTTP {x.status_code if x is not None else '-'}, {len(x.text) if x is not None else 0} bytes")
     r = get(f"{base}/catalog.html")
     years = sorted(set(re.findall(r"href='(\d{4})/catalog.html'|href=\"(\d{4})/catalog.html\"", r.text if r else "")))
     years = sorted({a or b for a, b in years})
@@ -68,6 +71,11 @@ def dmi():
                               f"file {ft[0].get('id') if ft else None}")
                     else:
                         print(f"  {c} {lab}: HTTP {x.status_code if x is not None else '-'}")
+            for d in ("2026-12-01", "2026-11-01", "2026-06-01"):
+                x = get(f"{base}/collections/harmonie_dini_sf/items",
+                        params={"limit": 1, "modelRun": f"{d}T00:00:00Z"})
+                n = len(x.json().get("features", [])) if x is not None and x.ok else None
+                print(f"  harmonie_dini_sf run {d} 00Z: HTTP {x.status_code if x is not None else '-'}, items {n}")
             break
 
 
@@ -83,6 +91,7 @@ def geosphere():
         if m is not None and m.ok:
             js = m.json()
             par = [p.get("name") for p in js.get("parameters", [])]
+            print(f"  {k}: keys {sorted(js)[:20]}")
             print(f"  {k}: start {js.get('start_time')}, end {js.get('end_time')}, freq {js.get('frequency')}, "
                   f"params {par[:20]}")
         else:
@@ -113,5 +122,9 @@ if __name__ == "__main__":
     h = listing("CHMI", "https://opendata.chmi.cz/meteorology/weather/")
     for sub in [x for x in h if re.search("nwp|aladin|model", x, re.I)][:3]:
         listing("CHMI", "https://opendata.chmi.cz/meteorology/weather/" + sub.split("/weather/")[-1])
+    for sub in ("CZ_1km/", "Lambert_2.3km/"):
+        h2 = listing("CHMI", "https://opendata.chmi.cz/meteorology/weather/nwp_aladin/" + sub)
+        if len(h2) > 1:
+            listing("CHMI", "https://opendata.chmi.cz/meteorology/weather/nwp_aladin/" + sub + h2[1])
     listing("IMGW", "https://danepubliczne.imgw.pl/pl/datastore")
     listing("IPMA", "https://opendata.ipma.pt/")

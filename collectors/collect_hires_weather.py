@@ -875,8 +875,11 @@ def i2i_official():
                             if near is None:          # nearest grid index per point, once per run (same grid for all)
                                 near = []
                                 for p in pts.itertuples():
-                                    n = eccodes.codes_grib_find_nearest(h, float(p.lat), float(p.lon))[0]
-                                    near.append(n.index if n.distance <= 5.0 else -1)
+                                    try:          # a point outside the ICON-2I domain raises an error
+                                        n = eccodes.codes_grib_find_nearest(h, float(p.lat), float(p.lon))[0]
+                                        near.append(n.index if n.distance <= 5.0 else -1)
+                                    except eccodes.GribInternalError:
+                                        near.append(-1)
                                 near = np.array(near)
                             v = eccodes.codes_get_values(h)
                             vals[(var, step)] = np.where(near >= 0, v[np.clip(near, 0, None)], np.nan)
