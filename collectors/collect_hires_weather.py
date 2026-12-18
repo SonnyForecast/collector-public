@@ -53,8 +53,14 @@ RUNS = {
     "arome": ("meteofrance_arome_france", (3,)),         # 0.025 deg: all variables (HD 0.01 has no radiation);
                                                          # 03Z ~05:33 UTC, 06Z ~10:53-11:23 UTC (too late)
     "aifs": ("ecmwf_aifs025_single", (0,)),              # 00Z ~06:00 UTC; 06Z ~12:00 UTC (too late)
+    # Added 18 Dec 2026 (thread "Test a multi-weather TSFM ensemble for PV"; user: collect every model needed for
+    # DE, AT, CH, IT, FR). Run hours are first guesses for a 09:00 Zurich issue; arrival is not measured yet.
+    "harmonie": ("knmi_harmonie_arome_europe", (0, 3)),  # KNMI 5.5 km, CC BY 4.0; KNMI itself keeps only 72 h
+    "icon_2i": ("italia_meteo_arpae_icon_2i", (0,)),     # ItaliaMeteo-ARPAE ~2 km, Italy + Mediterranean, 00/12Z
+    "arpege": ("meteofrance_arpege_europe", (0,)),       # Meteo-France 0.1 deg Europe, Licence Ouverte 2.0
 }
-OM_DEFAULT = ["icon_d2", "icon_ch2", "arome"]           # AIFS: official ECMWF open data instead (aifs_history)
+OM_DEFAULT = ["icon_d2", "icon_ch2", "arome", "harmonie", "icon_2i", "arpege"]  # AIFS: official ECMWF open data
+                                                                                  # instead (aifs_history)
 OM = "https://single-runs-api.open-meteo.com/v1/forecast"
 OM_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "wind_speed_100m": "wind100_ms",
            "shortwave_radiation": "ghi_wm2", "cloud_cover": "cloud_pct"}
@@ -210,8 +216,11 @@ def om_history():
                 for p in pts.itertuples() if p.point not in outside]
         todo = [(p, i) for p, i in todo if (p.point, i.strftime("%Y-%m-%d %H:%M")) not in done]
         print(f"{m}: {len(todo)} point-runs to fetch ({len(outside)} points outside the domain)", flush=True)
-        buf, miss = {}, set()
+        buf, miss, n400, nok = {}, set(), 0, 0
         for p, init in todo:
+            if n400 >= 20 and nok == 0:                  # wrong model id or run hour: stop wasting the call budget
+                print(f"  {m}: first 20 calls all answered 400; check the Open-Meteo id / run hours", flush=True)
+                break
             if calls >= max_calls:
                 break
             if p.point in miss:
@@ -231,7 +240,9 @@ def om_history():
             else:
                 print("  giving up on this model for today (rate limit / network)"); break
             if r.status_code == 400:                      # run not in the archive
+                n400 += 1
                 continue
+            nok += r.ok
             if not r.ok:
                 continue
             h = pd.DataFrame(r.json().get("hourly", {}))
