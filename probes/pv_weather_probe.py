@@ -72,6 +72,20 @@ def meteohub():
         r2 = S.get(f"{base}/nwp/{l.lstrip('/').split('nwp/')[-1]}", headers=UA, timeout=60)
         sub = re.findall(r'href="([^"?]+)"', r2.text) if r2.ok else []
         print(f"  {l}: HTTP {r2.status_code}, {len(sub)} links: {sub[:25]}")
+    d = f"{base}/nwp/ICON-2I_SURFACE_PRESSURE_LEVELS"
+    r = S.get(f"{d}/", headers=UA, timeout=60)
+    runs = sorted(x.strip("/") for x in re.findall(r'href="(\d{10}/)"', r.text))
+    if runs:
+        r2 = S.get(f"{d}/{runs[-2]}/", headers=UA, timeout=60)
+        files = re.findall(r'href="([^"?/]+)"', r2.text)
+        sizes = re.findall(r"(\d+(?:\.\d+)?[KMG]?)\s*$", r2.text, re.M)
+        print(f"  run {runs[-2]}: {len(files)} files; first 40: {files[:40]}")
+        print(f"  size column sample: {sizes[:10]}")
+        r3 = S.get(f"{d}/ICON_2I_shortname_parameter_index.txt", headers=UA, timeout=60)
+        print("  parameter index (lines with rad/glob/sw/t_2m/u_10/clct):")
+        for ln in r3.text.splitlines():
+            if re.search(r"(?i)rad|glob|swdown|asob|aswdir|aswdifd|t_2m|2t|u_10|10u|clct", ln):
+                print("    " + ln[:140])
     r = S.get(f"{base}/app/license", headers=UA, timeout=60)
     t = r.text if r.ok else ""
     print(f"MeteoHub licence page: HTTP {r.status_code}, mentions CC BY 4.0: {'CC BY 4.0' in t or 'CC-BY 4.0' in t or 'by/4.0' in t}")
@@ -89,7 +103,7 @@ def knmi():
             print(f"  {f.get('filename')}  {f.get('size', 0) / 1e6:.0f} MB  {f.get('created')}")
 
 
-for fn in (mf, meteohub, knmi):
+for fn in (meteohub, knmi):
     try:
         fn()
     except Exception as e:  # noqa: BLE001 - a probe reports and goes on
