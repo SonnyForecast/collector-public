@@ -910,7 +910,138 @@ def i2i_official():
         print(f"icon_2i {key}: {int(inside.sum())} points inside, {len(leads)} leads written ({time.time() - t0:.0f} s)", flush=True)
     return rc
 
+
+MEPS_BASE = "https://thredds.met.no/thredds"
+MEPS_VARS = {"temp": ("air_temperature_2m",), "u": ("x_wind_10m",), "v": ("y_wind_10m",),
+             "ghi": ("integral_of_surface_downwelling_shortwave_flux_in_air_wrt_time",),
+             "dni": ("integral_of_surface_direct_normal_irradiance_wrt_time",),
+             "cloud": ("cloud_area_fraction",)}
+
+
+def _meps_url(sess, init):
+    """OPeNDAP path of the deterministic MEPS surface file of one run, from the day's thredds catalogue
+    (meps_det_sfc_*.ncml from Oct 2023, meps_det_2_5km_*.nc before). None if the run is not archived."""
+    day = init.strftime("%Y/%m/%d")
+    try:
+        r = sess.get(f"{MEPS_BASE}/catalog/meps25epsarchive/{day}/catalog.xml", headers=UA, timeout=60)
+    except requests.RequestException:
+        return None
+    paths = re.findall(r'urlPath="([^"]+)"', r.text) if r.ok else []
+    tag = init.strftime("%Y%m%dT%HZ")
+    for pref in ("meps_det_sfc_", "meps_det_2_5km_", "meps_det_vdiv_2_5km_", "meps_subset_2_5km_", "meps_extracted_2_5km_"):
+        hit = [q for q in paths if q.rsplit("/", 1)[-1].startswith(pref) and tag in q]
+        if hit:
+            return f"{MEPS_BASE}/dodsC/{hit[0]}"
+    return None
+
+
+def meps_official():
+    """MET Norway MEPS 2.5 km control run (MetCoOp: Norway, Sweden, Finland, Denmark, Baltics, northern Germany/Poland;
+    licence CC BY 4.0 / NLOD, "Data from MET Norway") from the thredds archive, which keeps the deterministic surface
+    files since 2016 (added 18 Dec 2026, PV multi-weather test). Runs --hours (default 00) from --start (default
+    today − --days) to today, at most --max-runs per call, oldest first; OPeNDAP point reads only (one request per
+    variable and point), --workers parallel. Nearest grid point within 3 km (others = outside the domain) ->
+    data/weather_fc/history_meps/<point>/<yyyy-mm>.csv.gz (init_utc, lead_h, valid_utc, temp_c, wind10_ms,
+    ghi_wm2 / dni_wm2 = mean of the hour ending at valid_utc from the accumulations, cloud_pct)."""
+    from concurrent.futures import ThreadPoolExecutor
+    import numpy as np
+    from netCDF4 import Dataset, num2date
+    import collect_fresh_runs as F
+    days = int(_arg("--days", "2"))
+    hours = [int(h) for h in (_arg("--hours") or "0").split(",")]
+    today = pd.Timestamp.now("UTC").floor("D").tz_localize(None)
+    start = pd.Timestamp(_arg("--start")) if _arg("--start") else today - pd.Timedelta(days=days)
+    max_runs, workers = int(_arg("--max-runs", "400")), int(_arg("--workers", "4"))
+    max_min = float(_arg("--max-minutes", "150"))
+    pts = _points()
+    out_dir = WX / "history_meps"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sess = requests.Session()
+    inits = [d + pd.Timedelta(hours=h) for d in pd.date_range(start, today) for h in hours]
+    stored = {}
+    for f in out_dir.glob("*/*.csv.gz"):
+        stored.setdefault(f.name, set()).update(pd.read_csv(f, usecols=["init_utc"]).init_utc)
+    todo = [i for i in inits if i.strftime("%Y-%m-%d %H:%M") not in stored.get(f"{i:%Y-%m}.csv.gz", set())
+            and i + pd.Timedelta(hours=4) < pd.Timestamp.now("UTC").tz_localize(None)]
+    print(f"meps: {len(todo)} runs to fetch from {start:%Y-%m-%d} (max {max_runs})", flush=True)
+    grids, rc, t0, n_ok = {}, 0, time.time(), 0
+    for init in todo[:max_runs]:
+        if time.time() - t0 > max_min * 60:
+            print(f"meps: --max-minutes {max_min:.0f} reached", flush=True); break
+        key = init.strftime("%Y-%m-%d %H:%M")
+        url = _meps_url(sess, init)
+        if url is None:
+            print(f"meps {key}: not archived", flush=True); continue
+        try:
+            nc = Dataset(url)
+        except OSError:
+            print(f"meps {key}: open failed", flush=True); rc = 1; continue
+        try:
+            names = {k: next((c for c in cands if c in nc.variables), None) for k, cands in MEPS_VARS.items()}
+            if not all(names[k] for k in ("temp", "u", "v")):
+                print(f"meps {key}: variables missing {[k for k, v in names.items() if not v]}", flush=True); rc = 1; continue
+            lat, lon = nc.variables["latitude"], nc.variables["longitude"]
+            gk = lat.shape
+            if gk not in grids:          # nearest grid cell per point, once per grid shape
+                la, lo = np.asarray(lat[:]), np.asarray(lon[:])
+                idx = []
+                for p in pts.itertuples():
+                    d2 = ((la - p.lat) * 111.2) ** 2 + ((lo - p.lon) * 111.2 * np.cos(np.radians(p.lat))) ** 2
+                    j = int(np.argmin(d2))
+                    idx.append(np.unravel_index(j, la.shape) if d2.flat[j] <= 9.0 else None)
+                grids[gk] = idx
+                print(f"meps: grid {gk}, {sum(i is not None for i in idx)} of {len(idx)} points inside", flush=True)
+            idx = grids[gk]
+            tv = nc.variables["time"]
+            valid = pd.to_datetime([str(t) for t in num2date(tv[:], tv.units, only_use_cftime_datetimes=False)])
+            leads = np.round((valid - init) / pd.Timedelta(hours=1)).astype(int)
+            end = _end_step(init)
+            keep = np.where((leads >= 0) & (leads <= end))[0]
+            if len(keep) == 0 or leads[0] != 0:
+                print(f"meps {key}: unexpected time axis", flush=True); rc = 1; continue
+            t1 = int(keep[-1]) + 1
+
+            def read(var, yx):
+                v = nc.variables[var]
+                sl = []
+                for dim in v.dimensions:
+                    sl.append(slice(0, t1) if dim == "time" else yx[0] if dim == "y" else yx[1] if dim == "x" else 0)
+                return np.ma.filled(np.asarray(v[tuple(sl)], dtype=float).ravel(), np.nan)
+
+            jobs = [(p, yx, k, names[k]) for p, yx in zip(pts.point, idx) if yx is not None
+                    for k in names if names[k]]
+            with ThreadPoolExecutor(workers) as ex:
+                res = dict(zip([(p, k) for p, _, k, _ in jobs], ex.map(lambda j: read(j[3], j[1]), jobs)))
+        except (OSError, RuntimeError, KeyError) as e:
+            print(f"meps {key}: read failed ({type(e).__name__})", flush=True); rc = 1; continue
+        finally:
+            nc.close()
+        rows = []
+        for p in sorted({p for p, _ in res}):
+            g = {k: res.get((p, k)) for k in names}
+            def hourly(a):
+                if a is None:
+                    return [None] * t1
+                h = np.diff(a, prepend=np.nan) / 3600.0
+                h[0] = np.nan
+                return np.clip(h, 0, None)
+            ghi, dni = hourly(g["ghi"]), hourly(g["dni"])
+            for n in range(t1):
+                cl = g["cloud"]
+                rows.append((p, key, int(leads[n]), valid[n].strftime("%Y-%m-%d %H:%M"), g["temp"][n] - 273.15,
+                             float(np.hypot(g["u"][n], g["v"][n])), ghi[n], dni[n],
+                             None if cl is None else float(cl[n]) * (100.0 if np.nanmax(cl) <= 1.0 else 1.0)))
+        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
+                                        "dni_wm2", "cloud_pct"])
+        for p, g in d.groupby("point"):
+            F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
+        n_ok += 1
+        if n_ok <= 3 or n_ok % 25 == 0:
+            print(f"meps {key}: {d.point.nunique()} points, {t1} leads written ({time.time() - t0:.0f} s, {n_ok} runs)", flush=True)
+    print(f"meps: {n_ok} runs written ({time.time() - t0:.0f} s)", flush=True)
+    return rc
+
 if __name__ == "__main__":
     r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens, "om_prev": om_prev,
-         "ch2_official": ch2_official, "ch1_official": ch1_official, "mf_official": mf_official, "i2i_official": i2i_official}[sys.argv[1]]()
+         "ch2_official": ch2_official, "ch1_official": ch1_official, "mf_official": mf_official, "i2i_official": i2i_official, "meps_official": meps_official}[sys.argv[1]]()
     sys.exit(r or 0)
