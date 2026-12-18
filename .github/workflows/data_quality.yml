@@ -25,7 +25,7 @@ concurrency:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       GH_TOKEN: ${{ github.token }}
@@ -62,9 +62,11 @@ jobs:
           git add quality
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git commit -q -m "data quality $(date -u +%Y-%m-%d) (collector-public)"
-          for i in 1 2 3 4 5; do
+          # HF 429 rate limit (1,000 calls / 5 min per account): the 12:00 UTC catch-up burst of dispatch_due.yml
+          # outlasted a 5-min back-off on 15 and 16 Dec 2026, so wait ~13 min in all before giving up
+          for i in 1 2 3 4 5 6 7 8; do
             if git pull -q --rebase && git push -q; then echo "pushed quality report"; exit 0; fi
-            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+            [ "$i" = 8 ] || sleep $((25 * i + RANDOM % 30))
           done
           echo "::error::could not push the quality report"; exit 1
       - name: Red when something is flagged
