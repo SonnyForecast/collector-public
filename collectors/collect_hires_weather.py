@@ -31,6 +31,7 @@ Public log: counts, run times and status only.
     python collect_hires_weather.py om_history [--start 2026-04-02] [--end yyyy-mm-dd] [--max-calls 8500]
                                                [--models icon_d2,aifs,...]
 """
+import json
 import os
 import re
 import sys
@@ -38,6 +39,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -1064,7 +1066,91 @@ def meps_official():
     # a run that failed is not stored and is retried by the next call; fail the job only when nothing could be read
     return rc if n_ok == 0 and todo else 0
 
+
+AEMET_BASE = "https://opendata.aemet.es/opendata/api"
+
+
+def _aemet_json(sess, path):
+    """AEMET OpenData two-step call: the API answers with a 'datos' URL that holds the JSON (ISO-8859-15)."""
+    key = os.environ.get("AEMET_API_KEY", "")
+    h = {"api_key": key, "User-Agent": UA["User-Agent"]}
+    for i in range(3):
+        try:
+            r = sess.get(AEMET_BASE + path, headers=h, timeout=60)
+            js = r.json() if r.ok else {}
+            if js.get("datos"):
+                d = sess.get(js["datos"], headers=h, timeout=60)
+                if d.ok:
+                    return json.loads(d.content.decode("iso-8859-15"))
+        except (requests.RequestException, ValueError):
+            pass
+        time.sleep(5 * (i + 1))           # AEMET limits requests per minute
+    return None
+
+
+def aemet_towns():
+    """AEMET hourly forecasts per town (municipio/horaria; AEMET OpenData, reuse with attribution "Fuente: AEMET")
+    for the town nearest each Spanish point (added 19 Dec 2026, PV multi-weather test). AEMET publishes no model grids
+    and keeps no archive, so every call stores the forecast of that moment with its issue time (elaborado, Madrid
+    time -> UTC). Needs secret AEMET_API_KEY. -> data/weather_fc/history_aemet/<point>/<yyyy-mm>.csv.gz
+    (issued_utc, valid_utc, temp_c, wind10_ms, sky_code, precip_mm)."""
+    if not os.environ.get("AEMET_API_KEY"):
+        print("aemet: no AEMET_API_KEY, skipped"); return 0
+    sess = requests.Session()
+    pts = _points()
+    pts = pts[pts.area == "ES"]
+    towns = _aemet_json(sess, "/maestro/municipios")
+    if not towns:
+        print("aemet: town list not served"); return 1
+    tw = pd.DataFrame(towns)
+    lat_c = next(c for c in tw.columns if c.startswith("latitud_dec"))
+    lon_c = next(c for c in tw.columns if c.startswith("longitud_dec"))
+    tw["la"], tw["lo"] = pd.to_numeric(tw[lat_c], errors="coerce"), pd.to_numeric(tw[lon_c], errors="coerce")
+    tw = tw.dropna(subset=["la", "lo"])
+    out_dir = WX / "history_aemet"
+    rc, n = 0, 0
+    for p in pts.itertuples():
+        d2 = (tw.la - p.lat) ** 2 + ((tw.lo - p.lon) * np.cos(np.radians(p.lat))) ** 2
+        code = str(tw.loc[d2.idxmin(), "id"]).replace("id", "")
+        js = _aemet_json(sess, f"/prediccion/especifica/municipio/horaria/{code}")
+        if not js:
+            print(f"aemet {p.point}: no forecast"); rc = 1; continue
+        x = js[0]
+        issued = pd.Timestamp(x["elaborado"]).tz_localize("Europe/Madrid").tz_convert("UTC").tz_localize(None)
+        rows = {}
+        for dia in x["prediccion"]["dia"]:
+            day = pd.Timestamp(dia["fecha"][:10])
+
+            def put(field, vals, conv):
+                for v in vals or []:
+                    if str(v.get("periodo", "")).isdigit() and v.get("value") not in (None, ""):
+                        t = (day + pd.Timedelta(hours=int(v["periodo"]))).tz_localize("Europe/Madrid", ambiguous="NaT",
+                                                                                     nonexistent="NaT")
+                        if t is not pd.NaT:
+                            rows.setdefault(t.tz_convert("UTC").tz_localize(None), {})[field] = conv(v)
+            put("temp_c", dia.get("temperatura"), lambda v: float(v["value"]))
+            put("sky_code", dia.get("estadoCielo"), lambda v: str(v["value"]))
+            put("precip_mm", dia.get("precipitacion"), lambda v: 0.0 if v["value"] == "Ip" else float(v["value"]))
+            put("wind10_ms", [w for w in dia.get("vientoAndRachaMax", []) if w.get("velocidad")],
+                lambda v: float(v["velocidad"][0]) / 3.6)
+        if not rows:
+            print(f"aemet {p.point}: empty forecast"); rc = 1; continue
+        d = pd.DataFrame.from_dict(rows, orient="index").sort_index()
+        d.insert(0, "valid_utc", d.index.strftime("%Y-%m-%d %H:%M"))
+        d.insert(0, "issued_utc", issued.strftime("%Y-%m-%d %H:%M"))
+        for c in ("temp_c", "wind10_ms", "sky_code", "precip_mm"):
+            if c not in d:
+                d[c] = None
+        import collect_fresh_runs as F
+        F._append(out_dir / p.point / f"{issued:%Y-%m}.csv.gz",
+                  d[["issued_utc", "valid_utc", "temp_c", "wind10_ms", "sky_code", "precip_mm"]].round(2),
+                  ["issued_utc", "valid_utc"])
+        n += 1
+        time.sleep(2)
+    print(f"aemet: {n} of {len(pts)} points stored", flush=True)
+    return rc
+
 if __name__ == "__main__":
     r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens, "om_prev": om_prev,
-         "ch2_official": ch2_official, "ch1_official": ch1_official, "mf_official": mf_official, "i2i_official": i2i_official, "meps_official": meps_official}[sys.argv[1]]()
+         "ch2_official": ch2_official, "ch1_official": ch1_official, "mf_official": mf_official, "i2i_official": i2i_official, "meps_official": meps_official, "aemet_towns": aemet_towns}[sys.argv[1]]()
     sys.exit(r or 0)
