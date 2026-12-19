@@ -291,12 +291,11 @@ def history(start, end):
 
 
 def history_gust(start, end):
-    """--set gust: member statistics of the 10 m gust at the core + extra points, one init month per read."""
-    import dask
-    import xarray as xr
-    dask.config.set(scheduler="threads", num_workers=16)
+    """--set gust: member statistics of the 10 m gust at the core + extra points. Reads one small lat/lon box per
+    zarr chunk holding points (a vectorised .sel over all points would load the whole box between them: OOM)."""
+    from concurrent.futures import ThreadPoolExecutor
     t0 = time.time()
-    ds = open_ds(parallel=True)
+    ds = open_ds(parallel=False)
     if "wind_gust_10m" not in ds.data_vars:
         print("wind_gust_10m not in the dataset", flush=True); return 1
     pts = pd.read_csv(POINTS)
@@ -304,7 +303,17 @@ def history_gust(start, end):
         x = pd.read_csv(EXTRA_POINTS)
         pts = pd.concat([pts, x[~x.point.isin(pts.point)]], ignore_index=True)
     lon = pts.lon.values % 360 if float(ds.longitude.max()) > 180 else pts.lon.values
-    plat, plon = xr.DataArray(pts.lat.values, dims="point"), xr.DataArray(lon, dims="point")
+    var = ds["wind_gust_10m"]
+    mem = [d for d in var.dims if d not in ("init_time", "lead_time", "latitude", "longitude")][0]
+    nmem = var.sizes[mem]
+    la, lo = ds.latitude.values, ds.longitude.values
+    ilat = np.array([int(np.abs(la - v).argmin()) for v in pts.lat.values])
+    ilon = np.array([int(np.abs(lo - v).argmin()) for v in lon])
+    ch = var.encoding.get("chunks") or var.encoding.get("preferred_chunks")
+    ck = dict(zip(var.dims, ch)) if isinstance(ch, (tuple, list)) else dict(ch or {})
+    cl, cn = int(ck.get("latitude", 32)), int(ck.get("longitude", 32))
+    keys = list(zip(ilat // cl, ilon // cn))
+    groups = [np.array([k for k, c in enumerate(keys) if c == u]) for u in sorted(set(keys))]
     inits = pd.DatetimeIndex(ds.init_time.values)
     inits = inits[(inits >= pd.Timestamp(start)) & (inits <= pd.Timestamp(end))]
     done = None
@@ -312,42 +321,53 @@ def history_gust(start, end):
         d = OUT / "points" / p
         m = {f.name[:7] for f in d.glob("*.csv.gz")} if d.exists() else set()
         done = m if done is None else done & m
+    done = done or set()
     last = max(done) if done else None
-    print(f"gust: {len(pts)} points, {len(inits)} runs in range, {len(done or ())} months stored", flush=True)
+    print(f"gust: {len(pts)} points in {len(groups)} chunk groups ({cl}x{cn} cells), {len(inits)} runs in range, "
+          f"{len(done)} months stored", flush=True)
+
+    def read(job):
+        i, init, grp = job
+        ii, jj = ilat[grp], ilon[grp]
+        err = ""
+        for k in range(3):
+            try:
+                box = var.sel(init_time=init, lead_time=LEADS).isel(
+                    latitude=slice(int(ii.min()), int(ii.max()) + 1), longitude=slice(int(jj.min()), int(jj.max()) + 1))
+                box = box.transpose("lead_time", "latitude", "longitude", mem).values
+                return i, grp, box[:, ii - ii.min(), jj - jj.min(), :]            # (lead, point, member)
+            except Exception as ex:
+                err = f"{type(ex).__name__}: {str(ex)[:120]}"
+                time.sleep(10 * (k + 1))
+        print(f"{init:%Y-%m-%d}: read failed ({err})", flush=True)
+        return i, grp, None
+
+    nl = len(LEADS)
+    lead_h = (LEADS / pd.Timedelta(hours=1)).astype(int)
     for m in sorted({i.strftime("%Y-%m") for i in inits}):
-        if m in (done or set()) and m != last:
+        if m in done and m != last:
             continue
         if time.time() - t0 > MAX_MIN * 60:
             print(f"time limit of {MAX_MIN} min reached; the rest next run", flush=True); break
         t1 = time.time()
         mi = inits[inits.strftime("%Y-%m") == m]
-        for k in range(3):
-            try:
-                g = (ds["wind_gust_10m"].sel(init_time=mi, lead_time=LEADS)
-                     .sel(latitude=plat, longitude=plon, method="nearest").load())
-                break
-            except Exception as ex:
-                if k == 2:
-                    print(f"{m}: read failed ({type(ex).__name__}: {str(ex)[:120]}), skipped", flush=True); g = None; break
-                time.sleep(30 * (k + 1))
-        if g is None:
-            continue
-        mem = [d for d in g.dims if d not in ("init_time", "lead_time", "point")]
-        g = g.transpose("init_time", "lead_time", "point", *mem)
-        a = g.values                                           # (init, lead, point, member)
-        nl = len(LEADS)
-        lead_h = (LEADS / pd.Timedelta(hours=1)).astype(int)
+        a = np.full((len(mi), nl, len(pts), nmem), np.nan, dtype="float32")
+        with ThreadPoolExecutor(8) as ex:
+            for i, grp, x in ex.map(read, [(i, init, g) for i, init in enumerate(mi) for g in groups]):
+                if x is not None:
+                    a[i][:, grp, :] = x
         for j, p in enumerate(pts.point):
             parts = []
             for i, init in enumerate(mi):
                 x = a[i, :, j, :]
                 if np.isnan(x).all():
                     continue
-                parts.append(pd.DataFrame({
-                    "init_utc": np.repeat(init.strftime("%Y-%m-%d %H:%M"), nl), "lead_h": lead_h,
-                    "valid_utc": (init + LEADS).strftime("%Y-%m-%d %H:%M"),
-                    "gust10_ms_ctl": x[:, 0], "gust10_ms_mean": np.nanmean(x, axis=1),
-                    "gust10_ms_sd": np.nanstd(x, axis=1), "gust10_ms_p90": np.nanpercentile(x, 90, axis=1)}))
+                with np.errstate(all="ignore"):
+                    parts.append(pd.DataFrame({
+                        "init_utc": np.repeat(init.strftime("%Y-%m-%d %H:%M"), nl), "lead_h": lead_h,
+                        "valid_utc": (init + LEADS).strftime("%Y-%m-%d %H:%M"),
+                        "gust10_ms_ctl": x[:, 0], "gust10_ms_mean": np.nanmean(x, axis=1),
+                        "gust10_ms_sd": np.nanstd(x, axis=1), "gust10_ms_p90": np.nanpercentile(x, 90, axis=1)}))
             if parts:
                 append(OUT / "points" / p / f"{m}.csv.gz", pd.concat(parts))
         print(f"{m}: {len(mi)} runs x {len(pts)} points in {time.time() - t1:.0f}s "
