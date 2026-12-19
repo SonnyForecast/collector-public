@@ -47,7 +47,14 @@ def report(name, ok, msg):
 
 def safe(name, fn):
     try:
-        fn()
+        try:
+            fn()
+        except (requests.ConnectionError, requests.Timeout):
+            # one retry after 30 s: a single dropped connection (DWD 19 Dec 2026, "Remote end closed connection") is
+            # not a source outage, and the collectors around it fetched fine
+            import time
+            time.sleep(30)
+            fn()
     except Exception as ex:                       # type and short reason only (no URL with parameters, no body)
         report(name, False, f"{type(ex).__name__}: {re.sub(r'https?://[^ ]+', '<url>', str(ex))[:120]}")
 
