@@ -1123,7 +1123,7 @@ def aemet_towns():
 
             def put(field, vals, conv):
                 for v in vals or []:
-                    if str(v.get("periodo", "")).isdigit() and v.get("value") not in (None, ""):
+                    if str(v.get("periodo", "")).isdigit() and (v.get("value") not in (None, "") or v.get("velocidad")):
                         t = (day + pd.Timedelta(hours=int(v["periodo"]))).tz_localize("Europe/Madrid", ambiguous="NaT",
                                                                                      nonexistent="NaT")
                         if t is not pd.NaT:
@@ -1133,17 +1133,19 @@ def aemet_towns():
             put("precip_mm", dia.get("precipitacion"), lambda v: 0.0 if v["value"] == "Ip" else float(v["value"]))
             put("wind10_ms", [w for w in dia.get("vientoAndRachaMax", []) if w.get("velocidad")],
                 lambda v: float(v["velocidad"][0]) / 3.6)
+            put("gust10_ms", [w for w in dia.get("vientoAndRachaMax", []) if not w.get("velocidad")],   # racha max
+                lambda v: float(v["value"]) / 3.6)
         if not rows:
             print(f"aemet {p.point}: empty forecast"); rc = 1; continue
         d = pd.DataFrame.from_dict(rows, orient="index").sort_index()
         d.insert(0, "valid_utc", d.index.strftime("%Y-%m-%d %H:%M"))
         d.insert(0, "issued_utc", issued.strftime("%Y-%m-%d %H:%M"))
-        for c in ("temp_c", "wind10_ms", "sky_code", "precip_mm"):
+        for c in ("temp_c", "wind10_ms", "sky_code", "precip_mm", "gust10_ms"):
             if c not in d:
                 d[c] = None
         import collect_fresh_runs as F
         F._append(out_dir / p.point / f"{issued:%Y-%m}.csv.gz",
-                  d[["issued_utc", "valid_utc", "temp_c", "wind10_ms", "sky_code", "precip_mm"]].round(2),
+                  d[["issued_utc", "valid_utc", "temp_c", "wind10_ms", "sky_code", "precip_mm", "gust10_ms"]].round(2),
                   ["issued_utc", "valid_utc"])
         n += 1
         time.sleep(2)
@@ -1151,70 +1153,7 @@ def aemet_towns():
     return rc
 
 
-def aemet_harmonie():
-    """AEMET HARMONIE-AROME 2.5 km, Peninsula + Balearics, from the website download (www.aemet.es "modelos/download/
-    harmonie/pb": a tar.gz of hourly GeoTIFFs of the latest run, valid from init+1 h to +48 h; use and reproduction
-    allowed if AEMET is named as the author). Added 19 Dec 2026, PV multi-weather test. AEMET keeps only the latest run,
-    so every call stores the run it finds (init = first valid hour - 1 h, fetched_utc = time of download). Raw values
-    of the fields at the nearest pixel of each point inside the domain, column = AEMET field code (11 temperature,
-    32 wind speed, 207, 228 gust, 61_1HH 1-h precipitation, 71 cloud cover; units to be checked against the help page)
-    -> data/weather_fc/history_aemet_harmonie/<point>/<yyyy-mm>.csv.gz."""
-    import io
-    import tarfile
-    import rasterio
-    import collect_fresh_runs as F
-    url = "https://www.aemet.es/es/api-eltiempo/modelos/download/harmonie/pb"
-    try:
-        r = requests.get(url, headers=UA, timeout=900)
-    except requests.RequestException as e:
-        print(f"aemet_harmonie: download failed ({type(e).__name__})"); return 1
-    if not r.ok or r.content[:2] != b"\x1f\x8b":
-        print(f"aemet_harmonie: HTTP {r.status_code}, not a tar.gz"); return 1
-    fetched = pd.Timestamp.now("UTC").tz_localize(None).strftime("%Y-%m-%d %H:%M")
-    tf = tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz")
-    pts = _points()
-    vals, idx = {}, None
-    for m in tf.getmembers():
-        g = re.match(r"down_(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\+00:00_(\w+)\.tif$", m.name)
-        if not g:
-            continue
-        valid, code = pd.Timestamp(g.group(1)), g.group(2)
-        with rasterio.open(io.BytesIO(tf.extractfile(m).read())) as ds:
-            if idx is None:
-                idx = []
-                for p in pts.itertuples():
-                    rr, cc = ds.index(float(p.lon), float(p.lat))
-                    idx.append((rr, cc) if 0 <= rr < ds.height and 0 <= cc < ds.width else None)
-            a = ds.read(1)
-            nod = ds.nodata
-        vals[(valid, code)] = [None if ij is None or (nod is not None and a[ij] == nod) else float(a[ij]) for ij in idx]
-    if not vals:
-        print("aemet_harmonie: no GeoTIFF in the archive"); return 1
-    valids = sorted({v for v, _ in vals})
-    codes = sorted({c for _, c in vals})
-    init = valids[0] - pd.Timedelta(hours=1)
-    key = init.strftime("%Y-%m-%d %H:%M")
-    rows = []
-    for k, p in enumerate(pts.point):
-        if idx[k] is None:
-            continue
-        for v in valids:
-            rows.append([p, key, int((v - init) / pd.Timedelta(hours=1)), v.strftime("%Y-%m-%d %H:%M"), fetched]
-                        + [vals.get((v, c), [None] * len(pts))[k] for c in codes])
-    d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "fetched_utc"] + [f"f{c}" for c in codes])
-    out_dir = WX / "history_aemet_harmonie"
-    n_new = 0
-    for p, g in d.groupby("point"):
-        f = out_dir / p / f"{init:%Y-%m}.csv.gz"
-        if f.exists() and key in set(pd.read_csv(f, usecols=["init_utc"]).init_utc):
-            continue                      # run already stored by an earlier call
-        F._append(f, g.drop(columns="point").round(3), ["init_utc", "lead_h"])
-        n_new += 1
-    print(f"aemet_harmonie {key}: {len(valids)} leads, fields {codes}, {d.point.nunique()} points inside, "
-          f"{n_new} new", flush=True)
-    return 0
-
 if __name__ == "__main__":
     r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens, "om_prev": om_prev,
-         "ch2_official": ch2_official, "ch1_official": ch1_official, "mf_official": mf_official, "i2i_official": i2i_official, "meps_official": meps_official, "aemet_towns": aemet_towns, "aemet_harmonie": aemet_harmonie}[sys.argv[1]]()
+         "ch2_official": ch2_official, "ch1_official": ch1_official, "mf_official": mf_official, "i2i_official": i2i_official, "meps_official": meps_official, "aemet_towns": aemet_towns}[sys.argv[1]]()
     sys.exit(r or 0)
