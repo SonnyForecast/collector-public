@@ -135,7 +135,8 @@ def _arr_stac(init, src="icon_ch2"):
     except (requests.RequestException, ValueError):
         return [(src, step, -1, None)]
     hz = {pd.Timedelta(f["properties"]["forecast:horizon"].replace("P", "").replace("DT", "D ").replace("H", "h")
-                       .replace("M", "m").replace("S", "s")) / pd.Timedelta(hours=1): f for f in feats}
+                       .replace("M", "m").replace("S", "s")) / pd.Timedelta(hours=1): f for f in feats
+          if "forecast:horizon" in f.get("properties", {})}       # some STAC items come without it (19 Dec 2026)
     need = [h for h in hz if h <= step]
     if step not in hz:
         return [(src, step, 0, None)]
@@ -965,7 +966,7 @@ def meps_official():
     todo = [i for i in inits if i.strftime("%Y-%m-%d %H:%M") not in stored.get(f"{i:%Y-%m}.csv.gz", set())
             and i + pd.Timedelta(hours=4) < pd.Timestamp.now("UTC").tz_localize(None)]
     print(f"meps: {len(todo)} runs to fetch from {start:%Y-%m-%d} (max {max_runs})", flush=True)
-    grids, rc, t0, n_ok = {}, 0, time.time(), 0
+    grids, rc, t0, n_ok, fails = {}, 0, time.time(), 0, 0
     for init in todo[:max_runs]:
         if time.time() - t0 > max_min * 60:
             print(f"meps: --max-minutes {max_min:.0f} reached", flush=True); break
@@ -974,12 +975,19 @@ def meps_official():
         if url is None:
             print(f"meps {key}: not archived", flush=True); continue
         try:
-            nc = Dataset(url)
+            try:
+                nc = Dataset(url)
+            except OSError:
+                time.sleep(5)               # one retry: thredds answers a DAP error now and then
+                nc = Dataset(url)
         except OSError as e:
-            print(f"meps {key}: open failed ({str(e)[:80]})", flush=True); rc = 1
-            if "Access" in str(e) or "40" in str(e):
-                break                       # refused: stop, do not hammer the server
+            print(f"meps {key}: open failed ({str(e)[:60]})", flush=True); rc = 1
+            fails += 1
+            if "Access denied" in str(e) or "HTTP 403" in str(e) or fails >= 8:
+                print("meps: stopping (refused or 8 open failures in a row)", flush=True)
+                break                       # do not hammer the server
             continue
+        fails = 0
         try:
             names = {k: next((c for c in cands if c in nc.variables), None) for k, cands in MEPS_VARS.items()}
             if not all(names[k] for k in ("temp", "u", "v")):
