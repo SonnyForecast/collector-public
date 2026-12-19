@@ -135,7 +135,8 @@ def _arr_stac(init, src="icon_ch2"):
     except (requests.RequestException, ValueError):
         return [(src, step, -1, None)]
     hz = {pd.Timedelta(f["properties"]["forecast:horizon"].replace("P", "").replace("DT", "D ").replace("H", "h")
-                       .replace("M", "m").replace("S", "s")) / pd.Timedelta(hours=1): f for f in feats}
+                       .replace("M", "m").replace("S", "s")) / pd.Timedelta(hours=1): f for f in feats
+          if "forecast:horizon" in f.get("properties", {})}       # some STAC items come without it (19 Dec 2026)
     need = [h for h in hz if h <= step]
     if step not in hz:
         return [(src, step, 0, None)]
