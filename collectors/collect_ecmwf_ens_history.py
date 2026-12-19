@@ -293,8 +293,10 @@ def history(start, end):
 def history_gust(start, end):
     """--set gust: member statistics of the 10 m gust at the core + extra points. Reads one small lat/lon box per
     zarr chunk holding points (a vectorised .sel over all points would load the whole box between them: OOM)."""
-    from concurrent.futures import ThreadPoolExecutor
+    import sys
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
     t0 = time.time()
+    hung = 0
     ds = open_ds(parallel=False)
     if "wind_gust_10m" not in ds.data_vars:
         print("wind_gust_10m not in the dataset", flush=True); return 1
@@ -352,10 +354,19 @@ def history_gust(start, end):
         t1 = time.time()
         mi = inits[inits.strftime("%Y-%m") == m]
         a = np.full((len(mi), nl, len(pts), nmem), np.nan, dtype="float32")
-        with ThreadPoolExecutor(8) as ex:
-            for i, grp, x in ex.map(read, [(i, init, g) for i, init in enumerate(mi) for g in groups]):
-                if x is not None:
-                    a[i][:, grp, :] = x
+        ex = ThreadPoolExecutor(8)                 # a read can hang without a network timeout: wait at most 5 min
+        futs = [ex.submit(read, (i, init, g)) for i, init in enumerate(mi) for g in groups]
+        for fu in futs:
+            try:
+                i, grp, x = fu.result(timeout=300)
+            except FuturesTimeout:
+                hung += 1
+                continue
+            if x is not None:
+                a[i][:, grp, :] = x
+        ex.shutdown(wait=False, cancel_futures=True)
+        if hung:
+            print(f"{m}: {hung} reads hung so far; stopping after this month", flush=True)
         for j, p in enumerate(pts.point):
             parts = []
             for i, init in enumerate(mi):
@@ -368,10 +379,15 @@ def history_gust(start, end):
                         "valid_utc": (init + LEADS).strftime("%Y-%m-%d %H:%M"),
                         "gust10_ms_ctl": x[:, 0], "gust10_ms_mean": np.nanmean(x, axis=1),
                         "gust10_ms_sd": np.nanstd(x, axis=1), "gust10_ms_p90": np.nanpercentile(x, 90, axis=1)}))
-            if parts:
+            if parts and not hung:                 # a month with hung reads is not written (resumes next run)
                 append(OUT / "points" / p / f"{m}.csv.gz", pd.concat(parts))
         print(f"{m}: {len(mi)} runs x {len(pts)} points in {time.time() - t1:.0f}s "
               f"(total {(time.time() - t0) / 60:.0f} min)", flush=True)
+        if hung:
+            break
+    if hung:                                       # hung threads would block the interpreter exit: leave now
+        sys.stdout.flush()
+        os._exit(1)
     return 0
 
 

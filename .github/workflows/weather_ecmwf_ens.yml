@@ -93,8 +93,10 @@ jobs:
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "ECMWF ENS weather history $(date -u +%Y-%m-%d) (collector-public)"
-          for i in 1 2 3 4 5; do
-            if git pull -q --rebase && git push -q; then echo "pushed"; break; fi
-            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+          ok=0
+          for i in 1 2 3 4 5 6 7 8; do       # HF quota = 1000 requests / 5 min per account: back off ~25 min in all
+            if git pull -q --rebase && git push -q; then echo "pushed"; ok=1; break; fi
+            sleep $((60 * i + RANDOM % 60))
           done
+          if [ $ok = 0 ]; then echo "::error::push failed (HF rate limit?); collected data not stored"; exit 1; fi
           exit $rc
