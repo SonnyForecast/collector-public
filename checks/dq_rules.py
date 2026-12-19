@@ -104,6 +104,8 @@ ACCEPTED = [
      "europe/ copy, not DST); readers use the TSO forecast there until Swissgrid covers it", "2026-12-15, user"),
     ("outlier:entsoe/europe/gen_SK.csv", "SK oil ~117 MW on 15 Dec 2026 09-11 UTC (usual ~59, a second unit), same "
      "in the independent ENTSO-E copy; values kept", "2026-12-19, user"),
+    ("timezone:entsoe/europe/gen_EE.csv", "EE 'solar' holds 60-80 MW after sunset (Dec 2026), same at the source; not a "
+     "time shift. Readers count solar outside daylight as an unknown-type plant; under watch", "2026-12-19, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
