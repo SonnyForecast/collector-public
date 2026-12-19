@@ -293,11 +293,10 @@ def history(start, end):
 def history_gust(start, end):
     """--set gust: member statistics of the 10 m gust at the core + extra points. Reads one small lat/lon box per
     zarr chunk holding points (a vectorised .sel over all points would load the whole box between them: OOM)."""
-    import sys
-    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
+    import dask
+    dask.config.set(scheduler="threads", num_workers=16)
     t0 = time.time()
-    hung = 0
-    ds = open_ds(parallel=False)
+    ds = open_ds(parallel=True)            # dask reads (threads over the plain zarr backend hung after ~30 min)
     if "wind_gust_10m" not in ds.data_vars:
         print("wind_gust_10m not in the dataset", flush=True); return 1
     pts = pd.read_csv(POINTS)
@@ -328,22 +327,6 @@ def history_gust(start, end):
     print(f"gust: {len(pts)} points in {len(groups)} chunk groups ({cl}x{cn} cells), {len(inits)} runs in range, "
           f"{len(done)} months stored", flush=True)
 
-    def read(job):
-        i, init, grp = job
-        ii, jj = ilat[grp], ilon[grp]
-        err = ""
-        for k in range(3):
-            try:
-                box = var.sel(init_time=init, lead_time=LEADS).isel(
-                    latitude=slice(int(ii.min()), int(ii.max()) + 1), longitude=slice(int(jj.min()), int(jj.max()) + 1))
-                box = box.transpose("lead_time", "latitude", "longitude", mem).values
-                return i, grp, box[:, ii - ii.min(), jj - jj.min(), :]            # (lead, point, member)
-            except Exception as ex:
-                err = f"{type(ex).__name__}: {str(ex)[:120]}"
-                time.sleep(10 * (k + 1))
-        print(f"{init:%Y-%m-%d}: read failed ({err})", flush=True)
-        return i, grp, None
-
     nl = len(LEADS)
     lead_h = (LEADS / pd.Timedelta(hours=1)).astype(int)
     for m in sorted({i.strftime("%Y-%m") for i in inits}):
@@ -354,19 +337,26 @@ def history_gust(start, end):
         t1 = time.time()
         mi = inits[inits.strftime("%Y-%m") == m]
         a = np.full((len(mi), nl, len(pts), nmem), np.nan, dtype="float32")
-        ex = ThreadPoolExecutor(8)                 # a read can hang without a network timeout: wait at most 5 min
-        futs = [ex.submit(read, (i, init, g)) for i, init in enumerate(mi) for g in groups]
-        for fu in futs:
+        lazy, keys = [], []
+        for i, init in enumerate(mi):
+            for grp in groups:
+                ii, jj = ilat[grp], ilon[grp]
+                lazy.append(var.sel(init_time=init, lead_time=LEADS).isel(
+                    latitude=slice(int(ii.min()), int(ii.max()) + 1), longitude=slice(int(jj.min()), int(jj.max()) + 1))
+                    .transpose("lead_time", "latitude", "longitude", mem).data)
+                keys.append((i, grp, ii - ii.min(), jj - jj.min()))
+        got = None
+        for k in range(3):
             try:
-                i, grp, x = fu.result(timeout=300)
-            except FuturesTimeout:
-                hung += 1
-                continue
-            if x is not None:
-                a[i][:, grp, :] = x
-        ex.shutdown(wait=False, cancel_futures=True)
-        if hung:
-            print(f"{m}: {hung} reads hung so far; stopping after this month", flush=True)
+                got = dask.compute(*lazy)
+                break
+            except Exception as ex:
+                print(f"{m}: read failed ({type(ex).__name__}: {str(ex)[:120]}), retry {k + 1}", flush=True)
+                time.sleep(30 * (k + 1))
+        if got is None:
+            print(f"{m}: skipped after 3 failed reads", flush=True); continue
+        for (i, grp, di, dj), box in zip(keys, got):
+            a[i][:, grp, :] = np.asarray(box)[:, di, dj, :]
         for j, p in enumerate(pts.point):
             parts = []
             for i, init in enumerate(mi):
@@ -379,15 +369,10 @@ def history_gust(start, end):
                         "valid_utc": (init + LEADS).strftime("%Y-%m-%d %H:%M"),
                         "gust10_ms_ctl": x[:, 0], "gust10_ms_mean": np.nanmean(x, axis=1),
                         "gust10_ms_sd": np.nanstd(x, axis=1), "gust10_ms_p90": np.nanpercentile(x, 90, axis=1)}))
-            if parts and not hung:                 # a month with hung reads is not written (resumes next run)
+            if parts:
                 append(OUT / "points" / p / f"{m}.csv.gz", pd.concat(parts))
         print(f"{m}: {len(mi)} runs x {len(pts)} points in {time.time() - t1:.0f}s "
               f"(total {(time.time() - t0) / 60:.0f} min)", flush=True)
-        if hung:
-            break
-    if hung:                                       # hung threads would block the interpreter exit: leave now
-        sys.stdout.flush()
-        os._exit(1)
     return 0
 
 
