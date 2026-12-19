@@ -303,6 +303,9 @@ PREV_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "shortwa
              "cloud_cover": "cloud_pct", "wind_gusts_10m": "gust10_ms"}     # gusts added 19 Dec 2026
 
 
+LONG_NAMES = {"wind_speed_100m": "wind100_ms", "wind_gusts_10m": "gust10_ms", "direct_radiation": "dni_wm2"}
+
+
 def om_prev():
     """Open-Meteo Previous Runs archive (free tier = RESEARCH ONLY, non-commercial) for models whose single-runs
     archive is short: per point and valid hour the value of the run ~1 day and ~2 days earlier (Open-Meteo
@@ -312,21 +315,30 @@ def om_prev():
     models = (_arg("--models") or "icon_ch2").split(",")
     start = pd.Timestamp(_arg("--start", "2025-07-29"))
     end = pd.Timestamp(NOW).tz_localize(None).floor("D") - pd.Timedelta(days=2)
-    pts = _points()
+    # options (19 Dec 2026, D+7 multi-weather test); defaults keep the output above unchanged:
+    #   --prev-vars v1,v2   Open-Meteo variables (default PREV_VARS); --prev-days 3,4,5,6,7 (default 1,2);
+    #   --core-only         the 37 points of points.csv only; --long  write to history_om_prev/long/<model>/;
+    #   a model not in RUNS is used as a raw Open-Meteo id (e.g. gfs_global, ecmwf_ifs025, gem_global).
+    pvars = {v: PREV_VARS.get(v, LONG_NAMES.get(v, v)) for v in _arg("--prev-vars").split(",")} \
+        if _arg("--prev-vars") else PREV_VARS
+    days = [int(x) for x in _arg("--prev-days", "1,2").split(",")]
+    pts = _points(extra="--core-only" not in sys.argv)
+    base = WX / "history_om_prev" / ("long" if "--long" in sys.argv else "")
     sess, calls, t0 = requests.Session(), 0, time.time()
-    hourly = ",".join(f"{v}_previous_day{n}" for v in PREV_VARS for n in (1, 2))
+    hourly = ",".join(f"{v}_previous_day{n}" for v in pvars for n in days)
+    want = [f"{c}_d{n}" for c in pvars.values() for n in days]
     for m in models:
-        om_id = RUNS[m][0]
-        outside = _empty(m)
+        om_id = RUNS[m][0] if m in RUNS else m
+        outside = _empty(m) if m in RUNS else set()
         stored, new_out = 0, set()
         for p in pts.itertuples():
             if p.point in outside:
                 continue
             codes = []
-            f = WX / "history_om_prev" / m / f"{p.point}.csv.gz"
+            f = base / m / f"{p.point}.csv.gz"
             old = pd.read_csv(f) if f.exists() else None
             s0 = start if old is None else max(start, pd.Timestamp(old.valid_utc.max()).floor("D"))
-            if old is not None and "gust10_ms_d2" not in old:      # stored before gusts were added: refetch once
+            if old is not None and any(c not in old for c in want):     # e.g. stored before gusts: refetch once
                 s0 = start
             parts = []
             for a in pd.date_range(s0, end, freq="60D"):
@@ -343,14 +355,17 @@ def om_prev():
                     except requests.RequestException:
                         time.sleep(10)
                 codes.append(r.status_code)
-                if r.status_code == 400 and len(codes) == 1:       # outside the model domain: one try is enough
+                if r.status_code == 400 and len(codes) == 1 and "--long" not in sys.argv:   # outside the domain
                     break
                 if not r.ok:
-                    print(f"  {p.point}: status {r.status_code}", flush=True); continue
+                    print(f"  {p.point}: status {r.status_code}", flush=True)
+                    if "--long" in sys.argv and r.status_code != 400:   # keep the file gap-free: resume next run
+                        break
+                    continue
                 h = pd.DataFrame(r.json().get("hourly", {}))
                 if h.empty:
                     continue
-                ren = {f"{v}_previous_day{n}": f"{c}_d{n}" for v, c in PREV_VARS.items() for n in (1, 2)}
+                ren = {f"{v}_previous_day{n}": f"{c}_d{n}" for v, c in pvars.items() for n in days}
                 h = h.rename(columns=ren).rename(columns={"time": "valid_utc"})
                 parts.append(h)
                 time.sleep(0.5)
@@ -363,13 +378,15 @@ def om_prev():
                 new_out.add(p.point)
                 continue
             d["valid_utc"] = pd.to_datetime(d.valid_utc).dt.strftime("%Y-%m-%d %H:%M")
+            if "--long" in sys.argv:                                   # hours before the model's archive starts
+                d = d.dropna(how="all", subset=[c for c in want if c in d])
             if old is not None:
                 d = pd.concat([old, d])
             d = d.drop_duplicates("valid_utc", keep="last").sort_values("valid_utc")
             f.parent.mkdir(parents=True, exist_ok=True)
             d.to_csv(f, index=False)
             stored += 1
-        if new_out:      # the single-runs archive answers these points with 400 too: om_history skips them from now on
+        if new_out and m in RUNS:      # the single-runs archive answers these points with 400 too: om_history skips them from now on
             f = WX / "history_om_runs" / m / "_outside_domain.csv"
             f.parent.mkdir(parents=True, exist_ok=True)
             pd.DataFrame({"point": sorted(outside | new_out)}).to_csv(f, index=False)
