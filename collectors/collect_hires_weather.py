@@ -1061,7 +1061,8 @@ def meps_official():
         if n_ok <= 3 or n_ok % 25 == 0:
             print(f"meps {key}: {d.point.nunique()} points, {t1} leads written ({time.time() - t0:.0f} s, {n_ok} runs)", flush=True)
     print(f"meps: {n_ok} runs written ({time.time() - t0:.0f} s)", flush=True)
-    return rc
+    # a run that failed is not stored and is retried by the next call; fail the job only when nothing could be read
+    return rc if n_ok == 0 and todo else 0
 
 if __name__ == "__main__":
     r = {"arome_official": arome_official, "arrival": arrival, "om_history": om_history, "aifs_history": aifs_history, "aifs_ens": aifs_ens, "om_prev": om_prev,
