@@ -311,6 +311,8 @@ def _dwd_v1(model, var, init, step):
     """URL of one step of one variable of a DWD run in the v1 open-data layout (uncompressed GRIB2)."""
     return f"{DWD_V1}/{model}/p/{var}/r/{init:%Y-%m-%dT%H}%3A00/s/PT{step:03d}H00M.grib2"
 DWD_VARS = ["T_2M", "U_10M", "V_10M", "CLCT", "ASWDIR_S", "ASWDIFD_S"]
+DWD_OPT = ["VMAX_10M"]     # 19 Dec 2026: 10 m gust (max since the previous output step) -> gust10_ms; optional, a
+                           # missing gust file leaves the cell empty and never skips the run
 DWD_LEADS = range(0, 73)
 
 
@@ -434,8 +436,10 @@ def _icon_dwd(model, hours, leads, keep, every):
         if key in done:
             print(f"{key}: stored", flush=True); continue
         jobs = [(v, n, _dwd_v1(model, v, init, n)) for v in DWD_VARS for n in leads]
+        ojobs = [(v, n, _dwd_v1(model, v, init, n)) for v in DWD_OPT for n in leads]
         with ThreadPoolExecutor(16) as ex:
             raws = list(ex.map(lambda j: get(j[2]), jobs))
+            oraws = list(ex.map(lambda j: get(j[2]), ojobs))
         cells = None                    # v1 layout: native icosahedral grid; cell centres from CLAT / CLON
         try:
             cl = [get(_dwd_v1(model, c, init, 0)) for c in ("CLAT", "CLON")]
@@ -468,6 +472,21 @@ def _icon_dwd(model, hours, leads, keep, every):
                 vals[(v, n)], units[v] = x, (g["units"], g["shortName"])
         except Exception as e:                                             # log the error class and reason only
             print(f"{key}: decode failed ({type(e).__name__}: {str(e)[:80]})", flush=True); rc = 1; continue
+        ovals = {}
+        for (v, n, _), raw in zip(ojobs, oraws):                           # optional fields: errors only log
+            if raw is None:
+                continue
+            try:
+                if cells is not None:
+                    allv, g = _grib_values(raw)
+                    x = allv[cells]
+                else:
+                    x, g = _grib_points(raw, pts)
+                if g["units"] in ("m s**-1", "m s-1") and f"{g['dataDate']}{g['dataTime']:04d}" == init.strftime("%Y%m%d%H%M"):
+                    ovals[(v, n)] = x
+            except Exception:
+                pass
+        print(f"{key}: optional fields {DWD_OPT}: {len(ovals)} of {len(ojobs)} files read", flush=True)
         wm2 = ("W m**-2", "W m-2")                                         # both spellings seen (v1: "W m-2")
         want = {"T_2M": ("K",), "U_10M": ("m s**-1", "m s-1"), "V_10M": ("m s**-1", "m s-1"), "CLCT": ("%",),
                 "ASWDIR_S": wm2, "ASWDIFD_S": wm2}
@@ -483,11 +502,12 @@ def _icon_dwd(model, hours, leads, keep, every):
             for k, p in enumerate(pts.point):
                 ghi = None if n == 0 else max(0.0, float(rad["ASWDIR_S"][k] + rad["ASWDIFD_S"][k]))  # de-averaging
                 # leaves night values of about -0.2 W/m2 (rounding of the averages); 0 there, as the GFS reader does
+                gu = ovals.get(("VMAX_10M", n))
                 rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
                              vals[("T_2M", n)][k] - 273.15, float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
-                             ghi, vals[("CLCT", n)][k]))
+                             ghi, vals[("CLCT", n)][k], None if gu is None else float(gu[k])))
         d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
-                                        "cloud_pct"])
+                                        "cloud_pct", "gust10_ms"])
         print(f"{key}: {len(jobs)} files, {len(pts)} points, {int(d.temp_c.notna().sum())} rows with values; units "
               f"as expected", flush=True)                                  # counts only (public log)
         if cells is not None and model != "icon-eu":

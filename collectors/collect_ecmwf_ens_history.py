@@ -31,6 +31,10 @@ run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_
   --set long (7 Dec 2026, Open-Meteo swap of the HPFC spot forecast D+2..D+7): the 37 points only, leads 45-198 h
              (3-hourly to 144 h, then 6-hourly; ghi after 144 h is the mean flux over the 6 h ending at valid_utc),
              same columns as points/ -> data/weather_fc/history_ens_long/points/<point>/<yyyy-mm>.csv.gz.
+  --set gust (19 Dec 2026, gust test): 10 m wind gust (dataset variable wind_gust_10m) at the 37 points of points.csv
+             AND this repo's points/extra_points.csv (all of Europe, nearest cell, no box), leads 0-96 h ->
+             data/weather_fc/history_ens_gust/points/<point>/<yyyy-mm>.csv.gz, columns init_utc, lead_h, valid_utc,
+             gust10_ms_ctl, gust10_ms_mean, gust10_ms_sd, gust10_ms_p90 (over the 51 members). Point reads only.
 One file per init month, so the daily update rewrites only the current month (keeps the data repo's history small).
 Resumable by month (months stored for every point and region are skipped); stops after ENS_MAX_MIN minutes.
 """
@@ -81,6 +85,7 @@ SETS = {
                              "FR_PVCAP": ("FR", "pv"), "CH_PVCAP": ("CH", "pv")}),
     "long": dict(points=POINTS, out="history_ens_long", countries={}, sub={}, sea={},
                  leads=pd.to_timedelta(np.r_[np.arange(45, 145, 3), np.arange(150, 199, 6)], unit="h")),
+    "gust": dict(points=POINTS, out="history_ens_gust", countries={}, sub={}, sea={}, gust=True),
     "cap": dict(points=None, out="history_ens_cap", countries={}, sub={}, sea={},
                 cap={"DE_WINDCAP": ("DE", "wind"), "DE_PVCAP": ("DE", "pv"), "FR_WINDCAP": ("FR", "wind"),
                      "FR_PVCAP": ("FR", "pv"), "CH_PVCAP": ("CH", "pv")}),
@@ -88,14 +93,17 @@ SETS = {
 CAP = None                                         # {region: (country, tech)} for --set cap
 MEMBERS = False                                    # --set members / members_cap: write every member, leads 21-72 h
 MEMBER_LEADS = pd.to_timedelta(np.arange(21, 73, 3), unit="h")
+GUST = False                                       # --set gust: history_gust() instead of history()
+EXTRA_POINTS = Path(__file__).resolve().parent.parent / "points" / "extra_points.csv"
 
 
 def use_set(name):
     """Switch the module to a point / region set (keeps the core defaults when name == 'core')."""
-    global POINTS, OUT, COUNTRIES, SUBREGIONS, SEA, KEEP, CAP, MEMBERS, LEADS
+    global POINTS, OUT, COUNTRIES, SUBREGIONS, SEA, KEEP, CAP, MEMBERS, LEADS, GUST
     c = SETS[name]
     if name == "core":
         return
+    GUST = bool(c.get("gust"))
     CAP = c.get("cap")
     POINTS = c["points"]
     OUT = DATA_HOME / "data" / "weather_fc" / c["out"]
@@ -282,6 +290,107 @@ def history(start, end):
         print(f"{m}: {len(mi)} runs in {time.time() - t1:.0f}s (total {(time.time() - t0) / 60:.0f} min)", flush=True)
 
 
+def history_gust(start, end):
+    """--set gust: member statistics of the 10 m gust at the core + extra points. Reads one small lat/lon box per
+    zarr chunk holding points (a vectorised .sel over all points would load the whole box between them: OOM)."""
+    import sys
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
+    t0 = time.time()
+    hung = 0
+    ds = open_ds(parallel=False)
+    if "wind_gust_10m" not in ds.data_vars:
+        print("wind_gust_10m not in the dataset", flush=True); return 1
+    pts = pd.read_csv(POINTS)
+    if EXTRA_POINTS.exists():
+        x = pd.read_csv(EXTRA_POINTS)
+        pts = pd.concat([pts, x[~x.point.isin(pts.point)]], ignore_index=True)
+    lon = pts.lon.values % 360 if float(ds.longitude.max()) > 180 else pts.lon.values
+    var = ds["wind_gust_10m"]
+    mem = [d for d in var.dims if d not in ("init_time", "lead_time", "latitude", "longitude")][0]
+    nmem = var.sizes[mem]
+    la, lo = ds.latitude.values, ds.longitude.values
+    ilat = np.array([int(np.abs(la - v).argmin()) for v in pts.lat.values])
+    ilon = np.array([int(np.abs(lo - v).argmin()) for v in lon])
+    ch = var.encoding.get("chunks") or var.encoding.get("preferred_chunks")
+    ck = dict(zip(var.dims, ch)) if isinstance(ch, (tuple, list)) else dict(ch or {})
+    cl, cn = int(ck.get("latitude", 32)), int(ck.get("longitude", 32))
+    keys = list(zip(ilat // cl, ilon // cn))
+    groups = [np.array([k for k, c in enumerate(keys) if c == u]) for u in sorted(set(keys))]
+    inits = pd.DatetimeIndex(ds.init_time.values)
+    inits = inits[(inits >= pd.Timestamp(start)) & (inits <= pd.Timestamp(end))]
+    done = None
+    for p in pts.point:
+        d = OUT / "points" / p
+        m = {f.name[:7] for f in d.glob("*.csv.gz")} if d.exists() else set()
+        done = m if done is None else done & m
+    done = done or set()
+    last = max(done) if done else None
+    print(f"gust: {len(pts)} points in {len(groups)} chunk groups ({cl}x{cn} cells), {len(inits)} runs in range, "
+          f"{len(done)} months stored", flush=True)
+
+    def read(job):
+        i, init, grp = job
+        ii, jj = ilat[grp], ilon[grp]
+        err = ""
+        for k in range(3):
+            try:
+                box = var.sel(init_time=init, lead_time=LEADS).isel(
+                    latitude=slice(int(ii.min()), int(ii.max()) + 1), longitude=slice(int(jj.min()), int(jj.max()) + 1))
+                box = box.transpose("lead_time", "latitude", "longitude", mem).values
+                return i, grp, box[:, ii - ii.min(), jj - jj.min(), :]            # (lead, point, member)
+            except Exception as ex:
+                err = f"{type(ex).__name__}: {str(ex)[:120]}"
+                time.sleep(10 * (k + 1))
+        print(f"{init:%Y-%m-%d}: read failed ({err})", flush=True)
+        return i, grp, None
+
+    nl = len(LEADS)
+    lead_h = (LEADS / pd.Timedelta(hours=1)).astype(int)
+    for m in sorted({i.strftime("%Y-%m") for i in inits}):
+        if m in done and m != last:
+            continue
+        if time.time() - t0 > MAX_MIN * 60:
+            print(f"time limit of {MAX_MIN} min reached; the rest next run", flush=True); break
+        t1 = time.time()
+        mi = inits[inits.strftime("%Y-%m") == m]
+        a = np.full((len(mi), nl, len(pts), nmem), np.nan, dtype="float32")
+        ex = ThreadPoolExecutor(8)                 # a read can hang without a network timeout: wait at most 5 min
+        futs = [ex.submit(read, (i, init, g)) for i, init in enumerate(mi) for g in groups]
+        for fu in futs:
+            try:
+                i, grp, x = fu.result(timeout=300)
+            except FuturesTimeout:
+                hung += 1
+                continue
+            if x is not None:
+                a[i][:, grp, :] = x
+        ex.shutdown(wait=False, cancel_futures=True)
+        if hung:
+            print(f"{m}: {hung} reads hung so far; stopping after this month", flush=True)
+        for j, p in enumerate(pts.point):
+            parts = []
+            for i, init in enumerate(mi):
+                x = a[i, :, j, :]
+                if np.isnan(x).all():
+                    continue
+                with np.errstate(all="ignore"):
+                    parts.append(pd.DataFrame({
+                        "init_utc": np.repeat(init.strftime("%Y-%m-%d %H:%M"), nl), "lead_h": lead_h,
+                        "valid_utc": (init + LEADS).strftime("%Y-%m-%d %H:%M"),
+                        "gust10_ms_ctl": x[:, 0], "gust10_ms_mean": np.nanmean(x, axis=1),
+                        "gust10_ms_sd": np.nanstd(x, axis=1), "gust10_ms_p90": np.nanpercentile(x, 90, axis=1)}))
+            if parts and not hung:                 # a month with hung reads is not written (resumes next run)
+                append(OUT / "points" / p / f"{m}.csv.gz", pd.concat(parts))
+        print(f"{m}: {len(mi)} runs x {len(pts)} points in {time.time() - t1:.0f}s "
+              f"(total {(time.time() - t0) / 60:.0f} min)", flush=True)
+        if hung:
+            break
+    if hung:                                       # hung threads would block the interpreter exit: leave now
+        sys.stdout.flush()
+        os._exit(1)
+    return 0
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["inspect", "history"])
@@ -290,4 +399,9 @@ if __name__ == "__main__":
     ap.add_argument("--set", default="core", choices=sorted(SETS), help="point / region set (default core)")
     a = ap.parse_args()
     use_set(a.set)
-    inspect() if a.mode == "inspect" else history(a.start, a.end)
+    if a.mode == "inspect":
+        inspect()
+    elif GUST:
+        raise SystemExit(history_gust(a.start, a.end))
+    else:
+        history(a.start, a.end)

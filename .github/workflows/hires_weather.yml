@@ -43,6 +43,9 @@ on:
       prev_start:
         description: "om_prev first valid day (meps_backfill: first run day)"
         default: "2025-07-29"
+      prev_args:
+        description: "extra om_prev options, e.g. --prev-vars temperature_2m,wind_speed_100m --prev-days 3,4 --core-only --long"
+        default: ""
 
 permissions:
   contents: read
@@ -61,6 +64,7 @@ jobs:
       MAX_CALLS: ${{ github.event.inputs.max_calls || '8500' }}
       PREV_MODELS: ${{ github.event.inputs.prev_models || 'icon_ch2' }}
       PREV_START: ${{ github.event.inputs.prev_start || '2025-07-29' }}
+      PREV_ARGS: ${{ github.event.inputs.prev_args || '' }}
       MEPS_START: ${{ github.event.inputs.prev_start || '2024-01-01' }}
       AENS_MIN: ${{ github.event_name == 'push' && '10' || github.event.inputs.mode == 'aifs_ens' && '140' || '60' }}
       AROME_DAYS: ${{ github.event_name == 'push' && '14' || '3' }}
@@ -122,13 +126,15 @@ jobs:
             python $C aifs_ens --max-minutes "${AENS_MIN:-60}" || rc=1
           fi
           # om_prev first: it is cheap (~20 calls) and records the points outside each domain, which om_history skips
-          if [ "$MODE" = "om_prev" ] || [ "$MODE" = "om_history" ]; then python $C om_prev --models "$PREV_MODELS" --start "$PREV_START" || rc=1; fi
+          if [ "$MODE" = "om_prev" ] || [ "$MODE" = "om_history" ]; then python $C om_prev --models "$PREV_MODELS" --start "$PREV_START" $PREV_ARGS || rc=1; fi
           if [ "$MODE" = "om_history" ] || [ "$MODE" = "both" ]; then python $C om_history --max-calls "$MAX_CALLS" || rc=1; fi
           for d in $DIRS; do [ -e "$d" ] && git add "$d"; done
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "High-resolution weather runs $(date -u +%Y-%m-%d) (collector-public)"
-          for i in 1 2 3 4 5; do
-            if git pull -q --rebase && git push -q; then echo "pushed"; break; fi
-            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+          ok=0
+          for i in 1 2 3 4 5 6 7 8; do       # HF quota = 1000 requests / 5 min per account: back off ~25 min in all
+            if git pull -q --rebase && git push -q; then echo "pushed"; ok=1; break; fi
+            sleep $((60 * i + RANDOM % 60))
           done
+          if [ $ok = 0 ]; then echo "::error::push failed (HF rate limit?); collected data not stored"; exit 1; fi
           exit $rc
