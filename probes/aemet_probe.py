@@ -69,3 +69,17 @@ if __name__ == "__main__":
             m = get(js["metadatos"])
             if m is not None and m.ok:
                 print(f"   metadatos: {m.text[:0]}{len(m.content)} bytes")
+
+    # HARMONIE-AROME on the website (GeoTIFF / GeoJSON downloads of the latest run): list the download links
+    for u in ("https://www.aemet.es/es/eltiempo/prediccion/modelosnumericos/harmonie_arome",
+              "https://www.aemet.es/es/eltiempo/prediccion/modelosnumericos/harmonie_arome/ayuda",
+              "https://www.aemet.es/es/eltiempo/prediccion/modelosnumericos/harmonie_arome?opc1=pen&opc2=nubosidad"):
+        r = get(u)
+        t = r.text if r is not None and r.ok else ""
+        links = sorted(set(re.findall(r'(?:href|src|data-[a-z]+)="([^"]*(?:\.tif|\.geojson|descarg|/harmonie|opc[0-9]=)[^"]*)"', t)))
+        print(f"web {u.split('modelosnumericos/')[-1]}: HTTP {r.status_code if r is not None else '-'}, {len(links)} links")
+        for l in links[:40]:
+            print("   ", l[:160])
+        js = sorted(set(re.findall(r'["\'](/[^"\']*(?:tif|geojson|json|harmonie)[^"\']*)["\']', t)))
+        for l in js[:20]:
+            print("    js:", l[:160])
