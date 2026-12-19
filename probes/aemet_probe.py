@@ -104,3 +104,14 @@ if __name__ == "__main__":
         print(f"  {s}: {len(x.text)} chars, {len(frags)} fragments")
         for f in frags[:30]:
             print("     ", f[:160])
+
+    x = get("https://www.aemet.es/js/mpb/mpb_modelos.js")
+    if x is not None and x.ok:
+        for m in re.finditer(r"(ajax|url|\.tif|geotiff|geojson|href|window\.open|\.get\(|fetch\(|descarga_mapa)", x.text, re.I):
+            a = max(0, m.start() - 120)
+            print("  mpb:", re.sub(r"\s+", " ", x.text[a:m.end() + 160]))
+    # inline script snippets mentioning url / ajax
+    for chunk in inline:
+        for m in re.finditer(r"(ajax|url|\.tif|geojson|ruta|path)", chunk, re.I):
+            a = max(0, m.start() - 100)
+            print("  inl:", re.sub(r"\s+", " ", chunk[a:m.end() + 140]))
