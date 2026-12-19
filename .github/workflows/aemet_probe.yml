@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q requests
+      - run: pip install -q requests rasterio numpy
       - run: python probes/aemet_probe.py
         env:
           AEMET_API_KEY: ${{ secrets.AEMET_API_KEY }}
