@@ -296,7 +296,10 @@ def history_gust(start, end):
     import dask
     dask.config.set(scheduler="threads", num_workers=16)
     t0 = time.time()
-    ds = open_ds(parallel=True)            # dask reads (threads over the plain zarr backend hung after ~30 min)
+    # dask over the INNER zarr chunks: chunks={} gives one task per shard (GBs: the runner ran out of memory), plain
+    # backend reads from threads hung after ~30 min
+    import dynamical_catalog as dc
+    ds = dc.open(DATASET, chunks={"init_time": 1, "lead_time": -1, "ensemble_member": -1, "latitude": 32, "longitude": 32})
     if "wind_gust_10m" not in ds.data_vars:
         print("wind_gust_10m not in the dataset", flush=True); return 1
     pts = pd.read_csv(POINTS)
