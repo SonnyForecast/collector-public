@@ -109,7 +109,7 @@ jobs:
           fi
           if echo "$PARTS" | grep -qw europe_recent; then   # daily refresh of the last 10 days (Best-inputs thread, 9 Dec 2026)
             ZS="${{ github.event.inputs.zone_set }}"; ZS="${ZS:-all}"
-            python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set $ZS --parts gen load price --recent-days 10 || rc=1
+            python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set $ZS --parts gen load price gen15 load15 --recent-days 10 || rc=1
             commit "europe fundamentals (last 10 days)" data/entsoe/europe || rc=1
           fi
           exit $rc
