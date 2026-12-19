@@ -13,6 +13,10 @@ ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the scri
              wind_offshore, wind_onshore; part "wsfc", added 4 Dec 2026 as a benchmark for the multizone MW
              forecasts; not in the default parts). Stored as ENTSO-E holds them now (latest version), so for a
              benchmark only, not as a point-in-time model input.
+  gen15 / load15 / wsfc15 (added 19 Dec 2026, user: solar / wind / load forecasts quarter-hourly): the same documents
+             at the NATIVE resolution (15 min where the zone publishes 15 min, else 30 / 60 min), not averaged to
+             hours -> data/entsoe/europe/<part>15_<zone>_<year>.csv (ts_utc = interval start). Not in the default
+             parts; the hourly files are unchanged.
   A68 / A33  installed capacity per type (yearly)   -> data/entsoe/europe/installed_<zone>.csv
   A71 / A33  installed capacity per production unit -> data/entsoe/europe/units_<zone>.csv (part "units", added 1 Dec
              2026 for the supply-margin input, task 77): one row per (year, unit), units >= 100 MW, columns year,
@@ -152,6 +156,8 @@ def quarters(y):
 
 
 def collect(token, part, zone, eic, y):
+    native = part.endswith("15")            # gen15 / load15 / wsfc15: native resolution, no hourly mean
+    part = part[:-2] if native else part
     frames = []
     for q0, q1 in quarters(y):
         if part == "gen":
@@ -169,7 +175,11 @@ def collect(token, part, zone, eic, y):
                                    f"{part} {zone} {q0.date()}")      # raises: the quarter is not stored
             if part in ("gen", "wsfc"):
                 df = parse_by_type(raw)
-                df = df.resample("1h").mean() if len(df) else df
+                if not native:
+                    df = df.resample("1h").mean() if len(df) else df
+            elif part == "load" and native:
+                df = parse_by_type(raw)
+                df = df.iloc[:, :1].set_axis(["actual_mw"], axis=1) if len(df) else df
             elif part == "load":
                 s = entsoe_api.parse_series(raw, complete_hours=True); df = s.to_frame("actual_mw") if len(s) else pd.DataFrame()
             else:
