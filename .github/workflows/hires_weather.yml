@@ -109,7 +109,7 @@ jobs:
           if [ "$MODE" = "official" ] || [ "$MODE" = "both" ]; then
             python $C arrival || rc=1
             python $GITHUB_WORKSPACE/collectors/collect_fresh_runs.py icon_d2_dwd || rc=1
-            python $C aifs_history --max-runs 800 || rc=1
+            python $C aifs_history --max-runs 300 || rc=1
             python $C ch2_official || rc=1
             python $C ch1_official || rc=1
             python $C arome_official --days "${AROME_DAYS:-3}" || rc=1
