@@ -83,3 +83,24 @@ if __name__ == "__main__":
         js = sorted(set(re.findall(r'["\'](/[^"\']*(?:tif|geojson|json|harmonie)[^"\']*)["\']', t)))
         for l in js[:20]:
             print("    js:", l[:160])
+
+    # the download links are built in JavaScript: list the page scripts and the URL fragments they hold
+    r = get("https://www.aemet.es/es/eltiempo/prediccion/modelosnumericos/harmonie_arome")
+    t = r.text if r is not None and r.ok else ""
+    srcs = sorted(set(re.findall(r'<script[^>]+src="([^"]+)"', t)))
+    print("scripts:", srcs)
+    inline = re.findall(r"<script[^>]*>(.*?)</script>", t, re.S)
+    for chunk in inline:
+        for m in sorted(set(re.findall(r"[\"']([^\"'\s]*(?:tif|geojson|harmonie|/datos/|descarga)[^\"'\s]*)[\"']", chunk)))[:30]:
+            print("   inline:", m[:160])
+    for s in srcs:
+        if not re.search(r"harmonie|modelo|prediccion|mapa|aemet", s, re.I):
+            continue
+        u = s if s.startswith("http") else "https://www.aemet.es" + s
+        x = get(u)
+        if x is None or not x.ok:
+            continue
+        frags = sorted(set(re.findall(r"[\"']([^\"'\s]*(?:\.tif|geojson|/datos/|harmonie|descarga)[^\"'\s]*)[\"']", x.text)))
+        print(f"  {s}: {len(x.text)} chars, {len(frags)} fragments")
+        for f in frags[:30]:
+            print("     ", f[:160])
