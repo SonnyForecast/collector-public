@@ -124,6 +124,12 @@ if __name__ == "__main__":
         ct = r.headers.get("content-type", "")
         print(f"download harmonie/{amb}: HTTP {r.status_code}, {ct}, {len(r.content) / 1e6:.1f} MB, "
               f"disposition {r.headers.get('content-disposition', '')[:80]}")
+        if r.ok and r.content[:2] == b"\x1f\x8b":
+            import tarfile
+            tf = tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz")
+            names = [m.name for m in tf.getmembers()]
+            print(f"   tar: {len(names)} files; first {names[:10]}; last {names[-3:]}")
+            print(f"   name patterns: {sorted({re.sub(r'[0-9]', '#', n) for n in names})[:30]}")
         if r.ok and r.content[:2] == b"PK":
             z = zipfile.ZipFile(io.BytesIO(r.content))
             names = z.namelist()
