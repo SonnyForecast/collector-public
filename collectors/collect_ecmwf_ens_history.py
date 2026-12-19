@@ -293,9 +293,11 @@ def history(start, end):
 def history_gust(start, end):
     """--set gust: member statistics of the 10 m gust at the core + extra points. Reads one small lat/lon box per
     zarr chunk holding points (a vectorised .sel over all points would load the whole box between them: OOM)."""
+    import sys
     import dask
     dask.config.set(scheduler="threads", num_workers=16)
     t0 = time.time()
+    hung = 0
     # dask over the INNER zarr chunks: chunks={} gives one task per shard (GBs: the runner ran out of memory), plain
     # backend reads from threads hung after ~30 min
     import dynamical_catalog as dc
@@ -348,18 +350,20 @@ def history_gust(start, end):
                     latitude=slice(int(ii.min()), int(ii.max()) + 1), longitude=slice(int(jj.min()), int(jj.max()) + 1))
                     .transpose("lead_time", "latitude", "longitude", mem).data)
                 keys.append((i, grp, ii - ii.min(), jj - jj.min()))
-        got = None
-        for k in range(3):
-            try:
-                got = dask.compute(*lazy)
-                break
-            except Exception as ex:
-                print(f"{m}: read failed ({type(ex).__name__}: {str(ex)[:120]}), retry {k + 1}", flush=True)
-                time.sleep(30 * (k + 1))
-        if got is None:
-            print(f"{m}: skipped after 3 failed reads", flush=True); continue
+        got = _compute_timeout(lazy, 900)
+        if got is None:              # hung or failed (2025-07 hung three times on Actions): one run at a time
+            print(f"{m}: month read hung or failed; reading run by run", flush=True)
+            got = []
+            for i in range(len(mi)):
+                part = [lz for lz, kk in zip(lazy, keys) if kk[0] == i]
+                g1 = _compute_timeout(part, 180)
+                if g1 is None:
+                    print(f"{m}: run {mi[i]:%Y-%m-%d} skipped (hung or failed)", flush=True); hung += 1
+                    g1 = [None] * len(part)
+                got.extend(g1)
         for (i, grp, di, dj), box in zip(keys, got):
-            a[i][:, grp, :] = np.asarray(box)[:, di, dj, :]
+            if box is not None:
+                a[i][:, grp, :] = np.asarray(box)[:, di, dj, :]
         for j, p in enumerate(pts.point):
             parts = []
             for i, init in enumerate(mi):
@@ -376,7 +380,30 @@ def history_gust(start, end):
                 append(OUT / "points" / p / f"{m}.csv.gz", pd.concat(parts))
         print(f"{m}: {len(mi)} runs x {len(pts)} points in {time.time() - t1:.0f}s "
               f"(total {(time.time() - t0) / 60:.0f} min)", flush=True)
+    if hung:                         # a hung read thread would block the interpreter exit; files are written
+        print(f"gust: {hung} runs skipped (hung reads)", flush=True)
+        sys.stdout.flush()
+        os._exit(0)
     return 0
+
+
+def _compute_timeout(lazy, seconds):
+    """dask.compute in a daemon thread; None if it fails or takes longer than `seconds` (zarr reads can hang)."""
+    import threading
+    import dask
+    out = {}
+
+    def run():
+        try:
+            out["v"] = dask.compute(*lazy)
+        except Exception as ex:
+            out["e"] = f"{type(ex).__name__}: {str(ex)[:120]}"
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if "e" in out:
+        print(f"  read failed ({out['e']})", flush=True)
+    return list(out["v"]) if "v" in out else None
 
 
 if __name__ == "__main__":
