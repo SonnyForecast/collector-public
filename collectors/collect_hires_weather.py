@@ -64,7 +64,8 @@ OM_DEFAULT = ["icon_d2", "icon_ch2", "arome", "harmonie", "icon_2i", "arpege"]  
                                                                                   # instead (aifs_history)
 OM = "https://single-runs-api.open-meteo.com/v1/forecast"
 OM_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "wind_speed_100m": "wind100_ms",
-           "shortwave_radiation": "ghi_wm2", "cloud_cover": "cloud_pct"}
+           "shortwave_radiation": "ghi_wm2", "cloud_cover": "cloud_pct",
+           "wind_gusts_10m": "gust10_ms"}       # gusts added 19 Dec 2026 (runs stored before have no gust column)
 COLS = ["init_utc", "lead_h", "valid_utc"] + list(OM_VARS.values())
 
 
@@ -299,7 +300,7 @@ def om_history():
 # ------------------------------------------------------------------ Open-Meteo Previous Runs archive (RESEARCH ONLY)
 OM_PREV = "https://previous-runs-api.open-meteo.com/v1/forecast"
 PREV_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "shortwave_radiation": "ghi_wm2",
-             "cloud_cover": "cloud_pct"}
+             "cloud_cover": "cloud_pct", "wind_gusts_10m": "gust10_ms"}     # gusts added 19 Dec 2026
 
 
 def om_prev():
@@ -325,6 +326,8 @@ def om_prev():
             f = WX / "history_om_prev" / m / f"{p.point}.csv.gz"
             old = pd.read_csv(f) if f.exists() else None
             s0 = start if old is None else max(start, pd.Timestamp(old.valid_utc.max()).floor("D"))
+            if old is not None and "gust10_ms_d2" not in old:      # stored before gusts were added: refetch once
+                s0 = start
             parts = []
             for a in pd.date_range(s0, end, freq="60D"):
                 b = min(a + pd.Timedelta(days=59), end)
@@ -544,11 +547,12 @@ def _hz_hours(h):
 
 ICON_CH = {   # MeteoSwiss OGD, control run; ch1 (12 Dec 2026): 1 km, runs every 3 h, leads 0-33 h, CH1+CH2 splice test
     "ch2": dict(coll=CH2_COLL, const="horizontal_constants_icon-ch2-eps.grib2", hours=(0, 6), every=6, max_lead=120,
-                vars=CH2_VARS, opt=[], out="history_icon_ch2"),
+                vars=CH2_VARS, opt=["VMAX_10M"], out="history_icon_ch2"),
     "ch1": dict(coll="ch.meteoschweiz.ogd-forecasting-icon-ch1", const="horizontal_constants_icon-ch1-eps.grib2",
-                hours=(0, 3, 6), every=3, max_lead=33, vars=CH2_VARS, opt=["CLCL", "H_SNOW"], out="history_icon_ch1"),
+                hours=(0, 3, 6), every=3, max_lead=33, vars=CH2_VARS, opt=["CLCL", "H_SNOW", "VMAX_10M"],
+                out="history_icon_ch1"),
 }
-OPT_COLS = {"CLCL": "low_cloud_pct", "H_SNOW": "snow_depth_m"}
+OPT_COLS = {"CLCL": "low_cloud_pct", "H_SNOW": "snow_depth_m", "VMAX_10M": "gust10_ms"}   # gust: 19 Dec 2026
 
 
 def ch1_official():
@@ -637,8 +641,9 @@ def ch2_official(model: str = "ch2"):
             print(f"{key}: ignored items of other collections {other}", flush=True)
         need = [(v, n) for v in VARS for n in leads]
         miss = [k for k in need if k not in urls]
-        opt = [v for v in OPT if all((v, n) in urls for n in leads)]           # optional fields: all leads or none
-        need += [(v, n) for v in opt for n in leads]
+        # optional fields: all leads (lead 0 may be missing: gusts are a max over the past hour) or none
+        opt = [v for v in OPT if all((v, n) in urls for n in leads if n > 0)]
+        need += [(v, n) for v in opt for n in leads if (v, n) in urls]
         if miss:
             print(f"{key}: {len(miss)} of {len(need)} fields not published yet, skipped", flush=True); continue
 
@@ -678,7 +683,7 @@ def ch2_official(model: str = "ch2"):
                              vals[("T_2M", n)][k] - 273.15,
                              float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
                              None if ghi is None else float(ghi[k]), vals[("CLCT", n)][k],
-                             *[vals[(v, n)][k] if v in opt else None for v in OPT]))
+                             *[vals[(v, n)][k] if (v, n) in vals else None for v in OPT]))
         d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
                                         "cloud_pct"] + [OPT_COLS[v] for v in OPT])
         for p, g in d.groupby("point"):
@@ -689,6 +694,8 @@ def ch2_official(model: str = "ch2"):
 
 # ------------------------------------------------------------------ AROME from Meteo-France open data (licence-clean)
 AROME_BASE = "https://meteofrance-pnt.s3.rbx.io.cloud.ovh.net/pnt"
+MF_GUST = {"10fg", "fg10", "i10fg", "gust"}           # scalar 10 m gust short names (19 Dec 2026)
+MF_GUST_UV = (("efg10", "nfg10"), ("10efg", "10nfg"), ("ugust", "vgust"))   # gust as u / v components
 AROME_BLOCKS = [(0, 6), (7, 12), (13, 18), (19, 24), (25, 30), (31, 36), (37, 42), (43, 48), (49, 51)]
 
 
@@ -746,7 +753,9 @@ def arome_official(model: str = "arome"):
         end = _end_step(init)
         iso = f"{init:%Y-%m-%dT%H}:00:00Z"
         vals = {}
+        seen = set()
         ok = True
+        want = {"2t", "10u", "10v", "ssrd"} | MF_GUST | {c for uv in MF_GUST_UV for c in uv}
         for a, b in [x for x in _mf_blocks(sess, cfg, iso) if x[0] <= end]:
             for pkg in cfg["pkgs"]:
                 if pkg != cfg["pkgs"][0] and any(("ssrd", n) in vals for n in range(max(a, 1), b + 1)):
@@ -775,7 +784,8 @@ def arome_official(model: str = "arome"):
                                 break
                             try:
                                 sn = eccodes.codes_get(h, "shortName")
-                                if sn in ("2t", "10u", "10v", "ssrd"):
+                                seen.add(sn)
+                                if sn in want:
                                     step = eccodes.codes_get(h, "endStep")
                                     raw = eccodes.codes_get_message(h)
                                     v, g = F._grib_points(raw, pts[inside])
@@ -794,6 +804,17 @@ def arome_official(model: str = "arome"):
             print(f"{model} {key}: {len(miss)} fields missing, run skipped", flush=True); rc = 1; continue
         if not any(k[0] == "ssrd" for k in vals):
             print(f"{model} {key}: no ssrd in the files (ghi left empty)", flush=True)
+
+        def gust(n):                    # 10 m gust at lead n: scalar field, else the speed of its u / v components
+            for sn in MF_GUST:
+                if (sn, n) in vals:
+                    return vals[(sn, n)]
+            for cu, cv in MF_GUST_UV:
+                if (cu, n) in vals and (cv, n) in vals:
+                    return np.hypot(vals[(cu, n)], vals[(cv, n)])
+            return None
+        ng = sum(gust(n) is not None for n in range(0, end + 1))
+        print(f"{model} {key}: gust at {ng} of {end + 1} leads; short names in the files {sorted(seen)}", flush=True)
         rows = []
         pin = pts.point[inside].tolist()
         for n in leads:
@@ -802,11 +823,13 @@ def arome_official(model: str = "arome"):
                 prev = vals.get(("ssrd", n - 1), np.zeros(len(pin)) if n == 1 else None)
                 if prev is not None:
                     ghi = np.clip((vals[("ssrd", n)] - prev) / 3600.0, 0, None)
+            gu = gust(n)
             for k, p in enumerate(pin):
                 rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
                              vals[("2t", n)][k] - 273.15, float(np.hypot(vals[("10u", n)][k], vals[("10v", n)][k])),
-                             None if ghi is None else float(ghi[k])))
-        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2"])
+                             None if ghi is None else float(ghi[k]), None if gu is None else float(gu[k])))
+        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
+                                        "gust10_ms"])
         for p, g in d.groupby("point"):
             F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
         print(f"{model} {key}: {len(pin)} points, {len(leads)} leads written ({time.time() - t0:.0f} s)", flush=True)
@@ -818,7 +841,8 @@ def mf_official():
 
 
 I2I_BASE = "https://meteohub.agenziaitaliameteo.it/nwp/ICON-2I_SURFACE_PRESSURE_LEVELS"
-I2I_VARS = ("T_2M", "U_10M", "V_10M", "ASWDIR_S", "ASWDIFD_S", "CLCT")
+I2I_VARS = ("T_2M", "U_10M", "V_10M", "ASWDIR_S", "ASWDIFD_S", "CLCT", "VMAX_10M")   # VMAX_10M (gust, optional,
+                                                                                      # last): 19 Dec 2026
 
 
 def i2i_official():
@@ -901,11 +925,13 @@ def i2i_official():
             for k, p in enumerate(pts.point):
                 if not inside[k]:
                     continue
-                cl = vals.get(("CLCT", n))
+                cl, gu = vals.get(("CLCT", n)), vals.get(("VMAX_10M", n))
                 rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
                              vals[("T_2M", n)][k] - 273.15, float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
-                             None if ghi is None else float(ghi[k]), None if cl is None else float(cl[k])))
-        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2", "cloud_pct"])
+                             None if ghi is None else float(ghi[k]), None if cl is None else float(cl[k]),
+                             None if gu is None else float(gu[k])))
+        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2", "cloud_pct",
+                                        "gust10_ms"])
         for p, g in d.groupby("point"):
             F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
         print(f"icon_2i {key}: {int(inside.sum())} points inside, {len(leads)} leads written ({time.time() - t0:.0f} s)", flush=True)
@@ -916,7 +942,8 @@ MEPS_BASE = "https://thredds.met.no/thredds"
 MEPS_VARS = {"temp": ("air_temperature_2m",), "u": ("x_wind_10m",), "v": ("y_wind_10m",),
              "ghi": ("integral_of_surface_downwelling_shortwave_flux_in_air_wrt_time",),
              "dni": ("integral_of_surface_direct_normal_irradiance_wrt_time",),
-             "cloud": ("cloud_area_fraction",)}
+             "cloud": ("cloud_area_fraction",),
+             "gust": ("wind_speed_of_gust",)}          # gust (optional): 19 Dec 2026
 
 
 def _meps_url(sess, init):
@@ -1050,11 +1077,13 @@ def meps_official():
             ghi, dni = hourly(g["ghi"]), hourly(g["dni"])
             for n in range(t1):
                 cl = g["cloud"]
+                gu = g["gust"]
                 rows.append((p, key, int(leads[n]), valid[n].strftime("%Y-%m-%d %H:%M"), g["temp"][n] - 273.15,
                              float(np.hypot(g["u"][n], g["v"][n])), ghi[n], dni[n],
-                             None if cl is None else float(cl[n]) * (100.0 if np.nanmax(cl) <= 1.0 else 1.0)))
+                             None if cl is None else float(cl[n]) * (100.0 if np.nanmax(cl) <= 1.0 else 1.0),
+                             None if gu is None else float(gu[n])))
         d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
-                                        "dni_wm2", "cloud_pct"])
+                                        "dni_wm2", "cloud_pct", "gust10_ms"])
         for p, g in d.groupby("point"):
             F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
         n_ok += 1

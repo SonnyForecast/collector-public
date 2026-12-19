@@ -10,6 +10,8 @@ name: Weather forecast history (ECMWF IFS ENS, dynamical.org)
 # data/weather_fc/capacity_grid/ from capacity_grid.yml; skipped until it exists). Backfill: dispatch with sets=cap.
 # Members sets (5 Dec 2026, weather-ensemble price member): every one of the 51 members for the price-model regions,
 # leads 21-72 h -> history_ens_members/ (sets members, members_cap; 90 min each per run until the backfill is done).
+# Gust set (19 Dec 2026): 10 m gust member stats at the core + extra points (all of Europe) -> history_ens_gust/
+# (90 min per daily run until the backfill from Oct 2020 is done; a dispatch with sets=gust alone gets 300 min).
 # Long set (7 Dec 2026, Open-Meteo swap of the HPFC spot forecast): the 37 points, leads 45-198 h ->
 # history_ens_long/. Second cron 16:23 UTC (sets core long) so the evening spot forecast (22:13 UTC) has the 00 UTC run
 # of the trade date (dynamical.org lists it by ~14:00 UTC); a partly ingested run is rewritten by the next run.
@@ -30,7 +32,7 @@ on:
       sets:
         description: "point / region sets, run in order: core, ring, cap or e.g. 'core ring cap'"
         required: false
-        default: "core ring cap members members_cap long"
+        default: "core ring cap members members_cap long gust"
       cap_minutes:
         description: "time limit of the cap set in minutes (backfill: 300 with sets=cap)"
         required: false
@@ -51,9 +53,9 @@ jobs:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       MODE: ${{ github.event.inputs.mode || 'history' }}
       START: ${{ github.event.inputs.start || '2020-10-15' }}
-      SETS: ${{ github.event.inputs.sets || (github.event.schedule == '23 16 * * *' && 'core long') || 'core ring cap members members_cap long' }}
+      SETS: ${{ github.event.inputs.sets || (github.event.schedule == '23 16 * * *' && 'core long') || 'core ring cap members members_cap long gust' }}
       CAP_MIN: ${{ github.event.inputs.cap_minutes || '120' }}
-      DIRS: data/weather_fc/history_ens data/weather_fc/history_ens_ring data/weather_fc/history_ens_cap data/weather_fc/history_ens_members data/weather_fc/history_ens_long
+      DIRS: data/weather_fc/history_ens data/weather_fc/history_ens_ring data/weather_fc/history_ens_cap data/weather_fc/history_ens_members data/weather_fc/history_ens_long data/weather_fc/history_ens_gust
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -82,7 +84,8 @@ jobs:
           # core first (live inputs), then the ring set (1 Dec 2026, history_ens_ring; backfill resumes by month)
           for st in $SETS; do
             lim=300; [ "$st" = "ring" ] && lim=270; [ "$st" = "cap" ] && lim=$CAP_MIN
-            case "$st" in members|members_cap) lim=90;; long) lim=240;; esac
+            case "$st" in members|members_cap) lim=90;; long) lim=240;; gust) lim=90;; esac
+            [ "$st" = "gust" ] && [ -n "${{ github.event.inputs.sets }}" ] && [ "${{ github.event.inputs.sets }}" = "gust" ] && lim=300
             if { [ "$st" = "cap" ] || [ "$st" = "members_cap" ]; } && [ ! -f data/weather_fc/capacity_grid/capacity_grid.csv.gz ]; then
               echo "cap set skipped: no capacity grid yet"; continue; fi
             ENS_MAX_MIN=$lim python $GITHUB_WORKSPACE/collectors/collect_ecmwf_ens_history.py history --start "$START" --set "$st" || rc=1
