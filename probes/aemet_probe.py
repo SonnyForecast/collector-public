@@ -118,10 +118,12 @@ if __name__ == "__main__":
 
     import io
     import zipfile
-    for amb in ("pen", "can"):
+    for amb in ("esp", "pb", "penbal", "peninsula", "iberica", "es"):
         u = f"https://www.aemet.es/es/api-eltiempo/modelos/download/harmonie/{amb}"
         r = S.get(u, headers={"User-Agent": H["User-Agent"]}, timeout=600)
         ct = r.headers.get("content-type", "")
+        if not r.ok or len(r.content) < 1000:
+            print(f"download harmonie/{amb}: HTTP {r.status_code}, {len(r.content)} bytes"); continue
         print(f"download harmonie/{amb}: HTTP {r.status_code}, {ct}, {len(r.content) / 1e6:.1f} MB, "
               f"disposition {r.headers.get('content-disposition', '')[:80]}")
         if r.ok and r.content[:2] == b"\x1f\x8b":
