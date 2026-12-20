@@ -53,6 +53,7 @@ RUNS = {
     "arome": ("meteofrance_arome_france", (3,)),         # 0.025 deg: all variables (HD 0.01 has no radiation);
                                                          # 03Z ~05:33 UTC, 06Z ~10:53-11:23 UTC (too late)
     "aifs": ("ecmwf_aifs025_single", (0,)),              # 00Z ~06:00 UTC; 06Z ~12:00 UTC (too late)
+    "icon_ch1": ("meteoswiss_icon_ch1", (0, 3, 6)),      # om_prev only (previous-runs archive, horizon 33 h -> d2 empty)
 }
 OM_DEFAULT = ["icon_d2", "icon_ch2", "arome"]           # AIFS: official ECMWF open data instead (aifs_history)
 OM = "https://single-runs-api.open-meteo.com/v1/forecast"
@@ -278,10 +279,11 @@ PREV_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "shortwa
 def om_prev():
     """Open-Meteo Previous Runs archive (free tier = RESEARCH ONLY, non-commercial) for models whose single-runs
     archive is short: per point and valid hour the value of the run ~1 day and ~2 days earlier (Open-Meteo
-    previous_day1 / previous_day2: newest run with init <= valid - 24 h / - 48 h). ICON-CH2 from 29 Jul 2025.
+    previous_day1 / previous_day2: newest run with init <= valid - 24 h / - 48 h). ICON-CH2 and ICON-CH1 from 29 Jul 2025 (CH1 runs
+    reach 33 h, so its _d2 columns stay empty).
     -> data/weather_fc/history_om_prev/<model>/<point>.csv.gz (valid_utc, <var>_d1, <var>_d2; GHI = mean of the
     hour ending at valid_utc). One call per point and ~2 months (counted as several calls by Open-Meteo)."""
-    models = (_arg("--models") or "icon_ch2").split(",")
+    models = (_arg("--models") or "icon_ch2,icon_ch1").split(",")
     start = pd.Timestamp(_arg("--start", "2025-07-29"))
     end = pd.Timestamp(NOW).tz_localize(None).floor("D") - pd.Timedelta(days=2)
     pts = pd.read_csv(WX / "points.csv")
