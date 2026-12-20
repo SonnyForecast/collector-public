@@ -1,0 +1,115 @@
+name: GB interconnector explicit auctions (JAO API)
+# Daily explicit capacity auctions on the GB cables (IF1, IF2, ElecLink to FR; Nemo BE; BritNed NL; Viking DK1) from
+# JAO's auction API with publication times: collect_jao_borders.py --set gb, secret JAO_TOKEN (GB borders thread,
+# 20 Dec 2026). Data -> data backend data/jao/borders_gb/. GB-cable bids close 09:10-10:00 Zurich (Nemo 09:30,
+# Viking/ElecLink 09:50, IFA/IFA2 10:00), results ~5 min later: runs 10:15 Zurich in winter and summer (08:15 / 09:15
+# UTC) plus a 10:40 UTC catch-up. Manual dispatch with first_year = backfill (2021 = post-Brexit start; full backfill
+# ~8 min, ~2.9 MB). A push to the thread branch tests into the runner's temp folder only (nothing pushed).
+# Logs: counts and dates only.
+on:
+  schedule:
+    - cron: "15 8 * * *"
+    - cron: "15 9 * * *"
+    - cron: "40 10 * * *"
+  workflow_dispatch:
+    inputs:
+      first_year:
+        description: "backfill from this year (e.g. 2021); empty = daily mode"
+        default: ""
+  push:
+    branches: [claude/project-thread-46gxea]
+    paths: [collectors/collect_jao_borders.py, .github/workflows/jao_gb.yml]
+permissions:
+  contents: read
+concurrency:
+  group: jao_gb
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      JAO_TOKEN: ${{ secrets.JAO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Daily + backfill from 2021 into a temp folder
+        run: |
+          export DATA_ROOT="$RUNNER_TEMP/jao-gb-test"
+          python collectors/collect_jao_borders.py --set gb
+          time python collectors/collect_jao_borders.py --set gb --first-year 2021 2>&1 | tail -20
+          cd "$DATA_ROOT" && find data -type f | sort | while read f; do echo "$(stat -c %s "$f") $f"; done
+          du -sh data/jao/borders_gb
+          python - <<'PY'
+          import pandas as pd, glob
+          for f in sorted(glob.glob("data/jao/borders_gb/results_*.csv.gz")):
+              d = pd.read_csv(f, index_col=0, parse_dates=True)
+              step = d.index.to_series().diff().value_counts().head(2).to_dict()
+              pc = d.filter(like="_price")
+              loc = pc.index.tz_convert("Europe/Zurich")
+              n = pc.notna().groupby(loc.date).sum()
+              short = {c: int(((n[c] > 0) & (n[c] < 23)).sum()) for c in n}
+              print(f, d.shape, "first", d.index.min(), "last", d.index.max(), "steps", step,
+                    "direction-days with 1-22 h", {k: v for k, v in short.items() if v})
+          a = pd.concat([pd.read_csv(f) for f in sorted(glob.glob("data/jao/borders_gb/auctions_*.csv.gz"))])
+          lag = (pd.to_datetime(a.provisional_result, utc=True) - pd.to_datetime(a.bid_gate_closure, utc=True)).dt.total_seconds() / 60
+          g = a.groupby("direction")
+          print(pd.DataFrame({"first": g.delivery.min(), "last": g.delivery.max(), "auctions": g.size(),
+                              "cancelled": g.cancelled.sum(), "prov_present": g.provisional_result.count(),
+                              "lag_med_min": lag.groupby(a.direction).median().round(0)}).to_string())
+          gate = pd.to_datetime(a.bid_gate_closure, utc=True).dt.tz_convert("Europe/Zurich").dt.strftime("%H:%M")
+          print("gate closure (Zurich) by direction:", gate.groupby(a.direction).agg(lambda s: s.value_counts().head(3).to_dict()).to_dict())
+          # DST days: product rows per CET day
+          for day in ["2025-03-30", "2025-10-26"]:
+              f = f"data/jao/borders_gb/results_{day[:4]}.csv.gz"
+              d = pd.read_csv(f, index_col=0, parse_dates=True)
+              loc = d.index.tz_convert("Europe/Zurich")
+              print("DST", day, "rows", int((loc.strftime("%Y-%m-%d") == day).sum()))
+          PY
+  collect:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      JAO_TOKEN: ${{ secrets.JAO_TOKEN }}
+      FIRST_YEAR: ${{ github.event.inputs.first_year }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args="--set gb"
+          [ -n "$FIRST_YEAR" ] && args="$args --first-year $FIRST_YEAR"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_jao_borders.py $args || rc=1
+          [ -d data/jao/borders_gb ] && git add data/jao/borders_gb
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "jao borders_gb $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+          done
+          echo "::error::could not push"; exit 1
