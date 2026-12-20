@@ -106,6 +106,8 @@ ACCEPTED = [
      "in the independent ENTSO-E copy; values kept", "2026-12-19, user"),
     ("timezone:entsoe/europe/gen_EE.csv", "EE 'solar' holds 60-80 MW after sunset (Dec 2026), same at the source; not a "
      "time shift. Readers count solar outside daylight as an unknown-type plant; under watch", "2026-12-19, user"),
+    ("outlier:entsoe/europe/gen_NO_2.csv", "NO_2 pumped-storage consumption ~317 then ~502 MW overnight 17-19 Dec 2026 "
+     "(usually idle), same at the source; cheap-night pumping, values kept", "2026-12-20, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
