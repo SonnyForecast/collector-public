@@ -54,7 +54,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: hires-weather
+  # om_prev dispatches (Open-Meteo archive only, own output folder) get their own group so a long scheduled run
+  # (MEPS backfill ~140 min) does not hold them; pushes use pull --rebase, so parallel runs are safe.
+  group: hires-weather${{ github.event.inputs.mode == 'om_prev' && '-omprev' || '' }}
   cancel-in-progress: false
 
 jobs:
