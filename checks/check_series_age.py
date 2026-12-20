@@ -104,6 +104,16 @@ KNOWN = [
     ("price_RO", "2026-11-20", "2026-11-22", "21 Nov empty at the source (ENTSO-E copy checked 4 Dec)"),
     ("load_DK_1", "2026-12-02", "2026-12-02", "actual load 2 Dec 19-21 UTC empty at the source (ENTSO-E copy checked 4 Dec)"),
     ("load_DK_2", "2026-12-02", "2026-12-02", "actual load 2 Dec 19-21 UTC empty at the source (ENTSO-E copy checked 4 Dec)"),
+    ("price_DE_LU", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (independent ENTSO-E copy checked 20 Dec; collector re-fetch 20 Dec same)"),
+    ("price_NL", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (independent ENTSO-E copy checked 20 Dec; collector re-fetch 20 Dec same)"),
+    ("price_GR", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (independent ENTSO-E copy checked 20 Dec; collector re-fetch 20 Dec same)"),
+    ("price_HR", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (independent ENTSO-E copy checked 20 Dec; collector re-fetch 20 Dec same)"),
+    ("price_HU", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (independent ENTSO-E copy checked 20 Dec; collector re-fetch 20 Dec same)"),
+    ("price_RO", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (independent ENTSO-E copy checked 20 Dec; collector re-fetch 20 Dec same)"),
+    ("price_SK", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (independent ENTSO-E copy checked 20 Dec; collector re-fetch 20 Dec same)"),
+    ("sdac_DE_LU", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (independent ENTSO-E copy checked 20 Dec; collector re-fetch 20 Dec same)"),
+    ("NL", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (Energy-Charts; ENTSO-E has the same hole)"),
+    ("load_NL", "2026-12-18", "2026-12-19", "actual load 18 Dec 12 UTC - 19 Dec 13 UTC empty at the source (independent ENTSO-E copy checked 20 Dec)"),
 ]
 
 

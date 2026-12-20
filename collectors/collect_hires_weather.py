@@ -938,6 +938,36 @@ def _meps_url(sess, init):
     return None
 
 
+_MEPS_NC = {}
+
+
+def _meps_read(args):
+    """One variable at one grid cell of one MEPS run (worker process; keeps one netCDF handle per run URL)."""
+    import numpy as np
+    from netCDF4 import Dataset
+    url, var, yx, t1 = args
+    for attempt in range(3):            # thredds drops a DAP read now and then: reopen and retry twice
+        try:
+            if url not in _MEPS_NC:
+                for h in _MEPS_NC.values():
+                    h.close()
+                _MEPS_NC.clear()
+                _MEPS_NC[url] = Dataset(url)
+            v = _MEPS_NC[url].variables[var]
+            sl = [slice(0, t1) if d == "time" else yx[0] if d == "y" else yx[1] if d == "x" else 0 for d in v.dimensions]
+            return np.ma.filled(np.asarray(v[tuple(sl)], dtype=float).ravel(), np.nan)
+        except (OSError, RuntimeError):
+            h = _MEPS_NC.pop(url, None)
+            if h is not None:
+                try:
+                    h.close()
+                except Exception:
+                    pass
+            if attempt == 2:
+                raise
+            time.sleep(5 * (attempt + 1))
+
+
 def meps_official():
     """MET Norway MEPS 2.5 km control run (MetCoOp: Norway, Sweden, Finland, Denmark, Baltics, northern Germany/Poland;
     licence CC BY 4.0 / NLOD, "Data from MET Norway") from the thredds archive, which keeps the deterministic surface
@@ -946,8 +976,9 @@ def meps_official():
     variable and point), --workers parallel. Nearest grid point within 3 km (others = outside the domain) ->
     data/weather_fc/history_meps/<point>/<yyyy-mm>.csv.gz (init_utc, lead_h, valid_utc, temp_c, wind10_ms,
     ghi_wm2 / dni_wm2 = mean of the hour ending at valid_utc from the accumulations, cloud_pct)."""
-    import threading
-    from concurrent.futures import ThreadPoolExecutor
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
     import numpy as np
     from netCDF4 import Dataset, num2date
     import collect_fresh_runs as F
@@ -1015,28 +1046,14 @@ def meps_official():
                 print(f"meps {key}: unexpected time axis", flush=True); rc = 1; continue
             t1 = int(keep[-1]) + 1
 
-            local = threading.local()      # netCDF4 handles are not thread-safe: one per worker thread
-
-            def read(var, yx):
-                if not hasattr(local, "nc"):
-                    local.nc = Dataset(url)
-                    opened.append(local.nc)
-                v = local.nc.variables[var]
-                sl = []
-                for dim in v.dimensions:
-                    sl.append(slice(0, t1) if dim == "time" else yx[0] if dim == "y" else yx[1] if dim == "x" else 0)
-                return np.ma.filled(np.asarray(v[tuple(sl)], dtype=float).ravel(), np.nan)
-
+            # libnetcdf is not thread-safe even with one handle per thread (20 Dec 2026: segfault in a backfill
+            # batch), so the point reads run in worker processes, each with its own handle per run
             jobs = [(p, yx, k, names[k]) for p, yx in zip(pts.point, idx) if yx is not None
                     for k in names if names[k]]
-            opened = []
-            try:
-                with ThreadPoolExecutor(workers) as ex:
-                    res = dict(zip([(p, k) for p, _, k, _ in jobs], ex.map(lambda j: read(j[3], j[1]), jobs)))
-            finally:
-                for h in opened:
-                    h.close()
-        except (OSError, RuntimeError, KeyError) as e:
+            with ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn")) as ex:
+                vals = list(ex.map(_meps_read, [(url, j[3], j[1], t1) for j in jobs]))
+            res = dict(zip([(p, k) for p, _, k, _ in jobs], vals))
+        except (OSError, RuntimeError, KeyError, BrokenProcessPool) as e:
             print(f"meps {key}: read failed ({type(e).__name__}: {str(e)[:80]})", flush=True); rc = 1; continue
         finally:
             nc.close()
