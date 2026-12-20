@@ -305,7 +305,8 @@ PREV_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "shortwa
              "cloud_cover": "cloud_pct", "wind_gusts_10m": "gust10_ms"}     # gusts added 19 Dec 2026
 
 
-LONG_NAMES = {"wind_speed_100m": "wind100_ms", "wind_gusts_10m": "gust10_ms", "direct_radiation": "dni_wm2"}
+LONG_NAMES = {"wind_speed_100m": "wind100_ms", "wind_gusts_10m": "gust10_ms", "direct_radiation": "dir_wm2",
+              "diffuse_radiation": "dif_wm2", "direct_normal_irradiance": "dni_wm2"}
 
 
 def om_prev():
@@ -321,11 +322,15 @@ def om_prev():
     #   --prev-vars v1,v2   Open-Meteo variables (default PREV_VARS); --prev-days 3,4,5,6,7 (default 1,2);
     #   --core-only         the 37 points of points.csv only; --long  write to history_om_prev/long/<model>/;
     #   a model not in RUNS is used as a raw Open-Meteo id (e.g. gfs_global, ecmwf_ifs025, gem_global).
+    #   (20 Dec 2026, CH solar test) --points p1,p2  only these points (names from points.csv / extra_points.csv);
+    #   --subdir NAME  write to history_om_prev/NAME/<model>/ (keeps other variable sets' files apart).
     pvars = {v: PREV_VARS.get(v, LONG_NAMES.get(v, v)) for v in _arg("--prev-vars").split(",")} \
         if _arg("--prev-vars") else PREV_VARS
     days = [int(x) for x in _arg("--prev-days", "1,2").split(",")]
     pts = _points(extra="--core-only" not in sys.argv)
-    base = WX / "history_om_prev" / ("long" if "--long" in sys.argv else "")
+    if _arg("--points"):
+        pts = pts[pts.point.isin(_arg("--points").split(","))]
+    base = WX / "history_om_prev" / (_arg("--subdir") or ("long" if "--long" in sys.argv else ""))
     sess, calls, t0 = requests.Session(), 0, time.time()
     hourly = ",".join(f"{v}_previous_day{n}" for v in pvars for n in days)
     want = [f"{c}_d{n}" for c in pvars.values() for n in days]
