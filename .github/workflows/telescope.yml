@@ -5,6 +5,8 @@ name: Telescope Energy CH benchmark (public API)
 # Since 9 Dec 2026 also Telescope's CH FCR capacity-price forecast (--product fcr-ch, benchmark for our CH FCR forecast).
 # Since 20 Dec 2026 also DE-LU / AT / FR day-ahead prices (--product price) and the DE/AT fundamentals MW forecasts
 # (--product mw), for benchmarking (thread "Compare our weather forecasts with Telescope's").
+# Since 20 Dec 2026 also NL / BE / CZ / DK1 / DK2 prices (thread "Collect Telescope forecasts for more zones"); a zone
+# without an MAE file is backfilled from the API's performance history on its first run.
 # Data go to the private data repo; logs show counts and days only.
 on:
   schedule:
@@ -15,6 +17,10 @@ on:
         description: "Days of MW history per product and lead (5 daily; 14 = full public history)"
         required: false
         default: "5"
+      perf_from:
+        description: "Start of the MAE pull for every price zone (YYYY-MM-DD or 'history'; empty = last 16 days)"
+        required: false
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -23,7 +29,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
     steps:
@@ -47,13 +53,14 @@ jobs:
         working-directory: data-repo
         env:
           MW_DAYS: ${{ github.event.inputs.mw_days || '5' }}
+          PERF_FROM: ${{ github.event.inputs.perf_from || '' }}
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rc=0
           python $GITHUB_WORKSPACE/collectors/collect_telescope.py || rc=1
           python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product fcr-ch || rc=1   # CH FCR benchmark (9 Dec 2026)
-          for z in de-lu at fr; do                                                             # 20 Dec 2026
+          for z in de-lu at fr nl be cz dk1 dk2; do                                            # 20 Dec 2026
             python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product price --zone $z || rc=1
           done
           python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product mw || rc=1
