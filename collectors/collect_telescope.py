@@ -20,6 +20,10 @@ actual, actual_status, fetched_utc). Benchmark for our CH FCR forecast; preview 
 --product price --zone de-lu|at|fr (added 20 Dec 2026, thread "Compare our weather forecasts with Telescope's", user:
 benchmarking): same preview + performance pull as CH for day-ahead-price-<zone> (no variant; gate 12:00 CET, decision
 time 11:55) -> data/competitor/telescope_<zone>_15m.csv and telescope_<zone>_mae.csv (zone with "_", same columns).
+Since 20 Dec 2026 (thread "Collect Telescope forecasts for more zones", user yes) also nl, be, cz, dk1, dk2.
+MAE history: the daily pull covers the last 16 delivery days. When a zone's _mae.csv does not exist yet, the pull
+starts at the API's historyFrom (performance history, ~3 months; the 15-min preview keeps only 14 days), so a new zone
+is backfilled on its first run. PERF_FROM=YYYY-MM-DD (or "history") forces that start for existing files too.
 
 --product mw (added 20 Dec 2026, same thread): Telescope's DE/AT fundamentals forecasts (rolling, 15-min, MW) at the
 public lead times 60 and 1440 min (forecast issued 1 h / 24 h before each quarter-hour), last MW_DAYS (default 5) days
@@ -158,7 +162,17 @@ def main() -> int:
     print(f"preview: {len(rows)} quarter-hours, days {min(days) if days else '-'} .. {max(days) if days else '-'} "
           f"({len(days)} days); file rows {n}")
     today = pd.Timestamp.now(tz="Europe/Zurich").normalize()
-    want = [(today - pd.Timedelta(days=k)).strftime("%Y-%m-%d") for k in range(15, -1, -1)]
+    start = today - pd.Timedelta(days=15)
+    mae_file = OUT / f"telescope_{tag}_mae.csv"
+    pf = os.environ.get("PERF_FROM", "").strip() or ("history" if not mae_file.exists() else "")
+    if pf == "history":
+        js = get("/performance/delivery-days", **variant, period="date", day=today.strftime("%Y-%m-%d"))
+        hf = js.get("performance", js).get("historyFrom")
+        if hf:
+            start = min(start, pd.Timestamp(hf, tz="Europe/Zurich"))
+    elif pf:
+        start = min(start, pd.Timestamp(pf, tz="Europe/Zurich"))
+    want = [d.strftime("%Y-%m-%d") for d in pd.date_range(start, today, freq="D")]
     mrows = []
     for d in want:
         try:
@@ -173,7 +187,7 @@ def main() -> int:
                           "mae": pt.get("value"), "count": pt.get("count"), "expected": pt.get("expected"),
                           "provisional": pt.get("provisional"), "computed_at": perf.get("computedAt"), "fetched_utc": NOW})
         time.sleep(0.5)
-    m = upsert(OUT / f"telescope_{tag}_mae.csv", pd.DataFrame(mrows), ["delivery_day", "decision_time", "horizon_days"]) \
+    m = upsert(mae_file, pd.DataFrame(mrows), ["delivery_day", "decision_time", "horizon_days"]) \
         if mrows else 0
     print(f"performance: {len(mrows)} rows for {len(want)} delivery days; file rows {m}")
     return 0 if rows and mrows else 1
