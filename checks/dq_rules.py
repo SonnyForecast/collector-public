@@ -108,7 +108,7 @@ ACCEPTED = [
      "time shift. Readers count solar outside daylight as an unknown-type plant; under watch", "2026-12-19, user"),
     ("outlier:entsoe/europe/gen_NO_2.csv", "NO_2 pumped-storage consumption ~317 then ~502 MW overnight 17-19 Dec 2026 "
      "(usually idle), same at the source; cheap-night pumping, values kept", "2026-12-20, user"),
-    ("outlier:entsoe/europe/gen_NL.csv", "NL nuclear (Borssele) 0 MW 18 Dec 2026 14 UTC - 19 Dec 11 UTC "
+    ("outlier:entsoe/europe/gen_NL.csv", "NL nuclear (Borssele) 0 MW 18 Dec 2026 14 UTC - 19 Dec 11 UTC, "
      "same in the independent ENTSO-E copy; same window as the NL load / 19 Dec price holes, so likely a "
      "publication outage rather than a trip. Values kept; spot-ensemble readers treat the window as a gap (PR 311)",
      "2026-12-20, user (merge of the PR that adds this line)"),
