@@ -24,7 +24,7 @@ on:
       rivers_snap: {description: "1 = find each point's main-river GloFAS cell, then its history (snapped files)", required: false, default: "0"}
       years: {description: "europe: years, e.g. '2021 2022' (empty = default)", required: false, default: ""}
       zones: {description: "europe: zones (empty = all of the zone set)", required: false, default: ""}
-      zone_set: {description: "europe: core (16 zones) / sdac (23 other SDAC zones) / all (empty = schedule default: all)", required: false, default: ""}
+      zone_set: {description: "europe: core (16 zones) / sdac (23 other SDAC zones) / all / cta (4 DE control areas) (empty = schedule default: all)", required: false, default: ""}
       europe_parts: {description: "europe: collector parts, e.g. 'price' or 'units' (empty = gen load price installed units)", required: false, default: ""}
       force: {description: "europe: 1 = re-fetch past years already stored (gap repair)", required: false, default: "0"}
       energinet_start: {description: "energinet: backfill from date, e.g. 2022-01-01 (empty = last 2 months)", required: false, default: ""}

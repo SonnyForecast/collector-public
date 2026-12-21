@@ -70,7 +70,11 @@ ZONES_SDAC_EXTRA = {
     "NO_1": "10YNO-1--------2", "NO_3": "10YNO-3--------J", "NO_4": "10YNO-4--------9", "NO_5": "10Y1001A1001A48H",
     "SE_1": "10Y1001A1001A44P", "SE_2": "10Y1001A1001A45N", "SE_4": "10Y1001A1001A47J",
 }
-ZONE_SETS = {"core": ZONES, "sdac": ZONES_SDAC_EXTRA, "all": {**ZONES, **ZONES_SDAC_EXTRA}}
+# German TSO control areas (21 Dec 2026, thread "Test a multi-weather TSFM ensemble for PV": wind / solar / load per
+# control area). Only with --zone-set cta; "all" and the schedule are unchanged. A75 gen and A69 wsfc per area.
+ZONES_DE_CTA = {"DE_TENNET": "10YDE-EON------1", "DE_50HZ": "10YDE-VE-------2", "DE_AMPRION": "10YDE-RWENET---I",
+                "DE_TRANSNETBW": "10YDE-ENBW-----N"}
+ZONE_SETS = {"core": ZONES, "sdac": ZONES_SDAC_EXTRA, "all": {**ZONES, **ZONES_SDAC_EXTRA}, "cta": ZONES_DE_CTA}
 PSR = {"B01": "biomass", "B02": "lignite", "B03": "coal_gas", "B04": "gas", "B05": "hard_coal", "B06": "oil",
        "B07": "oil_shale", "B08": "peat", "B09": "geothermal", "B10": "hydro_pumped", "B11": "hydro_ror",
        "B12": "hydro_reservoir", "B13": "marine", "B14": "nuclear", "B15": "other_renewable", "B16": "solar",
@@ -371,7 +375,8 @@ def main():
     ap.add_argument("--years", nargs="*", type=int)
     ap.add_argument("--zones", nargs="*")
     ap.add_argument("--zone-set", choices=list(ZONE_SETS), default="core",
-                    help="core = the 16 original zones (default); sdac = the 23 other SDAC zones; all = both")
+                    help="core = the 16 original zones (default); sdac = the 23 other SDAC zones; all = both; "
+                         "cta = the 4 German TSO control areas (not in all)")
     ap.add_argument("--parts", nargs="*", default=["gen", "load", "price", "installed", "units"])
     ap.add_argument("--force", action="store_true", help="re-fetch past years that are already stored (gap repair)")
     ap.add_argument("--recent-days", type=int, default=None,
@@ -390,7 +395,7 @@ def main():
         y_first = (datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)).year
         years = [y for y in years if y >= y_first]
     zset = ZONE_SETS[a.zone_set]
-    zones = {z: ZONE_SETS["all"][z] for z in (a.zones or zset)}
+    zones = {z: {**ZONE_SETS["all"], **ZONES_DE_CTA}[z] for z in (a.zones or zset)}
     for zone, eic in zones.items():
         for part in [p for p in a.parts if p not in YEARLY]:
             for y in years:
