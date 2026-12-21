@@ -318,16 +318,23 @@ def om_prev():
     models = (_arg("--models") or "icon_ch2").split(",")
     start = pd.Timestamp(_arg("--start", "2025-07-29"))
     end = pd.Timestamp(NOW).tz_localize(None).floor("D") - pd.Timedelta(days=2)
+    if _arg("--end"):                       # (21 Dec 2026) last valid day to fetch, e.g. a one-year pilot
+        end = min(end, pd.Timestamp(_arg("--end")))
     # options (19 Dec 2026, D+7 multi-weather test); defaults keep the output above unchanged:
     #   --prev-vars v1,v2   Open-Meteo variables (default PREV_VARS); --prev-days 3,4,5,6,7 (default 1,2);
     #   --core-only         the 37 points of points.csv only; --long  write to history_om_prev/long/<model>/;
     #   a model not in RUNS is used as a raw Open-Meteo id (e.g. gfs_global, ecmwf_ifs025, gem_global).
     #   (20 Dec 2026, CH solar test) --points p1,p2  only these points (names from points.csv / extra_points.csv);
     #   --subdir NAME  write to history_om_prev/NAME/<model>/ (keeps other variable sets' files apart).
+    #   (21 Dec 2026, DE wind cell pilot) --points-file points/<file>.csv  use only the points of that config file
+    #   (columns point, lat, lon; path relative to this repo); --end YYYY-MM-DD  stop at that valid day;
+    #   --sleep S  seconds between calls (default 0.5).
     pvars = {v: PREV_VARS.get(v, LONG_NAMES.get(v, v)) for v in _arg("--prev-vars").split(",")} \
         if _arg("--prev-vars") else PREV_VARS
     days = [int(x) for x in _arg("--prev-days", "1,2").split(",")]
     pts = _points(extra="--core-only" not in sys.argv)
+    if _arg("--points-file"):
+        pts = pd.read_csv(Path(__file__).resolve().parent.parent / _arg("--points-file"))[["point", "lat", "lon"]]
     if _arg("--points"):
         pts = pts[pts.point.isin(_arg("--points").split(","))]
     base = WX / "history_om_prev" / (_arg("--subdir") or ("long" if "--long" in sys.argv else ""))
@@ -375,7 +382,7 @@ def om_prev():
                 ren = {f"{v}_previous_day{n}": f"{c}_d{n}" for v, c in pvars.items() for n in days}
                 h = h.rename(columns=ren).rename(columns={"time": "valid_utc"})
                 parts.append(h)
-                time.sleep(0.5)
+                time.sleep(float(_arg("--sleep", "0.5")))      # --sleep (21 Dec 2026): stay under the hourly limit
             if codes == [400]:
                 new_out.add(p.point)
             if not parts:
