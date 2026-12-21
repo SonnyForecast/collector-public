@@ -8,6 +8,12 @@ Added 5 Dec 2026 (thread "Collect Swiss inflow and snowmelt data"). All sources 
            data/hydro_ch/foen_q_daily.csv           date (local day, Europe/Zurich), one column per station number
            data/hydro_ch/foen_q_first_seen.csv      date, station, first_seen_utc, value, release   (no look-ahead:
                                                     the first value we saw and when; provisional data get revised)
+  foen_wt  (opt-in part, 21 Dec 2026, thread "Collect river and Rhine data for plant limits") FOEN daily mean WATER
+         TEMPERATURE WT (°C) at every station that measures it (Aare at Brugg / Stilli / Felsenau around Beznau, Rhine,
+         Rhône at Chancy / Geneva upstream of Bugey, Doubs, ...). Inputs for nuclear river-cooling limits.
+           data/hydro_ch/foen_wt_daily.csv          date (local day), one column per station number
+           data/hydro_ch/foen_wt_first_seen.csv     date, station, first_seen_utc, value, release (live runs only)
+         Not in the default parts: run with --parts foen_wt (plant_limits.yml); --history --start 2015-01-01 backfills.
   fcst   FOEN hydrological forecasts as shown on hydrodaten.admin.ch (plot JSON per station; "Die hydrologischen
          Vorhersagen dürfen frei verwendet werden", AGB 16.09.2019). Ensemble median / p25 / p75 / min / max of Q,
          aggregated to local days. Archive starts with this collector (no forecast history is published).
@@ -232,6 +238,42 @@ def foen(history, start):
         fs.insert(2, "first_seen_utc", NOW_S)
         append_rows(OUT / "foen_q_first_seen.csv", fs, ["date", "station"])
     availability("foen", x.date.max())
+
+
+WT_DAILY = ('query($a:AWSDateTime!,$b:AWSDateTime!%s){ water { observations { data_1day_mean(where:{%s '
+            'parameterName:{_eq:"WT"}, timestamp:{_gte:$a,_lt:$b}}) { timestamp value releaseState station { no } } } } }')
+
+
+def foen_wt(history, start):
+    """Daily mean water temperature, all stations that measure WT (same API and layout as foen(); opt-in part)."""
+    a = (NOW - timedelta(days=21)).strftime("%Y-%m-%dT00:00:00Z")
+    b = (NOW + timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
+    x = _q_rows(gql(WT_DAILY % ("", ""), {"a": a, "b": b}))   # recent window: ~80 stations x 22 days < 10 000 rows
+    if history:
+        rows, h0 = [], f"{start}T00:00:00Z"
+        st = sorted(x.station.unique()) if len(x) else []
+        mid = (pd.Timestamp(h0) + (pd.Timestamp(b) - pd.Timestamp(h0)) / 2).strftime("%Y-%m-%dT00:00:00Z")
+        for k, no in enumerate(st):
+            if k % 20 == 0:
+                print(f"  FOEN WT history: station {k}/{len(st)}", flush=True)
+            try:
+                rows += [_q_rows(gql(WT_DAILY % (",$s:String!", "station:{no:{_eq:$s}},"), {"a": u, "b": v, "s": no}))
+                         for u, v in ((h0, mid), (mid, b))]
+            except RuntimeError as e:
+                print("  FAILED WT station", no, str(e)[:60])
+            time.sleep(0.3)
+        x = pd.concat([r for r in rows if len(r)] + [x]) if rows else x
+    if x.empty:
+        print("  FOEN WT: no rows"); return
+    x["value"] = pd.to_numeric(x["value"], errors="coerce")
+    w = x.pivot_table(index="date", columns="station", values="value", aggfunc="max")
+    w = merge_wide(OUT / "foen_wt_daily.csv", w)
+    print(f"  FOEN WT daily: {x.station.nunique()} stations, {x.date.min()} .. {x.date.max()}; file {w.shape}")
+    if not history:
+        fs = x.rename(columns={"releaseState": "release"})[["date", "station", "value", "release"]].copy()
+        fs.insert(2, "first_seen_utc", NOW_S)
+        append_rows(OUT / "foen_wt_first_seen.csv", fs, ["date", "station"])
+    availability("foen_wt", x.date.max())
 
 
 # ---------------------------------------------------------------- FOEN forecasts
@@ -475,6 +517,7 @@ def main():
         print(f"== {p}", flush=True)
         try:
             {"foen": lambda: foen(a.history, a.start), "fcst": fcst,
+             "foen_wt": lambda: foen_wt(a.history, a.start),
              "snow": lambda: meteoswiss(a.history, a.start), "slf": slf,
              "era5": lambda: era5(a.history, a.start)}[p]()
         except Exception as e:   # one source down must not stop the others
