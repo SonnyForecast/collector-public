@@ -2,12 +2,12 @@ name: Plant limits (river temperature, Rhine gauges, EDF unavailabilities)
 
 # Added 21 Dec 2026 (thread "Collect river and Rhine data for plant limits"): inputs for the heatwave nuclear-derating
 # and Rhine low-water coal terms. collectors/collect_plant_limits.py + collect_hydro_ch.py part foen_wt.
-#   hourly 04-20 UTC : Kaub / Koblenz / Köln / Duisburg / Emmerich water-level forecasts (pegel_fc), EDF SA
+#   hourly 04-20 UTC : French river flows at the plants (hubeau_q: real-time hourly + daily means), Kaub / Koblenz / Köln / Duisburg / Emmerich water-level forecasts (pegel_fc), EDF SA
 #                      unavailabilities (edf_unav, live monthly files) and REMIT messages (edf_msgs), each with the
 #                      time it was first seen
 #   06:23 UTC also   : Rhine gauge hourly W / Q (pegel_hist), Pegelonline water temperature (pegel_wt), Hub'Eau FR
 #                      (hubeau), SPW Meuse (spw), FOEN water temperature (foen_wt)
-#   dispatch         : backfill, e.g. parts "pegel_hist hubeau spw edf_unav foen_wt" with history=1, start 2015-01-01
+#   dispatch         : backfill, e.g. parts "pegel_hist hubeau hubeau_q spw edf_unav foen_wt" with history=1, start 2015-01-01
 # Data go to the private data repo (sparse checkout of the folders written here); logs show counts and dates only.
 on:
   schedule:
@@ -55,7 +55,7 @@ jobs:
         run: |
           # LFS content only for the files this run reads: hourly runs need the forecast archive and the live EDF
           # files; the 06 UTC run and backfills need the river files; only an EDF backfill needs the history (~120 MB)
-          INC="data/rivers/pegelonline_wv_forecast_archive.csv,data/river_temp/availability.csv,data/edf/live,data/edf/remit_messages.csv"
+          INC="data/rivers/pegelonline_wv_forecast_archive.csv,data/river_temp/availability.csv,data/river_temp/hubeau_q*,data/edf/live,data/edf/remit_messages.csv"
           if [ "$(date -u +%H)" = "06" ] || [ -n "${{ github.event.inputs.parts }}" ]; then
             INC="data/rivers,data/river_temp,data/hydro_ch/foen_wt*,data/hydro_ch/availability.csv,data/edf/live,data/edf/remit_messages.csv"
           fi
@@ -72,7 +72,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           PARTS="${{ github.event.inputs.parts }}"
           if [ -z "$PARTS" ]; then
-            PARTS="pegel_fc edf_unav edf_msgs"
+            PARTS="pegel_fc edf_unav edf_msgs hubeau_q"
             [ "$(date -u +%H)" = "06" ] && PARTS="$PARTS pegel_hist pegel_wt hubeau spw foen_wt"
           fi
           H=""; [ "${{ github.event.inputs.history }}" = "1" ] && H="--history --start ${{ github.event.inputs.start || '2015-01-01' }}"

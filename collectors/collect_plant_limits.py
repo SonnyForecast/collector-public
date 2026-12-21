@@ -28,6 +28,14 @@ Parts (default: all live parts; --history adds the backfill of the parts that ha
                data/river_temp/hubeau_temp.csv                   station, ts (date + hour as served), temp_c,
                                                                  first_seen_utc (empty for the backfill)
                data/river_temp/hubeau_stations.csv
+  hubeau_q   (21 Dec 2026, user: fresh inputs) Hub'Eau hydrometry (Licence Ouverte 2.0), river FLOW at the gauge next to
+             each river-cooled EDF plant (list STATIONS_Q). Daily mean QmnJ (m3/s) with the source's production time
+             date_prod (the day-D mean is produced at about D+1 22:45 UTC, so at a D−1 morning issue the last daily
+             mean is D−3), and real-time flow (observations_tr, 5–60 min, ~1 h late) as hourly means with first-seen
+             time. History of the daily means from --start; values may be revised later (date_prod = current version).
+               data/river_temp/hubeau_q_daily.csv     station, date, q_m3s, date_prod, first_seen_utc
+               data/river_temp/hubeau_q_rt_hourly.csv station, ts_utc, q_m3s, n, first_seen_utc
+               data/river_temp/hubeau_q_stations.csv
   spw        SPW Wallonia hydrometry (KiWIS): Meuse water temperature at Namur (upstream of Tihange, from Dec 2022) and
              Liège (downstream, from Jan 2018), daily mean and max, hourly mean. Licence not stated on the service
              (SPW open data is usually CC BY 4.0 / ODbL): research use until checked.
@@ -96,6 +104,22 @@ STATIONS_FR = {
     "05152000": "Garonne at Saint-Aignan (upstream Golfech; to 2024)",
     "05117000": "Garonne at Lamagistère (Golfech; to 2017)",
     "03174000": "Seine at Poses (downstream Nogent)",
+}
+HUBEAU_Q = "https://hubeau.eaufrance.fr/api/v2/hydrometrie"
+STATIONS_Q = {   # gauge next to each river-cooled plant with live data (checked 21 Dec 2026)
+    "V163002002": "Rhône at Lagnieu (Bugey)",
+    "V303002001": "Rhône at Ternay CNR (upstream St-Alban; daily only)",
+    "V344000102": "Rhône at Saint-Rambert-d'Albon (St-Alban; from 2023)",
+    "V453001002": "Rhône at Viviers (Cruas)",
+    "V457001001": "Rhône at Bourg-Saint-Andéol (Tricastin)",
+    "K418001010": "Loire at Gien (Belleville, Dampierre)",
+    "K447001001": "Loire at Blois (Saint-Laurent)",
+    "L800001020": "Loire at Saumur (Chinon)",
+    "L140061001": "Vienne at Lussac-les-Châteaux (Civaux)",
+    "O614001001": "Garonne at Lamagistère (Golfech)",
+    "A850061001": "Moselle at Uckange (Cattenom)",
+    "B720000001": "Meuse at Chooz (Chooz)",
+    "H170001001": "Seine at Pont-sur-Seine (Nogent)",
 }
 KIWIS = "https://hydrometrie.wallonie.be/services/KiWIS/KiWIS"
 SPW_STATIONS = {"8001": "Meuse at Namur (upstream Tihange)", "7102": "Meuse at Liège (downstream Tihange)"}
@@ -351,6 +375,62 @@ def hubeau(history, start):
     availability("hubeau", n, x.ts.max())
 
 
+def _hq_pages(path, params):
+    out, url = [], f"{HUBEAU_Q}/{path}"
+    while url:
+        j = get(url, params=params).json()
+        out += j.get("data", [])
+        url, params = j.get("next"), None   # cursor paging: the next URL carries the parameters
+    return pd.DataFrame(out)
+
+
+def hubeau_q(history, start):
+    st = pd.DataFrame(get(f"{HUBEAU_Q}/referentiel/stations", params={
+        "code_station": ",".join(STATIONS_Q), "format": "json", "size": 100,
+        "fields": "code_station,libelle_station,libelle_cours_eau,longitude_station,latitude_station"}).json()["data"])
+    if len(st):
+        st["note"] = st.code_station.map(STATIONS_Q)
+        RT.mkdir(parents=True, exist_ok=True)
+        st.to_csv(RT / "hubeau_q_stations.csv", index=False)
+    a = start if history else (NOW - timedelta(days=10)).strftime("%Y-%m-%d")
+    daily, rt = [], []
+    for code in STATIONS_Q:
+        try:
+            d = _hq_pages("obs_elab", {"code_entite": code, "grandeur_hydro_elab": "QmnJ", "date_debut_obs_elab": a,
+                                       "size": 20000, "format": "json",
+                                       "fields": "code_station,date_obs_elab,resultat_obs_elab,date_prod"})
+            if len(d):
+                daily.append(d)
+            if not history:
+                r = _hq_pages("observations_tr", {"code_entite": code, "grandeur_hydro": "Q", "size": 20000,
+                                                  "date_debut_obs": (NOW - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                                  "format": "json", "fields": "code_station,date_obs,resultat_obs"})
+                if len(r):
+                    rt.append(r)
+        except Exception as e:
+            print("  FAILED hubeau_q", code, str(e)[:80])
+        time.sleep(0.5)
+    added, last = 0, ""
+    if daily:
+        d = pd.concat(daily).rename(columns={"code_station": "station", "date_obs_elab": "date"})
+        d["q_m3s"] = (pd.to_numeric(d.resultat_obs_elab, errors="coerce") / 1000).round(2)   # served in l/s
+        d["first_seen_utc"] = "" if history else NOW_S
+        added += append_rows(RT / "hubeau_q_daily.csv", d[["station", "date", "q_m3s", "date_prod", "first_seen_utc"]],
+                             ["station", "date", "date_prod"])
+        last = d.date.max()
+    if rt:
+        r = pd.concat(rt)
+        r["t"] = pd.to_datetime(r.date_obs, utc=True).dt.floor("1h")
+        r["q"] = pd.to_numeric(r.resultat_obs, errors="coerce") / 1000
+        h = r.groupby(["code_station", "t"]).q.agg(["mean", "count"]).reset_index()
+        h = h[h.t < pd.Timestamp(NOW).floor("1h")]   # complete hours only
+        h = pd.DataFrame({"station": h.code_station, "ts_utc": h.t.dt.strftime("%Y-%m-%dT%H:%MZ"),
+                          "q_m3s": h["mean"].round(2), "n": h["count"], "first_seen_utc": NOW_S})
+        added += append_rows(RT / "hubeau_q_rt_hourly.csv", h, ["station", "ts_utc"])
+        last = h.ts_utc.max()
+    availability("hubeau_q", added, last)
+
+
 # ---------------------------------------------------------------- SPW Wallonia (Belgian Meuse)
 def _kiwis(**p):
     q = {"service": "kisters", "type": "queryServices", "datasource": 0, "format": "json"}
@@ -469,7 +549,8 @@ def edf_msgs(history, start):
     availability("edf_msgs", n, x.published_utc.max())
 
 
-PARTS = {"pegel_fc": pegel_fc, "pegel_hist": pegel_hist, "pegel_wt": pegel_wt, "hubeau": hubeau, "spw": spw,
+PARTS = {"pegel_fc": pegel_fc, "pegel_hist": pegel_hist, "pegel_wt": pegel_wt, "hubeau": hubeau,
+         "hubeau_q": hubeau_q, "spw": spw,
          "edf_unav": edf_unav, "edf_msgs": edf_msgs}
 
 
