@@ -31,7 +31,6 @@ jobs:
     timeout-minutes: 20
     env:
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
-      DATA_ROOT: ${{ runner.temp }}/watch-test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,6 +39,7 @@ jobs:
       - run: pip install -q requests pandas
       - name: Watch mode on real data (D+1 results are out after 10:00 Zurich)
         run: |
+          export DATA_ROOT=$RUNNER_TEMP/watch-test
           S=$RUNNER_TEMP/watch.json
           time python collectors/collect_entsoe_borders.py --watch $S
           time python collectors/collect_entsoe_borders.py --watch $S          # second call: nothing left to fetch
