@@ -17,7 +17,7 @@ ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the scri
              at the NATIVE resolution (15 min where the zone publishes 15 min, else 30 / 60 min), not averaged to
              hours -> data/entsoe/europe/<part>15_<zone>_<year>.csv (ts_utc = interval start). Not in the default
              parts; the hourly files are unchanged.
-  price15 (added 22 Dec 2026, Italian zones: the project scores on 15-min prices): A44 day-ahead prices at the
+  price15 (added 22 Dec 2026): A44 day-ahead prices at the
              auction's native MTU (15 min from the SDAC 15-min go-live, 60 min before) -> price15_<zone>_<year>.csv
              (eur_mwh, ts_utc = interval start). Not in the default parts; price_<zone>_<year>.csv is unchanged.
   A68 / A33  installed capacity per type (yearly)   -> data/entsoe/europe/installed_<zone>.csv
