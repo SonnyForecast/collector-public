@@ -1,0 +1,78 @@
+name: BritNed GB-NL daily auctions (Empire API)
+# BritNed's day-ahead explicit capacity auctions from its own platform Empire (public API, no key):
+# collect_britned.py (BritNed thread, 20 Dec 2026). BritNed left JAO on 18 Sep 2023; Empire has it from 21 Sep 2023.
+# Data -> data backend data/britned/ (same format and column names as data/jao/borders_gb/). Bidding closes 09:10
+# Zurich, provisional results 09:15, final 09:45: runs 09:55 Zurich in winter and summer (08:55 / 07:55 UTC) plus a
+# 10:45 UTC catch-up. Manual dispatch with backfill = true fetches every auction not yet stored (~2,370 auctions,
+# ~25 min). Research use only: Empire states "All rights reserved". Logs: counts and dates only.
+on:
+  schedule:
+    - cron: "55 7 * * *"
+    - cron: "55 8 * * *"
+    - cron: "45 10 * * *"
+  workflow_dispatch:
+    inputs:
+      backfill:
+        description: "fetch every auction since 21 Sep 2023 not yet stored"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: britned
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      BACKFILL: ${{ github.event.inputs.backfill }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=""
+          [ "$BACKFILL" = "true" ] && args="--backfill"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_britned.py $args || rc=1
+          [ -d data/britned ] && git add data/britned
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "britned $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+          done
+          echo "::error::could not push"; exit 1
+      - name: Freshness (age of the last stored delivery day)
+        if: env.BACKFILL != 'true'
+        working-directory: data-repo
+        run: |
+          python - <<'PY'
+          import glob, pandas as pd, datetime as dt, sys
+          f = sorted(glob.glob("data/britned/auctions_*.csv.gz"))
+          a = pd.concat([pd.read_csv(x) for x in f]) if f else pd.DataFrame(columns=["delivery", "n_results"])
+          last = a.loc[a.n_results > 0, "delivery"].max()
+          print("last delivery day with results:", last)
+          if not isinstance(last, str) or last < dt.date.today().isoformat():
+              print("::warning::BritNed: no results for today's delivery day"); sys.exit(0)
+          PY

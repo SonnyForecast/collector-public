@@ -18,7 +18,16 @@ autumn hour is marked "*" (2018). They are converted to UTC and checked against 
 Direction names as in data/entsoe/borders (CH>DE_LU, FR>CH, ...). Logs print counts and dates only.
 
     python collect_jao_borders.py                    # daily: deliveries D-1 .. D+1
-    python collect_jao_borders.py --first-year 2016  # backfill (complete past years skipped unless --force)"""
+    python collect_jao_borders.py --first-year 2016  # backfill (complete past years skipped unless --force)
+
+--set gb (GB borders thread, 20 Dec 2026): the GB interconnectors' daily explicit auctions instead, written to
+data/jao/borders_gb/ in the same two-file format. JAO names one corridor per cable and direction (getcorridors,
+20 Dec 2026): IF1 / IF2 / EL1 (GB-FR), NLL = Nemo (GB-BE), BDL = BritNed (GB-NL), VKL = Viking (GB-DK1); NSL (GB-NO2)
+is listed but has no Daily auctions; IE/NI corridors have none either. Columns are "<cable>_A>B_<field>", e.g.
+"IF1_GB>FR_price". The auctions carry no currency field; JAO publishes these auction prices in EUR/MWh. Delivery days
+are CET days (market period 23:00-23:00 UTC), labels in CET like the Swiss borders. JAO answers HTTP 400 for a
+corridor/window without auctions (cable not yet live, BritNed after its move): read as "no auctions", not a failure.
+    python collect_jao_borders.py --set gb --first-year 2021"""
 import argparse
 import os
 import re
@@ -37,6 +46,12 @@ DATA_HOME = Path(os.environ.get("DATA_ROOT", Path(__file__).resolve().parent))
 OUT = DATA_HOME / "data" / "jao" / "borders_ch"
 NAME = {"CH": "CH", "DE": "DE_LU", "FR": "FR", "IT": "IT", "AT": "AT"}
 CORRIDORS = ["CH-DE", "DE-CH", "CH-FR", "FR-CH", "CH-IT", "IT-CH", "CH-AT", "AT-CH"]
+# --set gb: JAO corridor codes "<cable>-<A>-<B>"; D1 = DK1
+GB_CABLES = ["IF1", "IF2", "EL1", "NLL", "BDL", "VKL"]
+GB_OTHER = {"IF1": "FR", "IF2": "FR", "EL1": "FR", "NLL": "BE", "BDL": "NL", "VKL": "D1"}
+GB_CORRIDORS = [f"{c}-{a}-{b}" for c in GB_CABLES for a, b in (("GB", GB_OTHER[c]), (GB_OTHER[c], "GB"))]
+GB_NAME = {"GB": "GB", "FR": "FR", "BE": "BE", "NL": "NL", "D1": "DK1"}
+EMPTY_ON_400 = False   # set by --set gb
 RES_FIELDS = {"auctionPrice": "price", "allocatedCapacity": "alloc", "offeredCapacity": "offered",
               "requestedCapacity": "requested"}
 PROD_FIELDS = {"atc": "atc", "bidderPartyCount": "bidders", "winnerPartyCount": "winners"}
@@ -44,7 +59,11 @@ FAILED, STATS = [], {"ambiguous_dst": 0, "outside_period": 0, "bad_label": 0}
 
 
 def direction(cor):
-    a, b = cor.split("-")
+    parts = cor.split("-")
+    if len(parts) == 3:                      # GB cable corridor, e.g. IF1-GB-FR -> IF1_GB>FR
+        c, a, b = parts
+        return f"{c}_{GB_NAME[a]}>{GB_NAME[b]}"
+    a, b = parts
     return f"{NAME[a]}>{NAME[b]}"
 
 
@@ -56,6 +75,8 @@ def get(token, cor, d0, d1, tries=5):
             r = requests.get(API, headers={"AUTH_API_KEY": token}, params=p, timeout=120)
             if r.status_code == 200:
                 return r.json() or []
+            if r.status_code == 400 and EMPTY_ON_400:
+                return []
             last = f"HTTP {r.status_code}"
         except (requests.RequestException, ValueError) as e:
             last = type(e).__name__
@@ -148,7 +169,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--first-year", type=int, default=None)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--set", choices=["ch", "gb"], default="ch", help="ch = Swiss borders (default), gb = GB cables")
     args = ap.parse_args()
+    global OUT, EMPTY_ON_400
+    corridors = CORRIDORS
+    if args.set == "gb":
+        OUT, EMPTY_ON_400, corridors = DATA_HOME / "data" / "jao" / "borders_gb", True, GB_CORRIDORS
     token = os.environ.get("JAO_TOKEN", "")
     if not token:
         print("JAO_TOKEN not set: skipped")
@@ -157,8 +183,12 @@ def main():
     if args.first_year:
         spans = []
         for y in range(args.first_year, today.year + 1):
-            if (not args.force and y < today.year and (OUT / f"auctions_{y}.csv.gz").exists()
-                    and len(pd.read_csv(OUT / f"auctions_{y}.csv.gz")) >= 8 * 360):
+            f = OUT / f"auctions_{y}.csv.gz"
+            if args.set == "gb":         # cables come and go: a past year is complete when 31 Dec is stored
+                done = f.exists() and (pd.read_csv(f)["delivery"] >= f"{y}-12-31").any()
+            else:
+                done = f.exists() and len(pd.read_csv(f)) >= 8 * 360
+            if not args.force and y < today.year and done:
                 print(f"{y}: stored, skipped")
                 continue
             spans.append((date(y, 1, 1), min(date(y + 1, 1, 1), today + timedelta(days=2))))
@@ -166,7 +196,7 @@ def main():
         spans = [(today - timedelta(days=1), today + timedelta(days=2))]
     rows, meta = {}, []
     for d0, d1 in spans:
-        for cor in CORRIDORS:
+        for cor in corridors:
             for s, e in windows(d0, d1):
                 try:
                     # fromdate/todate select auctions by their bidding day (D-1): shift one day back
@@ -180,7 +210,7 @@ def main():
                 meta += m
         merge_write(rows, meta)          # write per span (year) so a long backfill keeps progress
         rows, meta = {}, []
-    print(f"JAO borders: checks {STATS}, failed {len(FAILED)}", flush=True)
+    print(f"JAO borders ({args.set}): checks {STATS}, failed {len(FAILED)}", flush=True)
     return 1 if FAILED else 0
 
 

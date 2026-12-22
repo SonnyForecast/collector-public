@@ -3,11 +3,24 @@ name: Telescope Energy CH benchmark (public API)
 # competitor's public CH 15-min forecast (10:55, after delivery) and its MAE per decision time (09:00 / 10:00 / 10:55)
 # per delivery day, for spot-ensemble live scoring. Public API without key; history only 14 days -> daily.
 # Since 9 Dec 2026 also Telescope's CH FCR capacity-price forecast (--product fcr-ch, benchmark for our CH FCR forecast).
+# Since 20 Dec 2026 also DE-LU / AT / FR day-ahead prices (--product price) and the DE/AT fundamentals MW forecasts
+# (--product mw), for benchmarking (thread "Compare our weather forecasts with Telescope's").
+# Since 20 Dec 2026 also NL / BE / CZ / DK1 / DK2 prices (thread "Collect Telescope forecasts for more zones"); a zone
+# without an MAE file is backfilled from the API's performance history on its first run.
 # Data go to the private data repo; logs show counts and days only.
 on:
   schedule:
     - cron: "17 4 * * *"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      mw_days:
+        description: "Days of MW history per product and lead (5 daily; 14 = full public history)"
+        required: false
+        default: "5"
+      perf_from:
+        description: "Start of the MAE pull for every price zone (YYYY-MM-DD or 'history'; empty = last 16 days)"
+        required: false
+        default: ""
 permissions:
   contents: read
 concurrency:
@@ -16,7 +29,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
     steps:
@@ -38,12 +51,19 @@ jobs:
       - run: pip install -q requests pandas
       - name: Collect and push
         working-directory: data-repo
+        env:
+          MW_DAYS: ${{ github.event.inputs.mw_days || '5' }}
+          PERF_FROM: ${{ github.event.inputs.perf_from || '' }}
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rc=0
           python $GITHUB_WORKSPACE/collectors/collect_telescope.py || rc=1
           python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product fcr-ch || rc=1   # CH FCR benchmark (9 Dec 2026)
+          for z in de-lu at fr nl be cz dk1 dk2; do                                            # 20 Dec 2026
+            python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product price --zone $z || rc=1
+          done
+          python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product mw || rc=1
           git add data/competitor 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "telescope $(date -u +%Y-%m-%d) (collector-public)"

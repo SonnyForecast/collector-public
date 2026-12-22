@@ -30,7 +30,7 @@ from croniter import croniter
 REPO = os.environ.get("GITHUB_REPOSITORY", "SonnyForecast/collector-public")
 WF_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows")
 MAX_AGE_H = 20
-STAGGER_S = 40   # seconds between two dispatches
+STAGGER_S = 90   # seconds between two dispatches (40 until 20 Dec 2026: ~10 jobs in 6 min still hit the HF 1,000 calls / 5 min quota)
 # started elsewhere: Modal dispatches them at fixed times (CH/modal/app.py), or this workflow itself
 SKIP = {"dispatch_due.yml", "eex_day.yml", "live_probe.yml"}
 # Modal prep_cron starts these itself at 05:15 Zurich (energy_charts parts=load, eex_settlements) for the 07:00 run;

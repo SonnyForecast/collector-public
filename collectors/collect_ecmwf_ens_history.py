@@ -28,6 +28,8 @@ run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_
              init_utc, lead_h, valid_utc, member (0 = control), wind_cf (4 decimals), ghi_wm2 (1), temp_c (2).
              members: DE, FR, AT, CH, IT_N, CH_ALPS, DE_OFF_NORTH; members_cap: DE_WINDCAP, DE_PVCAP, FR_WINDCAP,
              FR_PVCAP, CH_PVCAP (same capacity weights as --set cap).
+  --set grid (22 Dec 2026): every 0.25 deg land cell of points/grid_cells_025.csv inside the box, leads 21-72 h,
+             member mean and sd of wind100_ms, ghi_wm2, temp_c -> data/weather_fc/history_ens_grid/<yyyy-mm>/<CC>.parquet
   --set long (7 Dec 2026, Open-Meteo swap of the HPFC spot forecast D+2..D+7): the 37 points only, leads 45-198 h
              (3-hourly to 144 h, then 6-hourly; ghi after 144 h is the mean flux over the 6 h ending at valid_utc),
              same columns as points/ -> data/weather_fc/history_ens_long/points/<point>/<yyyy-mm>.csv.gz.
@@ -86,6 +88,10 @@ SETS = {
     "long": dict(points=POINTS, out="history_ens_long", countries={}, sub={}, sea={},
                  leads=pd.to_timedelta(np.r_[np.arange(45, 145, 3), np.arange(150, 199, 6)], unit="h")),
     "gust": dict(points=POINTS, out="history_ens_gust", countries={}, sub={}, sea={}, gust=True),
+    # --set grid (22 Dec 2026): every 0.25 deg land cell of points/grid_cells_025.csv inside BOX, leads 21-72 h,
+    # member mean and sd of wind100_ms, ghi_wm2, temp_c -> history_ens_grid/<yyyy-mm>/<CC>.parquet
+    "grid": dict(points=None, out="history_ens_grid", countries={}, sub={}, sea={}, grid=True,
+                 leads=pd.to_timedelta(np.arange(21, 73, 3), unit="h")),
     "cap": dict(points=None, out="history_ens_cap", countries={}, sub={}, sea={},
                 cap={"DE_WINDCAP": ("DE", "wind"), "DE_PVCAP": ("DE", "pv"), "FR_WINDCAP": ("FR", "wind"),
                      "FR_PVCAP": ("FR", "pv"), "CH_PVCAP": ("CH", "pv")}),
@@ -99,11 +105,12 @@ EXTRA_POINTS = Path(__file__).resolve().parent.parent / "points" / "extra_points
 
 def use_set(name):
     """Switch the module to a point / region set (keeps the core defaults when name == 'core')."""
-    global POINTS, OUT, COUNTRIES, SUBREGIONS, SEA, KEEP, CAP, MEMBERS, LEADS, GUST
+    global POINTS, OUT, COUNTRIES, SUBREGIONS, SEA, KEEP, CAP, MEMBERS, LEADS, GUST, GRID
     c = SETS[name]
     if name == "core":
         return
     GUST = bool(c.get("gust"))
+    GRID = bool(c.get("grid"))
     CAP = c.get("cap")
     POINTS = c["points"]
     OUT = DATA_HOME / "data" / "weather_fc" / c["out"]
@@ -116,6 +123,54 @@ def use_set(name):
 
 
 KEEP = None
+GRID = False
+GRID_CELLS = Path(__file__).resolve().parents[1] / "points" / "grid_cells_025.csv"
+
+
+def grid_history(box, inits, t0):
+    """--set grid: per month, member mean / sd per cell -> OUT/<yyyy-mm>/<CC>.parquet (resumable per month)."""
+    blat, blon = box.latitude.values, box.longitude.values
+    cells = pd.read_csv(GRID_CELLS)
+    cells = cells[(cells.lat <= blat.max()) & (cells.lat >= blat.min()) & (cells.lon >= blon.min()) & (cells.lon <= blon.max())]
+    ii = np.array([int(np.abs(blat - y).argmin()) for y in cells.lat])
+    jj = np.array([int(np.abs(blon - x).argmin()) for x in cells.lon])
+    areas = sorted(cells.area.unique())
+    print(f"grid: {len(cells)} cells in {len(areas)} areas inside the box", flush=True)
+    today = pd.Timestamp.utcnow().strftime("%Y-%m")
+    lead_h = (LEADS / pd.Timedelta(hours=1)).astype(int)
+    for m in sorted({i.strftime("%Y-%m") for i in inits}):
+        files = {a: OUT / m / f"{a}.parquet" for a in areas}
+        if m < today and all(f.exists() for f in files.values()):
+            continue
+        if time.time() - t0 > MAX_MIN * 60:
+            print(f"time limit of {MAX_MIN} min reached; the rest next run", flush=True); break
+        t1 = time.time()
+        parts = []
+        mi = inits[inits.strftime("%Y-%m") == m]
+        for init in mi:
+            try:
+                sub = box.sel(init_time=init).load()
+            except Exception as ex:
+                print(f"{init}: {type(ex).__name__}", flush=True); continue
+            u, v = sub["u"].values[:, :, ii, jj], sub["v"].values[:, :, ii, jj]     # (lead, member, cell)
+            f = {"wind100_ms": np.sqrt(u * u + v * v), "ghi_wm2": sub["ghi"].values[:, :, ii, jj],
+                 "temp_c": sub["temp"].values[:, :, ii, jj]}
+            nl, nc = len(lead_h), len(cells)
+            d = pd.DataFrame({"init_utc": pd.Timestamp(init).strftime("%Y-%m-%d %H:%M"),
+                              "lead_h": np.repeat(lead_h, nc), "point": np.tile(cells.point.values, nl),
+                              "area": np.tile(cells.area.values, nl)})
+            for k, x in f.items():
+                d[f"{k}_mean"] = np.round(x.mean(axis=1).reshape(-1), 2).astype("float32")
+                d[f"{k}_sd"] = np.round(x.std(axis=1).reshape(-1), 2).astype("float32")
+            parts.append(d)
+        if not parts:
+            continue
+        d = pd.concat(parts, ignore_index=True)
+        (OUT / m).mkdir(parents=True, exist_ok=True)
+        for a, fpath in files.items():
+            d[d.area == a].drop(columns="area").to_parquet(fpath, index=False, compression="zstd")
+        print(f"{m}: {len(mi)} runs x {len(cells)} cells in {time.time() - t1:.0f}s (total {(time.time() - t0) / 60:.0f} min)",
+              flush=True)
 
 
 def open_ds(parallel=False):
@@ -249,6 +304,10 @@ def history(start, end):
     lat = ds.latitude.values
     lats = slice(*BOX["lat"]) if lat[0] > lat[-1] else slice(*BOX["lat"][::-1])
     box = ds[list(VARS)].rename(VARS).sel(latitude=lats, longitude=slice(*BOX["lon"]), lead_time=LEADS)
+    inits = pd.DatetimeIndex(ds.init_time.values)
+    inits = inits[(inits >= pd.Timestamp(start)) & (inits <= pd.Timestamp(end))]
+    if GRID:
+        return grid_history(box, inits, t0)
     blat, blon = box.latitude.values, box.longitude.values
     WY = cap_weights(blat, blon) if CAP else None
     W = WY[max(WY)] if CAP else region_weights(blat, blon)

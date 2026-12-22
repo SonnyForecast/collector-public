@@ -1,0 +1,77 @@
+name: EXAA 10:15 auction FR / BE / NL (exaa.at)
+# EXAA's own 10:15 results for FR, BE and NL from the public results page (no key): collect_exaa_site.py (EXAA products
+# thread, user yes 21 Dec 2026). ENTSO-E has the EXAA auction for DE-LU and AT only. The page shows the
+# latest 4 delivery days only: a longer outage loses days for good, so three runs a day, each reading all 4 days.
+# Data -> data backend data/exaa/site_<YYYY-MM>.csv.gz (~60 KB per month). first_seen = the run that first read a value,
+# so the three times also show when the page is filled. Research use only (exchange-owned, licence needed before any
+# commercial use). Logs: counts and dates only.
+on:
+  schedule:
+    - cron: "40 9 * * *"
+    - cron: "20 12 * * *"
+    - cron: "20 17 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: exaa-site
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            tools
+            DATA_BACKEND
+            data/exaa
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_LFS_INCLUDE: data/exaa   # without it git-lfs hung in this step (21 Dec 2026)
+        working-directory: ${{ github.workspace }}
+        timeout-minutes: 20
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_exaa_site.py || rc=1
+          [ -d data/exaa ] && git add data/exaa
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "exaa site $(date -u +%Y-%m-%d) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+          done
+          echo "::error::could not push"; exit 1
+      - name: Freshness (last stored delivery day per zone)
+        if: always()
+        working-directory: data-repo
+        run: |
+          python - <<'PY'
+          import datetime as dt, glob, sys
+          import pandas as pd
+          f = sorted(glob.glob("data/exaa/site_*.csv.gz"))
+          last = pd.concat([pd.read_csv(x) for x in f[-2:]]).groupby("zone").delivery.max() if f else {}
+          for z in ("FR", "BE", "NL"):
+              print(z, "last delivery day:", last.get(z))
+          if any((last.get(z) or "") < dt.date.today().isoformat() for z in ("FR", "BE", "NL")):
+              print("::error::EXAA site: today's delivery day is missing; days are lost after 4 days"); sys.exit(1)
+          PY

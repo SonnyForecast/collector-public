@@ -1,0 +1,94 @@
+name: Plant limits (river temperature, Rhine gauges, EDF unavailabilities)
+
+# Added 21 Dec 2026 (thread "Collect river and Rhine data for plant limits"): inputs for the heatwave nuclear-derating
+# and Rhine low-water coal terms. collectors/collect_plant_limits.py + collect_hydro_ch.py part foen_wt.
+#   hourly 04-20 UTC : French river flows at the plants (hubeau_q: real-time hourly + daily means), Kaub / Koblenz / Köln / Duisburg / Emmerich water-level forecasts (pegel_fc), EDF SA
+#                      unavailabilities (edf_unav, live monthly files) and REMIT messages (edf_msgs), each with the
+#                      time it was first seen
+#   06:23 UTC also   : Rhine gauge hourly W / Q (pegel_hist), Pegelonline water temperature (pegel_wt), Hub'Eau FR
+#                      (hubeau), SPW Meuse (spw), FOEN water temperature (foen_wt)
+#   dispatch         : backfill, e.g. parts "pegel_hist hubeau hubeau_q spw edf_unav foen_wt" with history=1, start 2015-01-01
+# Data go to the private data repo (sparse checkout of the folders written here); logs show counts and dates only.
+on:
+  schedule:
+    - cron: "23 4-20 * * *"
+  workflow_dispatch:
+    inputs:
+      parts: {description: "parts (empty = schedule default)", required: false, default: ""}
+      history: {description: "1 = backfill the parts from start", required: false, default: "0"}
+      start: {description: "backfill start date", required: false, default: "2015-01-01"}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plant_limits
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            tools
+            DATA_BACKEND
+            data/rivers
+            data/river_temp
+            data/hydro_ch
+            data/edf/live
+            data/edf/remit_messages.csv
+            data/edf/history
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          # LFS content only for the files this run reads: hourly runs need the forecast archive and the live EDF
+          # files; the 06 UTC run and backfills need the river files; only an EDF backfill needs the history (~120 MB)
+          INC="data/rivers/pegelonline_wv_forecast_archive.csv,data/river_temp/availability.csv,data/river_temp/hubeau_q*,data/edf/live,data/edf/remit_messages.csv"
+          if [ "$(date -u +%H)" = "06" ] || [ -n "${{ github.event.inputs.parts }}" ]; then
+            INC="data/rivers,data/river_temp,data/hydro_ch/foen_wt*,data/hydro_ch/availability.csv,data/edf/live,data/edf/remit_messages.csv"
+          fi
+          [ "${{ github.event.inputs.history }}" = "1" ] && INC="$INC,data/edf/history"
+          export HF_LFS_INCLUDE="$INC"
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          PARTS="${{ github.event.inputs.parts }}"
+          if [ -z "$PARTS" ]; then
+            PARTS="pegel_fc edf_unav edf_msgs hubeau_q"
+            [ "$(date -u +%H)" = "06" ] && PARTS="$PARTS pegel_hist pegel_wt hubeau spw foen_wt"
+          fi
+          H=""; [ "${{ github.event.inputs.history }}" = "1" ] && H="--history --start ${{ github.event.inputs.start || '2015-01-01' }}"
+          rc=0
+          PL=$(echo $PARTS | tr ' ' '\n' | grep -vx foen_wt | tr '\n' ' ')
+          if [ -n "$(echo $PL | tr -d ' ')" ]; then
+            python $GITHUB_WORKSPACE/collectors/collect_plant_limits.py --parts $PL $H || rc=1
+          fi
+          if echo "$PARTS" | grep -qw foen_wt; then
+            python $GITHUB_WORKSPACE/collectors/collect_hydro_ch.py --parts foen_wt $H || rc=1
+          fi
+          git add data/rivers data/river_temp data/hydro_ch data/edf 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "plant limits ($PARTS) $(date -u +%Y-%m-%dT%H:%MZ) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+          done
+          echo "::error::could not push"; exit 1
