@@ -40,7 +40,7 @@ jobs:
   snapshot:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule != '23 13 * * *')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     env:
       DATA_ROOT: ${{ github.workspace }}/buf
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
@@ -57,12 +57,22 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -q requests pandas
       - run: python collectors/collect_loadfc_seen.py
-      - run: python collectors/collect_loadfc_seen.py --actuals || echo "actuals snapshot failed (load forecast log unaffected)"
       - name: Save buffer
         uses: actions/cache/save@v4
         with:
           path: buf
           key: loadfc-seen-${{ github.run_id }}
+      # actuals first-seen time stamps: own time limit, never blocks the load forecast log above
+      - name: Actuals first-seen snapshot
+        timeout-minutes: 12
+        continue-on-error: true
+        run: python collectors/collect_loadfc_seen.py --actuals || echo "actuals snapshot failed (load forecast log unaffected)"
+      - name: Save buffer with actuals
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: buf
+          key: loadfc-seen-${{ github.run_id }}-a
   push:
     needs: snapshot
     if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '23 13 * * *'))
