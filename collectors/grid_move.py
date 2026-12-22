@@ -10,7 +10,7 @@ import os, sys, time, shutil
 from pathlib import Path
 from huggingface_hub import HfApi, snapshot_download
 from huggingface_hub.hf_api import RepoFile
-from huggingface_hub.errors import EntryNotFoundError
+from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError
 
 SRC = os.environ.get("GRID_SRC", "SonnyCrockettWeather/hpfc-data")
 DST = os.environ.get("GRID_DST", "SonnyCrockettWeather/hpfc-weather-grid")
@@ -41,9 +41,28 @@ def copy(model):
     print(f"{model}: downloaded {n} files, {mb:.0f} MB, {time.time() - t0:.0f} s", flush=True)
     shutil.rmtree(work / ".cache", ignore_errors=True)
     t1 = time.time()
-    api.upload_large_folder(repo_id=DST, repo_type="dataset", folder_path=work, allow_patterns=[f"{d}/**"],
-                            num_workers=4, print_report=False)
-    print(f"{model}: uploaded in {time.time() - t1:.0f} s", flush=True)
+    have = files(api, DST, d)                     # resume: months already complete in the copy are skipped
+    months = sorted(p for p in (work / d).iterdir() if p.is_dir())
+    done = 0
+    for m in months:
+        local = {f"{d}/{m.name}/{f.name}" for f in m.glob("*.parquet")}
+        if local and local <= set(have):
+            continue
+        for k in range(6):                        # one commit per month; back off on HF 429 / server errors
+            try:
+                api.upload_folder(repo_id=DST, repo_type="dataset", folder_path=m, path_in_repo=f"{d}/{m.name}",
+                                  commit_message=f"{model} grid {m.name} (copy from hpfc-data)")
+                break
+            except HfHubHTTPError as e:
+                if k == 5:
+                    raise
+                code = getattr(e.response, "status_code", "?")
+                print(f"{model} {m.name}: upload error {code}, retry {k + 1}", flush=True)
+                time.sleep(60 * (k + 1))
+        done += 1
+        if done % 10 == 0:
+            print(f"{model}: {done} months uploaded ({time.time() - t1:.0f} s)", flush=True)
+    print(f"{model}: {done} of {len(months)} months uploaded in {time.time() - t1:.0f} s", flush=True)
     shutil.rmtree(work, ignore_errors=True)
 
 
