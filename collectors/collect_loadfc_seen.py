@@ -94,13 +94,14 @@ def main():
     return 1 if failed == len(ZONES) else 0
 
 
-# ---- actuals mode (added 22 Dec 2026, thread "Test a multi-weather TSFM ensemble for PV") --------------------------
-# When are ENTSO-E ACTUALS first readable? Every snapshot run (--actuals) fetches the realised load (A65/A16) and the
+# ---- actuals mode (added 22 Dec 2026) -------------------------------------------------------------------------------
+# When are ENTSO-E ACTUALS first readable? Every snapshot run (--actuals) asks for the realised load (A65/A16) and the
 # solar / wind generation (A75/A16, B16 / B18 / B19) of each zone from 00:00 Zurich of the previous day to now and
-# appends only time stamps not stored before (and values that changed) to data/entsoe/actuals_seen/<yyyy-mm>.csv.gz:
-#     fetched_utc, zone, series (load / solar / wind_on / wind_off), ts_utc, mw
-# so the first fetched_utc per (zone, series, ts_utc) bounds the publication time, and later rows keep revisions.
-# Without --actuals the script does exactly what it did before. Logs print counts and times only.
+# appends the time stamps not seen before to data/entsoe/actuals_seen/<yyyy-mm>.csv.gz:
+#     fetched_utc, zone, series (load / solar / wind_on / wind_off), ts_utc
+# so the first fetched_utc per (zone, series, ts_utc) bounds the publication time. TIME STAMPS ONLY, no MW values:
+# the day's log sits in this public repository's Actions cache between runs, and ENTSO-E actuals are not on the free
+# re-use list. Without --actuals the script does exactly what it did before. Logs print counts and times only.
 OUT_ACT = DATA_HOME / "data" / "entsoe" / "actuals_seen"
 ZONES_ACT = dict(ZONES, NL="10YNL----------L", BE="10YBE----------2", PL="10YPL-AREA-----S", CZ="10YCZ-CEPS-----N",
                  DK_1="10YDK-1--------W", IT_CNOR="10Y1001A1001A70O", IT_CSUD="10Y1001A1001A71M",
@@ -132,9 +133,9 @@ def actuals(dry_run=False):
     t0 = datetime.combine(d0, datetime.min.time(), ZH).astimezone(UTC)
     t1 = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
     f = OUT_ACT / f"{now:%Y-%m}.csv.gz"
-    cols = ["fetched_utc", "zone", "series", "ts_utc", "mw"]
-    prev = pd.read_csv(f, dtype={"zone": str, "series": str, "ts_utc": str}) if f.exists() else pd.DataFrame(columns=cols)
-    last = prev.drop_duplicates(["zone", "series", "ts_utc"], keep="last").set_index(["zone", "series", "ts_utc"]).mw
+    cols = ["fetched_utc", "zone", "series", "ts_utc"]
+    prev = pd.read_csv(f, dtype=str) if f.exists() else pd.DataFrame(columns=cols)
+    seen = set(zip(prev.zone, prev.series, prev.ts_utc))
     per = {"periodStart": t0.strftime("%Y%m%d%H%M"), "periodEnd": t1.strftime("%Y%m%d%H%M")}
     rows, failed = [], 0
     for zone, eic in ZONES_ACT.items():
@@ -151,13 +152,13 @@ def actuals(dry_run=False):
                 print(f"FAILED {zone} {what}: {str(ex)[:120]}"); failed += 1
         n = 0
         for ser, s in got.items():
-            for t, v in s.items():
+            for t in s.dropna().index:
                 k = (zone, ser, t.strftime("%Y-%m-%dT%H:%M:%SZ"))
-                if k in last.index and abs(float(last[k]) - v) < 0.05:
+                if k in seen:
                     continue
-                rows.append(dict(zip(cols, [now.strftime("%Y-%m-%dT%H:%M:%SZ"), *k, round(v, 1)]))); n += 1
+                rows.append(dict(zip(cols, [now.strftime("%Y-%m-%dT%H:%M:%SZ"), *k]))); n += 1
         newest = {ser: s.index.max().strftime("%H:%M") for ser, s in got.items() if len(s)}
-        print(f"{zone}: {n} new or revised points; newest (UTC) {newest}")
+        print(f"{zone}: {n} new time stamps; newest (UTC) {newest}")
     if rows and not dry_run:
         OUT_ACT.mkdir(parents=True, exist_ok=True)
         out = pd.concat([prev, pd.DataFrame(rows)], ignore_index=True)

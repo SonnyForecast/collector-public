@@ -116,7 +116,7 @@ jobs:
           python - <<'PY'
           import glob, gzip, os, pandas as pd
           for sub, key in (("loadfc_seen", ["zone", "target_day", "version", "ts_utc"]),
-                           ("actuals_seen", ["fetched_utc", "zone", "series", "ts_utc"])):
+                           ("actuals_seen", ["zone", "series", "ts_utc"])):
               root = os.path.join(os.environ["GITHUB_WORKSPACE"], "buf", "data", "entsoe", sub)
               out = os.path.join("data", "entsoe", sub); os.makedirs(out, exist_ok=True)
               for f in sorted(glob.glob(os.path.join(root, "*.csv.gz"))):

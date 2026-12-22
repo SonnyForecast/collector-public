@@ -115,7 +115,7 @@ def history(start, end):
     print(f"done ({time.time() - t0:.0f} s)")
 
 
-# ---- grid mode (added 22 Dec 2026, own wind / solar / load forecasts for every zone) -------------------------------
+# ---- grid mode (added 22 Dec 2026) ---------------------------------------------------------------------------------
 # Every 0.25 deg land cell of the European countries in points/grid_cells_025.csv (cell centres on the GFS grid, made
 # from Natural Earth 110m borders, public domain), 00 UTC runs, leads GRID_LEADS (default 22-72 h: the delivery day of
 # the 00 UTC run of D-1 and of D-2), hourly. Same variables and units as the point history (ghi_wm2 stored as served:
