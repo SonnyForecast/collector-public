@@ -18,6 +18,7 @@ import gzip
 import hashlib
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -138,18 +139,29 @@ def actuals(dry_run=False):
     seen = set(zip(prev.zone, prev.series, prev.ts_utc))
     per = {"periodStart": t0.strftime("%Y%m%d%H%M"), "periodEnd": t1.strftime("%Y%m%d%H%M")}
     rows, failed = [], 0
-    for zone, eic in ZONES_ACT.items():
-        got = {}
-        for what, q in (("load", {"documentType": "A65", "processType": "A16", "outBiddingZone_Domain": eic}),
-                        ("gen", {"documentType": "A75", "processType": "A16", "in_Domain": eic})):
-            try:
-                raw = E.fetch(token, dict(q, **per))
-                if not raw:
-                    continue
-                E.check_units(raw, E.POWER, f"actuals {what} {zone}")
-                got.update({"load": native(raw)} if what == "load" else gen_by_type(raw))
-            except Exception as ex:
-                print(f"FAILED {zone} {what}: {str(ex)[:120]}"); failed += 1
+    jobs = [(zone, what, q) for zone, eic in ZONES_ACT.items()
+            for what, q in (("load", {"documentType": "A65", "processType": "A16", "outBiddingZone_Domain": eic}),
+                            ("gen", {"documentType": "A75", "processType": "A16", "in_Domain": eic}))]
+
+    def one(job):
+        zone, what, q = job
+        try:
+            raw = E.fetch(token, dict(q, **per))
+            if not raw:
+                return zone, {}, 0
+            E.check_units(raw, E.POWER, f"actuals {what} {zone}")
+            return zone, ({"load": native(raw)} if what == "load" else gen_by_type(raw)), 0
+        except Exception as ex:
+            print(f"FAILED {zone} {what}: {str(ex)[:120]}")
+            return zone, {}, 1
+
+    # parallel requests (8 at a time, well under the API's rate limit) so the snapshot stays within a few minutes
+    by_zone = {z: {} for z in ZONES_ACT}
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for zone, part, bad in ex.map(one, jobs):
+            by_zone[zone].update(part); failed += bad
+    for zone in ZONES_ACT:
+        got = by_zone[zone]
         n = 0
         for ser, s in got.items():
             for t in s.dropna().index:
