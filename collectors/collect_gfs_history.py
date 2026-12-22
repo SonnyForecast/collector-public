@@ -8,6 +8,7 @@ issue of the next day's forecast), lead times 0-72 h, hourly.
 
   python collect_gfs_history.py inspect                 # print dimensions, variables, chunks (first run)
   python collect_gfs_history.py history [--start 2021-05-01] [--end yyyy-mm-dd]
+  python collect_gfs_history.py grid [--start ...] [--end ...]   # every 0.25 deg land cell, see grid() below
         -> $DATA_ROOT/data/weather_fc/history_gfs/<point>.csv.gz
            columns: init_utc, lead_h, valid_utc, temp_c, wind100_ms, ghi_wm2, cloud_pct (where available)
            ghi_wm2 is stored as served: the running mean since the last 00/06/12/18 UTC reset, NOT an hourly value
@@ -114,6 +115,80 @@ def history(start, end):
     print(f"done ({time.time() - t0:.0f} s)")
 
 
+# ---- grid mode (added 22 Dec 2026, own wind / solar / load forecasts for every zone) -------------------------------
+# Every 0.25 deg land cell of the European countries in points/grid_cells_025.csv (cell centres on the GFS grid, made
+# from Natural Earth 110m borders, public domain), 00 UTC runs, leads GRID_LEADS (default 22-72 h: the delivery day of
+# the 00 UTC run of D-1 and of D-2), hourly. Same variables and units as the point history (ghi_wm2 stored as served:
+# running mean since the last 6-hourly reset), plus wind10_ms. Output: one Parquet file per country and month,
+#   $DATA_ROOT/data/weather_fc/history_gfs_grid/<yyyy-mm>/<CC>.parquet  (columns init_utc, lead_h, point, <vars>)
+# Resumable per month: a month whose files all exist is skipped. Env GRID_AREAS = comma list of country codes
+# (default all), GRID_MAX_MIN (default 300) time limit. Logs print counts and timings only.
+GRID_CELLS = Path(__file__).resolve().parents[1] / "points" / "grid_cells_025.csv"
+GRID_OUT = DATA_HOME / "data" / "weather_fc" / "history_gfs_grid"
+GRID_WANT = dict(WANT, wind_u_10m="u10", wind_v_10m="v10")
+
+
+def grid(start, end):
+    import xarray as xr
+    import dask
+    t0 = time.time()
+    dask.config.set(scheduler="threads", num_workers=16)
+    lo, hi = (int(x) for x in os.environ.get("GRID_LEADS", "22-72").split("-"))
+    max_min = float(os.environ.get("GRID_MAX_MIN", 300))
+    cells = pd.read_csv(GRID_CELLS)
+    areas = [a for a in os.environ.get("GRID_AREAS", "").split(",") if a]
+    if areas:
+        cells = cells[cells.area.isin(areas)]
+    cells = cells.reset_index(drop=True)
+    ds = open_ds(parallel=True)
+    have = {k: v for k, v in GRID_WANT.items() if k in ds.data_vars}
+    print(f"{len(cells)} cells in {cells.area.nunique()} areas, {len(have)} variables", flush=True)
+    wrap = float(ds.longitude.max()) > 180
+    lat = xr.DataArray(cells.lat.values, dims="point")
+    lon = xr.DataArray(cells.lon.values % 360 if wrap else cells.lon.values, dims="point")
+    lead = pd.to_timedelta(np.arange(lo, hi + 1), unit="h")
+    inits = pd.DatetimeIndex(ds.init_time.values)
+    inits = inits[(inits.hour == 0) & (inits >= pd.Timestamp(start)) & (inits <= pd.Timestamp(end))]
+    today = pd.Timestamp.utcnow().strftime("%Y-%m")
+    n_done = 0
+    for m in sorted({i.strftime("%Y-%m") for i in inits}):
+        files = {a: GRID_OUT / m / f"{a}.parquet" for a in cells.area.unique()}
+        if m < today and all(f.exists() for f in files.values()):
+            continue                           # finished month (the current month is refreshed every run)
+        if time.time() - t0 > max_min * 60:
+            print(f"time limit of {max_min} min reached; the rest next run", flush=True); break
+        mi = inits[inits.strftime("%Y-%m") == m]
+        t1 = time.time()
+        for k in range(3):
+            try:
+                sub = ds[list(have)].sel(init_time=mi, lead_time=lead).sel(latitude=lat, longitude=lon, method="nearest").load()
+                break
+            except Exception as e:
+                if k == 2:
+                    raise
+                print(f"{m}: fetch failed ({type(e).__name__}), retry {k + 1}", flush=True); time.sleep(30 * (k + 1))
+        out = {}
+        for c, v in have.items():
+            out[v] = sub[c].transpose("init_time", "lead_time", "point").values.astype("float32")
+        if "u100" in out and "v100" in out:
+            out["wind100_ms"] = np.hypot(out.pop("u100"), out.pop("v100"))
+        if "u10" in out and "v10" in out:
+            out["wind10_ms"] = np.hypot(out.pop("u10"), out.pop("v10"))
+        ni, nl, npt = len(mi), len(lead), len(cells)
+        base = pd.DataFrame({"init_utc": np.repeat(mi.strftime("%Y-%m-%d %H:%M"), nl * npt),
+                             "lead_h": np.tile(np.repeat(np.arange(lo, hi + 1), npt), ni),
+                             "point": np.tile(cells.point.values, ni * nl)})
+        for v, a in out.items():
+            base[v] = np.round(a.reshape(-1), 1).astype("float32")
+        area = np.tile(cells.area.values, ni * nl)
+        (GRID_OUT / m).mkdir(parents=True, exist_ok=True)
+        for a, f in files.items():
+            base[area == a].to_parquet(f, index=False, compression="zstd")
+        n_done += 1
+        print(f"{m}: {ni} runs x {npt} cells ({time.time() - t1:.0f} s)", flush=True)
+    print(f"done: {n_done} months ({time.time() - t0:.0f} s)")
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if not a or a[0] == "inspect":
@@ -121,4 +196,4 @@ if __name__ == "__main__":
     else:
         st = a[a.index("--start") + 1] if "--start" in a else "2021-05-01"
         en = a[a.index("--end") + 1] if "--end" in a else pd.Timestamp.today().strftime("%Y-%m-%d")
-        history(st, en)
+        grid(st, en) if a[0] == "grid" else history(st, en)
