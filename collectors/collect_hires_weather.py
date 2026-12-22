@@ -66,7 +66,8 @@ OM_DEFAULT = ["icon_d2", "icon_ch2", "arome", "harmonie", "icon_2i", "arpege"]  
                                                                                   # instead (aifs_history)
 OM = "https://single-runs-api.open-meteo.com/v1/forecast"
 OM_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "wind_speed_100m": "wind100_ms",
-           "shortwave_radiation": "ghi_wm2", "cloud_cover": "cloud_pct"}
+           "shortwave_radiation": "ghi_wm2", "cloud_cover": "cloud_pct",
+           "wind_gusts_10m": "gust10_ms"}       # gusts added 19 Dec 2026 (runs stored before have no gust column)
 COLS = ["init_utc", "lead_h", "valid_utc"] + list(OM_VARS.values())
 
 
@@ -301,7 +302,11 @@ def om_history():
 # ------------------------------------------------------------------ Open-Meteo Previous Runs archive (RESEARCH ONLY)
 OM_PREV = "https://previous-runs-api.open-meteo.com/v1/forecast"
 PREV_VARS = {"temperature_2m": "temp_c", "wind_speed_10m": "wind10_ms", "shortwave_radiation": "ghi_wm2",
-             "cloud_cover": "cloud_pct"}
+             "cloud_cover": "cloud_pct", "wind_gusts_10m": "gust10_ms"}     # gusts added 19 Dec 2026
+
+
+LONG_NAMES = {"wind_speed_100m": "wind100_ms", "wind_gusts_10m": "gust10_ms", "direct_radiation": "dir_wm2",
+              "diffuse_radiation": "dif_wm2", "direct_normal_irradiance": "dni_wm2"}
 
 
 def om_prev():
@@ -313,20 +318,42 @@ def om_prev():
     models = (_arg("--models") or "icon_ch2").split(",")
     start = pd.Timestamp(_arg("--start", "2025-07-29"))
     end = pd.Timestamp(NOW).tz_localize(None).floor("D") - pd.Timedelta(days=2)
-    pts = _points()
+    if _arg("--end"):                       # (21 Dec 2026) last valid day to fetch, e.g. a one-year pilot
+        end = min(end, pd.Timestamp(_arg("--end")))
+    # options (19 Dec 2026, D+7 multi-weather test); defaults keep the output above unchanged:
+    #   --prev-vars v1,v2   Open-Meteo variables (default PREV_VARS); --prev-days 3,4,5,6,7 (default 1,2);
+    #   --core-only         the 37 points of points.csv only; --long  write to history_om_prev/long/<model>/;
+    #   a model not in RUNS is used as a raw Open-Meteo id (e.g. gfs_global, ecmwf_ifs025, gem_global).
+    #   (20 Dec 2026, CH solar test) --points p1,p2  only these points (names from points.csv / extra_points.csv);
+    #   --subdir NAME  write to history_om_prev/NAME/<model>/ (keeps other variable sets' files apart).
+    #   (21 Dec 2026, DE wind cell pilot) --points-file points/<file>.csv  use only the points of that config file
+    #   (columns point, lat, lon; path relative to this repo); --end YYYY-MM-DD  stop at that valid day;
+    #   --sleep S  seconds between calls (default 0.5).
+    pvars = {v: PREV_VARS.get(v, LONG_NAMES.get(v, v)) for v in _arg("--prev-vars").split(",")} \
+        if _arg("--prev-vars") else PREV_VARS
+    days = [int(x) for x in _arg("--prev-days", "1,2").split(",")]
+    pts = _points(extra="--core-only" not in sys.argv)
+    if _arg("--points-file"):
+        pts = pd.read_csv(Path(__file__).resolve().parent.parent / _arg("--points-file"))[["point", "lat", "lon"]]
+    if _arg("--points"):
+        pts = pts[pts.point.isin(_arg("--points").split(","))]
+    base = WX / "history_om_prev" / (_arg("--subdir") or ("long" if "--long" in sys.argv else ""))
     sess, calls, t0 = requests.Session(), 0, time.time()
-    hourly = ",".join(f"{v}_previous_day{n}" for v in PREV_VARS for n in (1, 2))
+    hourly = ",".join(f"{v}_previous_day{n}" for v in pvars for n in days)
+    want = [f"{c}_d{n}" for c in pvars.values() for n in days]
     for m in models:
-        om_id = RUNS[m][0]
-        outside = _empty(m)
+        om_id = RUNS[m][0] if m in RUNS else m
+        outside = _empty(m) if m in RUNS else set()
         stored, new_out = 0, set()
         for p in pts.itertuples():
             if p.point in outside:
                 continue
             codes = []
-            f = WX / "history_om_prev" / m / f"{p.point}.csv.gz"
+            f = base / m / f"{p.point}.csv.gz"
             old = pd.read_csv(f) if f.exists() else None
             s0 = start if old is None else max(start, pd.Timestamp(old.valid_utc.max()).floor("D"))
+            if old is not None and any(c not in old for c in want):     # e.g. stored before gusts: refetch once
+                s0 = start
             parts = []
             for a in pd.date_range(s0, end, freq="60D"):
                 b = min(a + pd.Timedelta(days=59), end)
@@ -342,17 +369,20 @@ def om_prev():
                     except requests.RequestException:
                         time.sleep(10)
                 codes.append(r.status_code)
-                if r.status_code == 400 and len(codes) == 1:       # outside the model domain: one try is enough
+                if r.status_code == 400 and len(codes) == 1 and "--long" not in sys.argv:   # outside the domain
                     break
                 if not r.ok:
-                    print(f"  {p.point}: status {r.status_code}", flush=True); continue
+                    print(f"  {p.point}: status {r.status_code}", flush=True)
+                    if "--long" in sys.argv and r.status_code != 400:   # keep the file gap-free: resume next run
+                        break
+                    continue
                 h = pd.DataFrame(r.json().get("hourly", {}))
                 if h.empty:
                     continue
-                ren = {f"{v}_previous_day{n}": f"{c}_d{n}" for v, c in PREV_VARS.items() for n in (1, 2)}
+                ren = {f"{v}_previous_day{n}": f"{c}_d{n}" for v, c in pvars.items() for n in days}
                 h = h.rename(columns=ren).rename(columns={"time": "valid_utc"})
                 parts.append(h)
-                time.sleep(0.5)
+                time.sleep(float(_arg("--sleep", "0.5")))      # --sleep (21 Dec 2026): stay under the hourly limit
             if codes == [400]:
                 new_out.add(p.point)
             if not parts:
@@ -362,13 +392,15 @@ def om_prev():
                 new_out.add(p.point)
                 continue
             d["valid_utc"] = pd.to_datetime(d.valid_utc).dt.strftime("%Y-%m-%d %H:%M")
+            if "--long" in sys.argv:                                   # hours before the model's archive starts
+                d = d.dropna(how="all", subset=[c for c in want if c in d])
             if old is not None:
                 d = pd.concat([old, d])
             d = d.drop_duplicates("valid_utc", keep="last").sort_values("valid_utc")
             f.parent.mkdir(parents=True, exist_ok=True)
             d.to_csv(f, index=False)
             stored += 1
-        if new_out:      # the single-runs archive answers these points with 400 too: om_history skips them from now on
+        if new_out and m in RUNS:      # the single-runs archive answers these points with 400 too: om_history skips them from now on
             f = WX / "history_om_runs" / m / "_outside_domain.csv"
             f.parent.mkdir(parents=True, exist_ok=True)
             pd.DataFrame({"point": sorted(outside | new_out)}).to_csv(f, index=False)
@@ -616,11 +648,12 @@ def _hz_hours(h):
 
 ICON_CH = {   # MeteoSwiss OGD, control run; ch1 (12 Dec 2026): 1 km, runs every 3 h, leads 0-33 h, CH1+CH2 splice test
     "ch2": dict(coll=CH2_COLL, const="horizontal_constants_icon-ch2-eps.grib2", hours=(0, 6), every=6, max_lead=120,
-                vars=CH2_VARS, opt=[], out="history_icon_ch2"),
+                vars=CH2_VARS, opt=["VMAX_10M"], out="history_icon_ch2"),
     "ch1": dict(coll="ch.meteoschweiz.ogd-forecasting-icon-ch1", const="horizontal_constants_icon-ch1-eps.grib2",
-                hours=(0, 3, 6), every=3, max_lead=33, vars=CH2_VARS, opt=["CLCL", "H_SNOW"], out="history_icon_ch1"),
+                hours=(0, 3, 6), every=3, max_lead=33, vars=CH2_VARS, opt=["CLCL", "H_SNOW", "VMAX_10M"],
+                out="history_icon_ch1"),
 }
-OPT_COLS = {"CLCL": "low_cloud_pct", "H_SNOW": "snow_depth_m"}
+OPT_COLS = {"CLCL": "low_cloud_pct", "H_SNOW": "snow_depth_m", "VMAX_10M": "gust10_ms"}   # gust: 19 Dec 2026
 
 
 def ch1_official():
@@ -714,8 +747,9 @@ def ch2_official(model: str = "ch2"):
             print(f"{key}: ignored items of other collections {other}", flush=True)
         need = [(v, n) for v in VARS for n in leads]
         miss = [k for k in need if k not in urls]
-        opt = [v for v in OPT if all((v, n) in urls for n in leads)]           # optional fields: all leads or none
-        need += [(v, n) for v in opt for n in leads]
+        # optional fields: all leads (lead 0 may be missing: gusts are a max over the past hour) or none
+        opt = [v for v in OPT if all((v, n) in urls for n in leads if n > 0)]
+        need += [(v, n) for v in opt for n in leads if (v, n) in urls]
         if miss:
             print(f"{key}: {len(miss)} of {len(need)} fields not published yet, skipped", flush=True); continue
 
@@ -757,7 +791,7 @@ def ch2_official(model: str = "ch2"):
                              vals[("T_2M", n)][k] - 273.15,
                              float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
                              None if ghi is None else float(ghi[k]), vals[("CLCT", n)][k],
-                             *[vals[(v, n)][k] if v in opt else None for v in OPT]))
+                             *[vals[(v, n)][k] if (v, n) in vals else None for v in OPT]))
         d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
                                         "cloud_pct"] + [OPT_COLS[v] for v in OPT])
         for p, g in d.groupby("point"):
@@ -778,6 +812,8 @@ def ch2_official(model: str = "ch2"):
 
 # ------------------------------------------------------------------ AROME from Meteo-France open data (licence-clean)
 AROME_BASE = "https://meteofrance-pnt.s3.rbx.io.cloud.ovh.net/pnt"
+MF_GUST = {"10fg", "fg10", "i10fg", "gust"}           # scalar 10 m gust short names (19 Dec 2026)
+MF_GUST_UV = (("efg10", "nfg10"), ("10efg", "10nfg"), ("ugust", "vgust"))   # gust as u / v components
 AROME_BLOCKS = [(0, 6), (7, 12), (13, 18), (19, 24), (25, 30), (31, 36), (37, 42), (43, 48), (49, 51)]
 
 
@@ -840,7 +876,9 @@ def arome_official(model: str = "arome"):
         end = _end_step(init)
         iso = f"{init:%Y-%m-%dT%H}:00:00Z"
         vals, hv = {}, {}
+        seen = set()
         ok = True
+        want = {"2t", "10u", "10v", "ssrd"} | MF_GUST | {c for uv in MF_GUST_UV for c in uv}
         for a, b in [x for x in _mf_blocks(sess, cfg, iso) if x[0] <= end]:
             for pkg in cfg["pkgs"]:
                 if pkg != cfg["pkgs"][0] and any(("ssrd", n) in vals for n in range(max(a, 1), b + 1)):
@@ -869,7 +907,8 @@ def arome_official(model: str = "arome"):
                                 break
                             try:
                                 sn = eccodes.codes_get(h, "shortName")
-                                if sn in ("2t", "10u", "10v", "ssrd"):
+                                seen.add(sn)
+                                if sn in want:
                                     step = eccodes.codes_get(h, "endStep")
                                     raw = eccodes.codes_get_message(h)
                                     v, g = F._grib_points(raw, pts[inside])
@@ -890,6 +929,17 @@ def arome_official(model: str = "arome"):
             print(f"{model} {key}: {len(miss)} fields missing, run skipped", flush=True); rc = 1; continue
         if not any(k[0] == "ssrd" for k in vals):
             print(f"{model} {key}: no ssrd in the files (ghi left empty)", flush=True)
+
+        def gust(n):                    # 10 m gust at lead n: scalar field, else the speed of its u / v components
+            for sn in MF_GUST:
+                if (sn, n) in vals:
+                    return vals[(sn, n)]
+            for cu, cv in MF_GUST_UV:
+                if (cu, n) in vals and (cv, n) in vals:
+                    return np.hypot(vals[(cu, n)], vals[(cv, n)])
+            return None
+        ng = sum(gust(n) is not None for n in range(0, end + 1))
+        print(f"{model} {key}: gust at {ng} of {end + 1} leads; short names in the files {sorted(seen)}", flush=True)
         rows = []
         pin = pts.point[inside].tolist()
         for n in leads:
@@ -898,11 +948,13 @@ def arome_official(model: str = "arome"):
                 prev = vals.get(("ssrd", n - 1), np.zeros(len(pin)) if n == 1 else None)
                 if prev is not None:
                     ghi = np.clip((vals[("ssrd", n)] - prev) / 3600.0, 0, None)
+            gu = gust(n)
             for k, p in enumerate(pin):
                 rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
                              vals[("2t", n)][k] - 273.15, float(np.hypot(vals[("10u", n)][k], vals[("10v", n)][k])),
-                             None if ghi is None else float(ghi[k])))
-        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2"])
+                             None if ghi is None else float(ghi[k]), None if gu is None else float(gu[k])))
+        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
+                                        "gust10_ms"])
         for p, g in d.groupby("point"):
             F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
         cl = [n for n in _d1_leads(init, leads) if n > 0]
@@ -926,7 +978,8 @@ def mf_official():
 
 
 I2I_BASE = "https://meteohub.agenziaitaliameteo.it/nwp/ICON-2I_SURFACE_PRESSURE_LEVELS"
-I2I_VARS = ("T_2M", "U_10M", "V_10M", "ASWDIR_S", "ASWDIFD_S", "CLCT")
+I2I_VARS = ("T_2M", "U_10M", "V_10M", "ASWDIR_S", "ASWDIFD_S", "CLCT", "VMAX_10M")   # VMAX_10M (gust, optional,
+                                                                                      # last): 19 Dec 2026
 
 
 def i2i_official():
@@ -1017,11 +1070,13 @@ def i2i_official():
             for k, p in enumerate(pts.point):
                 if not inside[k]:
                     continue
-                cl = vals.get(("CLCT", n))
+                cl, gu = vals.get(("CLCT", n)), vals.get(("VMAX_10M", n))
                 rows.append((p, key, n, (init + pd.Timedelta(hours=n)).strftime("%Y-%m-%d %H:%M"),
                              vals[("T_2M", n)][k] - 273.15, float(np.hypot(vals[("U_10M", n)][k], vals[("V_10M", n)][k])),
-                             None if ghi is None else float(ghi[k]), None if cl is None else float(cl[k])))
-        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2", "cloud_pct"])
+                             None if ghi is None else float(ghi[k]), None if cl is None else float(cl[k]),
+                             None if gu is None else float(gu[k])))
+        d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2", "cloud_pct",
+                                        "gust10_ms"])
         for p, g in d.groupby("point"):
             F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
         cl = [n for n in _d1_leads(init, leads) if n > 0]
@@ -1047,7 +1102,8 @@ MEPS_BASE = "https://thredds.met.no/thredds"
 MEPS_VARS = {"temp": ("air_temperature_2m",), "u": ("x_wind_10m",), "v": ("y_wind_10m",),
              "ghi": ("integral_of_surface_downwelling_shortwave_flux_in_air_wrt_time",),
              "dni": ("integral_of_surface_direct_normal_irradiance_wrt_time",),
-             "cloud": ("cloud_area_fraction",)}
+             "cloud": ("cloud_area_fraction",),
+             "gust": ("wind_speed_of_gust",)}          # gust (optional): 19 Dec 2026
 
 
 def _meps_url(sess, init):
@@ -1198,11 +1254,13 @@ def meps_official():
             ghi, dni = hourly(g["ghi"]), hourly(g["dni"])
             for n in range(t1):
                 cl = g["cloud"]
+                gu = g["gust"]
                 rows.append((p, key, int(leads[n]), valid[n].strftime("%Y-%m-%d %H:%M"), g["temp"][n] - 273.15,
                              float(np.hypot(g["u"][n], g["v"][n])), ghi[n], dni[n],
-                             None if cl is None else float(cl[n]) * (100.0 if np.nanmax(cl) <= 1.0 else 1.0)))
+                             None if cl is None else float(cl[n]) * (100.0 if np.nanmax(cl) <= 1.0 else 1.0),
+                             None if gu is None else float(gu[n])))
         d = pd.DataFrame(rows, columns=["point", "init_utc", "lead_h", "valid_utc", "temp_c", "wind10_ms", "ghi_wm2",
-                                        "dni_wm2", "cloud_pct"])
+                                        "dni_wm2", "cloud_pct", "gust10_ms"])
         for p, g in d.groupby("point"):
             F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
         n_ok += 1

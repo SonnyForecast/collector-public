@@ -13,7 +13,8 @@ Feb 2025) is filled from the run 6 h older at lead 54-59 h (init_utc shows the r
 look-ahead). Point = nearest 0.25 deg cell (no elevation correction: Open-Meteo
 adds one to temperature, so 2 m temperature differs by a roughly constant offset per point).
 
-  data/weather_fc/history_ifs/<point>.csv.gz   time_utc, wind100_kmh_d2, ghi_wm2_d2, temp_c_d2, init_utc
+  data/weather_fc/history_ifs/<point>.csv.gz   time_utc, wind100_kmh_d2, ghi_wm2_d2, temp_c_d2, init_utc,
+                                                gust10_ms_d2 (from 19 Dec 2026; max gust of the 3 h holding the hour)
      (column names as data/weather_fc/history, so spot-ensemble harness/hpfc_spot_io.py reads both; lead 2 only)
 
 Sources: data.ecmwf.int (the last ~4 days; first for `live`), the Google Cloud mirror gs://ecmwf-open-data and the AWS
@@ -44,6 +45,7 @@ BASES = MIRRORS + [ECMWF]          # history: mirrors first; live: ECMWF first (
 if os.environ.get("IFS_BASES"):     # e.g. a sandbox that cannot reach data.ecmwf.int
     BASES = os.environ["IFS_BASES"].split(",")
 PARAMS = ("100u", "100v", "2t", "ssrd")
+OPT = ("10fg",)                   # 19 Dec 2026: 10 m gust, max over the 3 h before the step; optional (empty if absent)
 LEAD_H = 48                       # previous_day2
 WORKERS = int(os.environ.get("IFS_WORKERS", 8))
 S = requests.Session()
@@ -68,8 +70,9 @@ def _run_paths(init: datetime, step: int) -> list[str]:
     return [f"{init:%Y%m%d}/{init:%H}z/ifs/0p25/{s}/{init:%Y%m%d%H}0000-{step}h-{s}-fc" for s in streams]
 
 
-def fetch_step(init: datetime, step: int, params, lat, lon):
-    """{param: values at the points} for one run and step, or None when no source has it."""
+def fetch_step(init: datetime, step: int, params, lat, lon, opt=()):
+    """{param: values at the points} for one run and step, or None when no source has it. `opt` params are added when
+    the file has them."""
     import eccodes
     for base, path in [(b, p) for b in BASES for p in _run_paths(init, step)]:   # GCS lacks some scda runs; AWS has them
         r = _get(f"{base}/{path}.index")
@@ -78,7 +81,7 @@ def fetch_step(init: datetime, step: int, params, lat, lon):
         idx = [json.loads(l) for l in r.text.splitlines() if l.strip()]
         out = {}
         for rec in idx:
-            if rec.get("param") not in params or rec.get("levtype", "sfc") != "sfc" or rec["param"] in out:
+            if rec.get("param") not in (*params, *opt) or rec.get("levtype", "sfc") != "sfc" or rec["param"] in out:
                 continue
             a, n = rec["_offset"], rec["_length"]
             g = _get(f"{base}/{path}.grib2", headers={"Range": f"bytes={a}-{a + n - 1}"})
@@ -116,7 +119,8 @@ def run_values(init: datetime, lat, lon, lead: int = LEAD_H):
     """Hourly values at valid t = init+lead .. init+lead+5 h for one run, or None. Steps lead−3 (ssrd), lead, +3, +6."""
     steps = [lead - 3, lead, lead + 3, lead + 6]
     with ThreadPoolExecutor(4) as ex:
-        got = list(ex.map(lambda s: fetch_step(init, s, ("ssrd",) if s == lead - 3 else PARAMS, lat, lon), steps))
+        got = list(ex.map(lambda s: fetch_step(init, s, ("ssrd",) if s == lead - 3 else PARAMS, lat, lon,
+                                               () if s == lead - 3 else OPT), steps))
     if any(g is None for g in got):
         return None
     st = dict(zip(steps, got))
@@ -138,10 +142,12 @@ def run_values(init: datetime, lat, lon, lead: int = LEAD_H):
         tot = cz.sum(0); part = cz[60 * hour_idx:60 * (hour_idx + 1)].sum(0)
         frac = np.where(tot > 0, part / np.where(tot > 0, tot, 1) * 3, 0.0)
         ghi = np.clip(e3 * frac, 0, None)
+        fg = st[a + 3].get("10fg")                     # max gust of the 3 h (a, a+3] holding the hour ending at t
         rows.append(pd.DataFrame({"point_i": range(len(lat)), "time_utc": t.replace(tzinfo=None),
                                   "wind100_kmh_d2": np.round(np.hypot(u, v) * 3.6, 2),
                                   "ghi_wm2_d2": np.round(ghi, 1), "temp_c_d2": np.round(tc, 2),
-                                  "init_utc": init.replace(tzinfo=None)}))
+                                  "init_utc": init.replace(tzinfo=None),
+                                  "gust10_ms_d2": np.round(fg, 2) if fg is not None else np.nan}))
     return pd.concat(rows)
 
 

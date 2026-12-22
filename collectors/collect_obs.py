@@ -14,6 +14,8 @@ hourly files; the first one with air temperature AND global radiation is used, w
      temp_c       tre200h0  air temperature 2 m, hourly mean (deg C)
      ghi_wm2      gre000h0  global radiation, hourly mean (W/m2)
      wind10_ms    fkl010h0  wind speed scalar 10 m, hourly mean (m/s)
+     gust10_ms    fkl010h1  gust peak (one second), hourly maximum (m/s); from 19 Dec 2026 (older files: refill with
+                  --history, gaps are filled, values never overwritten)
      fetched_utc  when this row was fetched (first fetch of the row; re-fetches only fill gaps, never overwrite values)
 
     python collect_obs.py meteoswiss [--history] [--start 2024-01-01] [--dry-run]
@@ -38,7 +40,8 @@ DATA_HOME = Path(os.environ.get("DATA_ROOT", Path(__file__).resolve().parent))
 POINTS = DATA_HOME / "data" / "weather_fc" / "points.csv"
 OUT = DATA_HOME / "data" / "obs" / "meteoswiss_hourly"
 OGD = "https://data.geo.admin.ch/ch.meteoschweiz.ogd-smn/"
-PARAMS = {"tre200h0": "temp_c", "gre000h0": "ghi_wm2", "fkl010h0": "wind10_ms"}
+PARAMS = {"tre200h0": "temp_c", "gre000h0": "ghi_wm2", "fkl010h0": "wind10_ms",
+          "fkl010h1": "gust10_ms"}            # gust peak (1 s), hourly maximum, m/s; added 19 Dec 2026
 MAX_KM = 30
 S = requests.Session()
 S.headers["User-Agent"] = "collector-public weather obs (github.com/SonnyForecast/collector-public)"
@@ -140,9 +143,11 @@ def meteoswiss(history, start, dry):
             k = ["time_utc", "point"]
             both = old.merge(g, on=k, how="outer", suffixes=("", "_new"))
             for c in ["station", "station_masl", "dist_km", *PARAMS.values(), "fetched_utc"]:
+                if f"{c}_new" not in both:                          # column new in this version (gust10_ms)
+                    continue
                 fill = both[c].isna() & both[f"{c}_new"].notna()     # fetched_utc: first fetch of the row kept
                 both.loc[fill, c] = both.loc[fill, f"{c}_new"]
-            g = both[old.columns]
+            g = both[list(old.columns) + [c for c in g.columns if c not in old.columns]]
         g.sort_values(["time_utc", "point"]).to_csv(f, index=False, compression={"method": "gzip", "mtime": 0})
         print(f"  wrote {f.relative_to(DATA_HOME)}: {len(g)} rows")
     return 0

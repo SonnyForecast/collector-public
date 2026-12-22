@@ -1,0 +1,11 @@
+point,area,lat,lon,role
+cell_de_woff1,DE,54.33,6.33,wind_cell_off
+cell_de_woff2,DE,54.32,5.88,wind_cell_off
+cell_de_woff3,DE,53.96,6.68,wind_cell_off
+cell_de_woff4,DE,54.44,7.69,wind_cell_off
+cell_de_woff5,DE,54.05,6.71,wind_cell_off
+cell_de_woff6,DE,54.81,14.09,wind_cell_off
+cell_de_woff7,DE,54.83,13.79,wind_cell_off
+cell_de_woff8,DE,54.05,7.07,wind_cell_off
+cell_de_woff9,DE,54.61,7.72,wind_cell_off
+cell_de_woff10,DE,53.9,6.46,wind_cell_off
