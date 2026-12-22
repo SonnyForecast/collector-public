@@ -539,6 +539,74 @@ CH2_COLL = "ch.meteoschweiz.ogd-forecasting-icon-ch2"
 CH2_VARS = ["T_2M", "U_10M", "V_10M", "CLCT", "ASWDIR_S", "ASWDIFD_S"]
 
 
+# ---- cells (added 22 Dec 2026): a ~10 % subset of the native grid -------------------------------------------------
+# HIRES_CELLS=1 (default off: nothing changes): besides the points, each official run of a model listed in
+# points/hires_cells.csv (0.06 deg lattice over the land of the countries in the domain, stored as runs along each
+# latitude row; coordinates only) is also
+# stored at the nearest native grid point of every cell, for the 24 hours of D+1 local only, as one Parquet file per
+# run: data/weather_fc/history_<model>_cells/<yyyy-mm>/<yyyymmddhh>.parquet (init_utc, lead_h, point, <variables>).
+# Built from the same downloaded fields as the points: nothing is fetched twice.
+HIRES_CELLS = os.environ.get("HIRES_CELLS", "0") == "1"
+CELLS_FILE = Path(__file__).resolve().parent.parent / "points" / "hires_cells.csv"
+
+
+def _cells(model):
+    """Cells of a model; the file lists runs of the 0.06 deg lattice (row: model, area, lat, lon0, n -> lon0 + 0.06 k)."""
+    if not HIRES_CELLS or not CELLS_FILE.exists():
+        return None
+    r = pd.read_csv(CELLS_FILE)
+    r = r[r.model == model]
+    if not len(r):
+        return None
+    lat = np.repeat(r.lat.values, r.n.values)
+    lon = np.concatenate([x + 0.06 * np.arange(n) for x, n in zip(r.lon0.values, r.n.values)]).round(3)
+    area = np.repeat(r.area.values, r.n.values)
+    pt = [f"h_{a.lower()}_{y:.2f}_{x:.2f}".replace("-", "m") for a, y, x in zip(area, lat, lon)]
+    return pd.DataFrame({"point": pt, "area": area, "lat": lat, "lon": lon})
+
+
+def _cells_nearest(glat, glon, cells, max_km):
+    """Nearest grid index per cell (any grid given as flat lat / lon arrays, degrees or radians); cells farther than
+    max_km from every grid point are dropped. Returns (cells kept, grid index)."""
+    from scipy.spatial import cKDTree
+    glat, glon = np.asarray(glat, float), np.asarray(glon, float)
+    if np.nanmax(np.abs(glat)) <= np.pi / 2 + 1e-6:
+        glat, glon = np.degrees(glat), np.degrees(glon)
+
+    def xyz(la, lo):
+        la, lo = np.radians(la), np.radians(lo)
+        return np.c_[np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)]
+    d, i = cKDTree(xyz(glat, glon)).query(xyz(cells.lat.values, cells.lon.values))
+    ok = d * 6371 < max_km
+    return cells[ok].reset_index(drop=True), i[ok]
+
+
+def _d1_leads(init, leads):
+    """Leads whose valid hour falls on D+1 local (Europe/Zurich) of the run's day."""
+    t = pd.Timestamp(init)
+    t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+    d1 = t.tz_convert(TZ).normalize() + pd.Timedelta(days=1)
+    return [n for n in leads if (t + pd.Timedelta(hours=n)).tz_convert(TZ).normalize() == d1]
+
+
+def _write_cells(model, init, cells, cols):
+    """cols: {name: array (lead, cell)} for the leads in cols['lead_h'] (1-D). One Parquet per run."""
+    lead = np.asarray(cols.pop("lead_h"))
+    nl, nc = len(lead), len(cells)
+    t = pd.Timestamp(init)
+    t = t.tz_convert("UTC").tz_localize(None) if t.tzinfo is not None else t
+    init = t
+    d = pd.DataFrame({"init_utc": t.strftime("%Y-%m-%d %H:%M"), "lead_h": np.repeat(lead, nc),
+                      "point": np.tile(cells.point.values, nl)})
+    for k, a in cols.items():
+        d[k] = np.round(np.asarray(a, float).reshape(-1), 2).astype("float32")
+    f = WX / f"history_{model}_cells" / f"{pd.Timestamp(init):%Y-%m}" / f"{pd.Timestamp(init):%Y%m%d%H}.parquet"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    d.to_parquet(f, index=False, compression="zstd")
+    print(f"{model} cells {pd.Timestamp(init):%Y-%m-%d %H}: {nc} cells x {nl} leads, {f.stat().st_size / 1e6:.1f} MB",
+          flush=True)
+
+
 def _hz_hours(h):
     d, rest = h[1:].split("DT")
     return int(d) * 24 + int(rest.split("H")[0])
@@ -604,6 +672,10 @@ def ch2_official(model: str = "ch2"):
     cells, _ = F._nearest_cells(lat, lon, pts)
     inside = F._nearest_cells.dist < 10
     print(f"icon_{model}: {int(inside.sum())} of {len(pts)} points inside the domain", flush=True)
+    hc = _cells("icon_" + model)
+    if hc is not None:
+        hc, hidx = _cells_nearest(lat, lon, hc, 3)
+        print(f"icon_{model}: {len(hc)} cells inside the domain", flush=True)
     rc, t0 = 0, time.time()
     last = pd.Timestamp(NOW).floor(f"{c['every']}h")
     for init in sorted(last - pd.Timedelta(hours=c["every"] * k) for k in range(24 // c["every"] + 1)):
@@ -611,7 +683,8 @@ def ch2_official(model: str = "ch2"):
             continue
         key = init.strftime("%Y-%m-%d %H:%M")
         f0 = out_dir / pts.point[inside].iloc[0] / f"{init:%Y-%m}.csv.gz"
-        if f0.exists() and key in set(pd.read_csv(f0, usecols=["init_utc"]).init_utc):
+        fc = WX / f"history_icon_{model}_cells" / f"{init:%Y-%m}" / f"{init:%Y%m%d%H}.parquet"
+        if f0.exists() and key in set(pd.read_csv(f0, usecols=["init_utc"]).init_utc) and (hc is None or fc.exists()):
             print(f"{key}: stored"); continue
         leads = range(0, min(_end_step(init), c["max_lead"]) + 1)
         urls, other = {}, {}
@@ -658,7 +731,7 @@ def ch2_official(model: str = "ch2"):
             got = dict(ex.map(get, need))
         if any(x is None for x in got.values()):
             print(f"{key}: download failed, skipped", flush=True); rc = 1; continue
-        vals = {}
+        vals, hv = {}, {}
         try:
             for k, b in got.items():
                 v, g = F._grib_values(b)
@@ -666,6 +739,8 @@ def ch2_official(model: str = "ch2"):
                     raise ValueError(f"{k}: grid {g['gridType']} / {len(v)} values, item "
                                      f"{urls[k].split('?')[0].rsplit('/', 2)[-2]}")
                 vals[k] = v[cells]
+                if hc is not None:
+                    hv[k] = v[hidx]
         except Exception as e:
             print(f"{key}: decode failed ({type(e).__name__}: {str(e)[:200]})", flush=True); rc = 1; continue
         rows = []
@@ -685,6 +760,16 @@ def ch2_official(model: str = "ch2"):
                                         "cloud_pct"] + [OPT_COLS[v] for v in OPT])
         for p, g in d.groupby("point"):
             F._append(out_dir / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
+        cl = [n for n in _d1_leads(init, leads) if n > 0]
+        if hc is not None and cl:
+            def acc(n):            # hourly mean of the hour ending at the lead (fields are means since the start)
+                return n * (hv[("ASWDIR_S", n)] + hv[("ASWDIFD_S", n)])
+            _write_cells("icon_" + model, init, hc, {
+                "lead_h": cl,
+                "temp_c": np.array([hv[("T_2M", n)] - 273.15 for n in cl]),
+                "wind10_ms": np.array([np.hypot(hv[("U_10M", n)], hv[("V_10M", n)]) for n in cl]),
+                "ghi_wm2": np.array([np.clip(acc(n) - acc(n - 1), 0, None) for n in cl]),
+                "cloud_pct": np.array([hv[("CLCT", n)] for n in cl])})
         print(f"{model} {key}: {len(need)} files ({len(opt)} of {len(OPT)} optional fields), {d.point.nunique()} points written ({time.time() - t0:.0f} s)", flush=True)
     return rc
 
