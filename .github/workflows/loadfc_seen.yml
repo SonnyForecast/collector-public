@@ -77,8 +77,8 @@ jobs:
     needs: snapshot
     if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '23 13 * * *'))
     runs-on: ubuntu-latest
-    # 45 min: the Hugging Face clone in hf_data.sh took 15-19 min on 18-19 Dec and was cut at the old 20-min limit on 20-22 Dec
-    timeout-minutes: 45
+    # Hub API per file (no full clone): a few minutes; limit kept generous for 429 retries
+    timeout-minutes: 30
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
     steps:
@@ -103,42 +103,84 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             DATA_BACKEND
-            tools
             data/entsoe/loadfc_seen
             data/entsoe/actuals_seen
-      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
-        if: steps.gate.outputs.go == '1'
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        working-directory: ${{ github.workspace }}
-        run: |
-          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
       - if: steps.gate.outputs.go == '1'
         uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - if: steps.gate.outputs.go == '1'
-        run: pip install -q pandas
+        run: pip install -q pandas huggingface_hub
+      # The full Hugging Face clone (hf_data.sh) takes > 45 min since the weather grids were added (22 Dec 2026), so this
+      # job reads and writes only the month files it changes through the Hub API (backend hf). Backend github: as before.
       - name: Merge buffer into the month files and push
         if: steps.gate.outputs.go == '1'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         working-directory: data-repo
         run: |
+          BACKEND=$(tr -d '[:space:]' < DATA_BACKEND 2>/dev/null || echo github)
+          echo "data backend: $BACKEND"
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python - <<'PY'
-          import glob, gzip, os, pandas as pd
+          BACKEND=$BACKEND python - <<'PY'
+          import glob, gzip, os, sys, time, random
+          import pandas as pd
+          hf = os.environ["BACKEND"] == "hf"
+          if hf:
+              from huggingface_hub import HfApi, CommitOperationAdd, hf_hub_download
+              try:
+                  from huggingface_hub.errors import EntryNotFoundError
+              except ImportError:
+                  from huggingface_hub.utils import EntryNotFoundError
+              api, repo = HfApi(), "SonnyCrockettWeather/hpfc-data"
+
+          def retry(fn, what):
+              for i in range(6):
+                  try:
+                      return fn()
+                  except EntryNotFoundError:
+                      raise
+                  except Exception as e:  # 429 / network: wait past the 5-min window
+                      if i == 5:
+                          raise
+                      w = 45 * (i + 1) + random.randint(0, 45)
+                      print(f"{what}: try {i + 1} failed ({type(e).__name__}), retry in {w}s", flush=True)
+                      time.sleep(w)
+
+          ops, n = [], 0
           for sub, key in (("loadfc_seen", ["zone", "target_day", "version", "ts_utc"]),
                            ("actuals_seen", ["zone", "series", "ts_utc"])):
               root = os.path.join(os.environ["GITHUB_WORKSPACE"], "buf", "data", "entsoe", sub)
               out = os.path.join("data", "entsoe", sub); os.makedirs(out, exist_ok=True)
               for f in sorted(glob.glob(os.path.join(root, "*.csv.gz"))):
                   new = pd.read_csv(f, dtype=str)
+                  rel = f"data/entsoe/{sub}/{os.path.basename(f)}"
                   dst = os.path.join(out, os.path.basename(f))
-                  if os.path.exists(dst):
-                      new = pd.concat([pd.read_csv(dst, dtype=str), new]).drop_duplicates(key, keep="first")
-                  with gzip.open(dst, "wt") as fh:
-                      new.to_csv(fh, index=False)
-                  print(sub, os.path.basename(f), len(new), "rows")
+                  if hf:
+                      try:
+                          dst = retry(lambda: hf_hub_download(repo, rel, repo_type="dataset", local_dir="/tmp/hfd"), rel)
+                      except EntryNotFoundError:
+                          dst = None
+                  old = pd.read_csv(dst, dtype=str) if dst and os.path.exists(dst) else None
+                  allr = new if old is None else pd.concat([old, new]).drop_duplicates(key, keep="first")
+                  if old is not None and len(allr) == len(old):
+                      print(sub, os.path.basename(f), "nothing new"); continue
+                  w = os.path.join(out, os.path.basename(f))
+                  with gzip.open(w, "wt") as fh:
+                      allr.to_csv(fh, index=False)
+                  print(sub, os.path.basename(f), len(allr), "rows"); n += 1
+                  if hf:
+                      ops.append(CommitOperationAdd(path_in_repo=rel, path_or_fileobj=w))
+          if hf:
+              if not ops:
+                  print("nothing new"); sys.exit(0)
+              msg = f"loadfc seen {time.strftime('%Y-%m-%d', time.gmtime())} (collector-public)"
+              retry(lambda: api.create_commit(repo, ops, commit_message=msg, repo_type="dataset"), "commit")
+              print("pushed", len(ops), "files")
+              sys.exit(0)
+          open("/tmp/github_push", "w").write(str(n))
           PY
+          [ -f /tmp/github_push ] || exit 0
           git add data/entsoe/loadfc_seen data/entsoe/actuals_seen 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git commit -q -m "loadfc seen $(date -u +%Y-%m-%d) (collector-public)"
