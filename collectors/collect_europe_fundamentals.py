@@ -17,6 +17,9 @@ ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the scri
              at the NATIVE resolution (15 min where the zone publishes 15 min, else 30 / 60 min), not averaged to
              hours -> data/entsoe/europe/<part>15_<zone>_<year>.csv (ts_utc = interval start). Not in the default
              parts; the hourly files are unchanged.
+  price15 (added 22 Dec 2026, Italian zones: the project scores on 15-min prices): A44 day-ahead prices at the
+             auction's native MTU (15 min from the SDAC 15-min go-live, 60 min before) -> price15_<zone>_<year>.csv
+             (eur_mwh, ts_utc = interval start). Not in the default parts; price_<zone>_<year>.csv is unchanged.
   A68 / A33  installed capacity per type (yearly)   -> data/entsoe/europe/installed_<zone>.csv
   A71 / A33  installed capacity per production unit -> data/entsoe/europe/units_<zone>.csv (part "units", added 1 Dec
              2026 for the supply-margin input, task 77): one row per (year, unit), units >= 100 MW, columns year,
@@ -102,7 +105,7 @@ def parse_by_type(xml_bytes) -> pd.DataFrame:
     return df
 
 
-def parse_price(xml_bytes) -> pd.Series:
+def parse_price(xml_bytes, native=False) -> pd.Series:
     """A44: price.amount per point (entsoe_api.parse_series reads 'quantity'). Curve type A03: a position without a
     point repeats the previous price, up to the period end (fixed 1 Dec 2026: before, a run of equal prices such as
     several 0 €/MWh hours was stored as missing hours)."""
@@ -133,6 +136,8 @@ def parse_price(xml_bytes) -> pd.Series:
                 if last is not None:
                     vals[start + (i - 1) * step] = last
     s = pd.Series(vals, dtype=float).sort_index()
+    if native:                              # price15: the auction's own MTU (15 min since SDAC 15-min go-live)
+        return s
     return s.resample("1h").mean().dropna() if len(s) else s
 
 
@@ -156,7 +161,7 @@ def quarters(y):
 
 
 def collect(token, part, zone, eic, y):
-    native = part.endswith("15")            # gen15 / load15 / wsfc15: native resolution, no hourly mean
+    native = part.endswith("15")            # gen15 / load15 / wsfc15 / price15: native resolution, no hourly mean
     part = part[:-2] if native else part
     frames = []
     for q0, q1 in quarters(y):
@@ -183,7 +188,7 @@ def collect(token, part, zone, eic, y):
             elif part == "load":
                 s = entsoe_api.parse_series(raw, complete_hours=True); df = s.to_frame("actual_mw") if len(s) else pd.DataFrame()
             else:
-                s = parse_price(raw); df = s.to_frame("eur_mwh") if len(s) else pd.DataFrame()
+                s = parse_price(raw, native); df = s.to_frame("eur_mwh") if len(s) else pd.DataFrame()
             if len(df):
                 frames.append(df)
         except Exception as e:     # keep the other quarters; the merge below keeps older values

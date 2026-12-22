@@ -110,6 +110,9 @@ jobs:
           if echo "$PARTS" | grep -qw europe_recent; then   # daily refresh of the last 10 days (Best-inputs thread, 9 Dec 2026)
             ZS="${{ github.event.inputs.zone_set }}"; ZS="${ZS:-all}"
             python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set $ZS --parts gen load price gen15 load15 --recent-days 10 || rc=1
+            # 15-min day-ahead prices of the six Italian zones south of IT-North (22 Dec 2026; IT-North 15-min comes from
+            # Energy-Charts). Their own call so the other zones' daily refresh is unchanged.
+            python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set all --zones IT_CNOR IT_CSUD IT_SUD IT_CALA IT_SICI IT_SARD --parts price15 --recent-days 10 || rc=1
             commit "europe fundamentals (last 10 days)" data/entsoe/europe || rc=1
           fi
           exit $rc
