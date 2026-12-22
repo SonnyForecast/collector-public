@@ -410,6 +410,11 @@ def _icon_dwd(model, hours, leads, keep, every):
         s = set(pd.concat([pd.read_csv(f, usecols=["init_utc"]) for f in fs]).init_utc) if fs else set()
         done = s if done is None else done & s
     done = done or set()
+    H, hc0 = None, None
+    if model == "icon-d2":          # HIRES_CELLS=1 (22 Dec 2026): also the ~10 % cell lattice, see collect_hires_weather
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import collect_hires_weather as H
+        hc0 = H._cells("icon_d2")
     sess = requests.Session()
 
     def get(url):
@@ -431,16 +436,20 @@ def _icon_dwd(model, hours, leads, keep, every):
     rc, wrote = 0, 0
     for init in sorted(inits):
         key = init.strftime("%Y-%m-%d %H:%M")
-        if key in done:
+        fc = DATA_HOME / "data" / "weather_fc" / "history_icon_d2_cells" / f"{init:%Y-%m}" / f"{init:%Y%m%d%H}.parquet"
+        if key in done and (hc0 is None or fc.exists()):
             print(f"{key}: stored", flush=True); continue
         jobs = [(v, n, _dwd_v1(model, v, init, n)) for v in DWD_VARS for n in leads]
         with ThreadPoolExecutor(16) as ex:
             raws = list(ex.map(lambda j: get(j[2]), jobs))
         cells = None                    # v1 layout: native icosahedral grid; cell centres from CLAT / CLON
+        hc, hidx, hv = None, None, {}
         try:
             cl = [get(_dwd_v1(model, c, init, 0)) for c in ("CLAT", "CLON")]
             if all(cl):
                 cells, km = _nearest_cells(_grib_values(cl[0])[0], _grib_values(cl[1])[0], pts)
+                if hc0 is not None:
+                    hc, hidx = H._cells_nearest(_grib_values(cl[0])[0], _grib_values(cl[1])[0], hc0, 3)
                 if model != "icon-eu":                     # limited-area model: points outside are not written
                     inside = _nearest_cells.dist < 10
                     km = float(_nearest_cells.dist[inside].max())
@@ -461,6 +470,8 @@ def _icon_dwd(model, hours, leads, keep, every):
                     if g["gridType"] != "unstructured_grid":
                         raise ValueError(f"{v} step {n}: grid {g['gridType']}, expected unstructured_grid")
                     x = allv[cells]
+                    if hidx is not None:
+                        hv[(v, n)] = allv[hidx]
                 else:
                     x, g = _grib_points(raw, pts)
                 if f"{g['dataDate']}{g['dataTime']:04d}" != init.strftime("%Y%m%d%H%M"):
@@ -494,6 +505,15 @@ def _icon_dwd(model, hours, leads, keep, every):
             d = d[d.point.isin(pts.point[_nearest_cells.dist < 10])]
         for p, g in d.groupby("point"):
             _append(ICON_OUT / p / f"{init:%Y-%m}.csv.gz", g.drop(columns="point").round(2), ["init_utc", "lead_h"])
+        cl = [n for n in H._d1_leads(init, leads) if n > 0] if hidx is not None else []
+        if cl:
+            def acc(n):
+                return n * (hv[("ASWDIR_S", n)] + hv[("ASWDIFD_S", n)])
+            H._write_cells("icon_d2", init, hc, {
+                "lead_h": cl, "temp_c": np.array([hv[("T_2M", n)] - 273.15 for n in cl]),
+                "wind10_ms": np.array([np.hypot(hv[("U_10M", n)], hv[("V_10M", n)]) for n in cl]),
+                "ghi_wm2": np.clip(np.array([acc(n) - acc(n - 1) for n in cl]), 0, None),
+                "cloud_pct": np.array([hv[("CLCT", n)] for n in cl])})
         wrote += 1
     print(f"done: {wrote} runs written ({time.time() - t0:.0f} s)")
     return rc
