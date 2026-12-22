@@ -1,0 +1,136 @@
+name: Swiss-border auction results, early checks (ENTSO-E A25, 09:30-10:00 Zurich)
+# Early checks of the JAO daily explicit auctions on the Swiss borders (22 Dec 2026, "Fix failing collector runs"
+# thread). Bids close D-1 09:30 (CH-DE, AT-CH), 09:45 (CH-FR), 10:00 (CH-IT) Zurich; first_seen.csv (written by
+# entsoe_borders.yml) only had the start time of its own runs, which GitHub's cron started up to hours late.
+# This job checks the ENTSO-E copy of the results (alloc, delivery day D+1) every 5 minutes from 09:30 to 10:00
+# Zurich (CET and CEST alike) and writes each direction's first sighting to data/entsoe/borders/first_seen.csv
+# with the time the answer arrived, plus the values to alloc_ch_<year>.csv.gz. It stops early once all 8 directions
+# are in.
+# Start: one cron early in the morning (05:00 UTC = 06:00 CET / 07:00 CEST), so a cron start that is hours late still
+# lands before the window. If GitHub drops or delays the fire, dispatch_due.yml starts it: Modal calls dispatch_due at
+# 06:03 and 08:35 Zurich every day (no Modal change). The job sleeps until 09:20 Zurich before checking out the data.
+# Its own concurrency group, so it never replaces a pending entsoe_borders.yml run (and a second start waits and then
+# exits at once). A start after 10:00 Zurich exits at once. A push to this workflow's test branch fetches into the
+# runner's temp folder only (nothing pushed). Logs: counts, dates and times only.
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+  push:
+    branches: [claude/borders-watch]
+    paths: [collectors/collect_entsoe_borders.py, .github/workflows/entsoe_borders_watch.yml]
+permissions:
+  contents: read
+concurrency:
+  group: entsoe_borders_watch
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+      - name: Watch mode on real data (D+1 results are out after 10:00 Zurich)
+        run: |
+          export DATA_ROOT=$RUNNER_TEMP/watch-test
+          S=$RUNNER_TEMP/watch.json
+          time python collectors/collect_entsoe_borders.py --watch $S
+          time python collectors/collect_entsoe_borders.py --watch $S          # second call: nothing left to fetch
+          rm -rf "$DATA_ROOT"; python collectors/collect_entsoe_borders.py --watch $S --apply-only
+          cd "$DATA_ROOT" && find data -type f | sort | while read f; do echo "$(stat -c %s "$f") $f"; done
+          python - <<'PY'
+          import pandas as pd
+          f = pd.read_csv("data/entsoe/borders/first_seen.csv")
+          print(len(f), "first_seen rows;", f.delivery.unique().tolist(), "times", f.first_seen_utc.min(), "..", f.first_seen_utc.max())
+          d = pd.read_csv("data/entsoe/borders/alloc_ch_2026.csv.gz", index_col=0, parse_dates=True)
+          print("alloc rows", len(d), "columns", d.shape[1], "first", d.index.min(), "last", d.index.max(),
+                "steps", d.index.to_series().diff().value_counts().head(2).to_dict(), "nan share", round(d.isna().mean().mean(), 3))
+          PY
+  watch:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - name: Wait until 09:20 Zurich (exit if the window has passed)
+        id: wait
+        run: |
+          now=$(date +%s); start=$(TZ=Europe/Zurich date -d "today 09:20" +%s); end=$(TZ=Europe/Zurich date -d "today 10:00" +%s)
+          if [ "$now" -gt "$end" ]; then echo "started $(TZ=Europe/Zurich date +%H:%M) Zurich, after the window: nothing to do"; echo "go=0" >> $GITHUB_OUTPUT; exit 0; fi
+          echo "started $(TZ=Europe/Zurich date +%H:%M) Zurich; waiting $(( (start - now) / 60 > 0 ? (start - now) / 60 : 0 )) min"
+          [ "$now" -lt "$start" ] && sleep $((start - now))
+          echo "go=1" >> $GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        if: steps.wait.outputs.go == '1'
+      - uses: actions/checkout@v4
+        if: steps.wait.outputs.go == '1'
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            tools
+            DATA_BACKEND
+            data/entsoe/borders
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        if: steps.wait.outputs.go == '1'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_LFS_INCLUDE: data/entsoe/borders
+        working-directory: ${{ github.workspace }}
+        timeout-minutes: 20
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        if: steps.wait.outputs.go == '1'
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas
+        if: steps.wait.outputs.go == '1'
+      - name: Check every 5 min, 09:30-10:00 Zurich, and push each new sighting
+        if: steps.wait.outputs.go == '1'
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          C=$GITHUB_WORKSPACE/collectors/collect_entsoe_borders.py
+          S=$RUNNER_TEMP/watch.json
+          push() {   # commit what the files hold now; on a rebase conflict (entsoe_borders.yml pushed the same
+                     # files) reset to the remote and write the sightings again from the state file
+            git add data/entsoe/borders
+            git diff --cached --quiet && { echo "nothing new"; return 0; }
+            git commit -q -m "borders watch $(date -u +%Y-%m-%dT%H:%M)Z (collector-public)"
+            for i in 1 2 3 4 5; do
+              if git pull -q --rebase && git push -q; then echo "pushed"; return 0; fi
+              git rebase --abort 2>/dev/null || true
+              git reset -q --hard "@{u}"
+              python $C --watch $S --apply-only
+              git add data/entsoe/borders
+              git diff --cached --quiet && { echo "remote already has it"; return 0; }
+              git commit -q -m "borders watch $(date -u +%Y-%m-%dT%H:%M)Z (collector-public)"
+              sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off
+            done
+            echo "::error::could not push"; return 1
+          }
+          rc=0
+          for slot in 09:30 09:35 09:40 09:45 09:50 09:55 10:00; do
+            t=$(TZ=Europe/Zurich date -d "today $slot" +%s); now=$(date +%s)
+            [ "$now" -gt $((t + 240)) ] && continue          # slot already past (late start)
+            [ "$now" -lt "$t" ] && sleep $((t - now))
+            echo "check $slot Zurich"
+            out=$(python $C --watch $S) || rc=1
+            echo "$out"
+            push || rc=1
+            echo "$out" | grep -q ALL_SEEN && break
+          done
+          exit $rc
