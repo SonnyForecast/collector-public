@@ -10,6 +10,7 @@ import os, sys, time, shutil
 from pathlib import Path
 from huggingface_hub import HfApi, snapshot_download
 from huggingface_hub.hf_api import RepoFile
+from huggingface_hub.errors import EntryNotFoundError
 
 SRC = os.environ.get("GRID_SRC", "SonnyCrockettWeather/hpfc-data")
 DST = os.environ.get("GRID_DST", "SonnyCrockettWeather/hpfc-weather-grid")
@@ -19,9 +20,12 @@ DIRS = {"gfs": "data/weather_fc/history_gfs_grid", "ens": "data/weather_fc/histo
 def files(api, repo, prefix):
     """{path: (size, sha256 or git blob id)} of every file under prefix."""
     out = {}
-    for f in api.list_repo_tree(repo, path_in_repo=prefix, repo_type="dataset", recursive=True, expand=True):
-        if isinstance(f, RepoFile):
-            out[f.path] = (f.size, f.lfs.sha256 if f.lfs else f.blob_id)
+    try:
+        for f in api.list_repo_tree(repo, path_in_repo=prefix, repo_type="dataset", recursive=True, expand=True):
+            if isinstance(f, RepoFile):
+                out[f.path] = (f.size, f.lfs.sha256 if f.lfs else f.blob_id)
+    except EntryNotFoundError:          # folder not there (yet): no files
+        pass
     return out
 
 
