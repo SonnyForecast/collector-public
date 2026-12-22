@@ -29,28 +29,11 @@ jobs:
           token: ${{ secrets.HPFC_DATA_TOKEN }}
           path: data-repo
           fetch-depth: 1
-      - name: LFS cache day
-        id: hfd
-        run: echo "d=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
-      - name: Restore the LFS cache
-        id: hfc
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.hflfs
-          key: hflfs-spot-${{ steps.hfd.outputs.d }}
-          restore-keys: hflfs-spot-
       - name: Data backend (Hugging Face; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         id: hfs
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: bash data-repo/tools/hf_data.sh data-repo
-      - name: Save the LFS cache
-        if: steps.hfc.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.hflfs
-          key: hflfs-spot-${{ steps.hfd.outputs.d }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
