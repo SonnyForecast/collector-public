@@ -1,9 +1,12 @@
-name: Weather forecast grid history (NOAA GFS, dynamical.org)
+name: Weather forecast grid history (NOAA GFS / ECMWF IFS ENS, dynamical.org)
 
-# Every 0.25 deg land cell of the European countries (points/grid_cells_025.csv) from NOAA GFS archived forecasts
-# (dynamical.org Zarr, CC BY 4.0), 00 UTC runs, leads 22-72 h, from May 2021. Same collector as weather_gfs.yml
-# (collect_gfs_history.py, mode grid); own concurrency group so the daily point run is never held up.
-# Output data/weather_fc/history_gfs_grid/<yyyy-mm>/<CC>.parquet on the data backend. Dispatch only (backfill by ranges).
+# Every 0.25 deg land cell of the European countries (points/grid_cells_025.csv), 00 UTC runs, from dynamical.org
+# (CC BY 4.0; ECMWF data also under the ECMWF Terms of Use):
+#   model gfs: NOAA GFS from May 2021, leads 22-72 h hourly (collect_gfs_history.py grid) -> history_gfs_grid/
+#   model ens: ECMWF IFS ENS from Oct 2020, leads 21-72 h 3-hourly, member mean / sd, cells inside the ENS box
+#              (collect_ecmwf_ens_history.py --set grid) -> history_ens_grid/
+# Output data/weather_fc/<dir>/<yyyy-mm>/<CC>.parquet on the data backend. Own concurrency group per model, so the
+# daily point runs are never held up. Dispatch only (backfill by ranges).
 on:
   workflow_dispatch:
     inputs:
@@ -16,15 +19,19 @@ on:
         required: true
         default: "2021-05-31"
       areas:
-        description: "comma list of country codes (empty = all in the cells file)"
+        description: "comma list of country codes (empty = all in the cells file; gfs only)"
         required: false
         default: ""
+      model:
+        description: "gfs | ens"
+        required: false
+        default: "gfs"
 
 permissions:
   contents: read
 
 concurrency:
-  group: weather_gfs_grid
+  group: weather_grid_${{ github.event.inputs.model || 'gfs' }}
   cancel-in-progress: false
 
 jobs:
@@ -33,8 +40,9 @@ jobs:
     timeout-minutes: 340
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
-      DIRS: data/weather_fc/history_gfs_grid
-      HF_LFS_INCLUDE: data/weather_fc/history_gfs_grid/__none__   # write-only: existing month files are not downloaded
+      MODEL: ${{ github.event.inputs.model || 'gfs' }}
+      DIRS: data/weather_fc/history_${{ github.event.inputs.model || 'gfs' }}_grid
+      HF_LFS_INCLUDE: data/weather_fc/__none__   # write-only: existing month files are not downloaded
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -45,6 +53,7 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             data/weather_fc/history_gfs_grid
+            data/weather_fc/history_ens_grid
             tools
             DATA_BACKEND
           sparse-checkout-cone-mode: false
@@ -57,7 +66,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q "xarray>=2025.1.2" "zarr>=3.0.8" "dask[array]" fsspec aiohttp requests pandas pyarrow
+      - run: pip install -q "dynamical-catalog>=0.8.0" "xarray>=2025.1.2" "zarr>=3.0.8" "dask[array]" fsspec aiohttp requests pandas pyarrow
       - name: Collect and push
         working-directory: data-repo
         env:
@@ -68,11 +77,15 @@ jobs:
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_gfs_history.py grid --start "$START" --end "$END" || rc=1
+          if [ "$MODEL" = "ens" ]; then
+            python $GITHUB_WORKSPACE/collectors/collect_ecmwf_ens_history.py history --set grid --start "$START" --end "$END" || rc=1
+          else
+            python $GITHUB_WORKSPACE/collectors/collect_gfs_history.py grid --start "$START" --end "$END" || rc=1
+          fi
           [ -e "$DIRS" ] && git add "$DIRS"
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           echo "files: $(git diff --cached --name-only | wc -l), size: $(du -sh $DIRS | cut -f1)"
-          git commit -q -m "GFS grid history $START..$END (collector-public)"
+          git commit -q -m "$MODEL grid history $START..$END (collector-public)"
           for i in 1 2 3 4 5; do
             if git pull -q --rebase && git push -q; then echo "pushed"; break; fi
             sleep $((20 * i + RANDOM % 30))
