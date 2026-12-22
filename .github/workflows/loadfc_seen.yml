@@ -36,6 +36,7 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -q requests pandas
       - run: python collectors/collect_loadfc_seen.py --dry-run
+      - run: python collectors/collect_loadfc_seen.py --actuals --dry-run
   snapshot:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule != '23 13 * * *')
     runs-on: ubuntu-latest
@@ -56,6 +57,7 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -q requests pandas
       - run: python collectors/collect_loadfc_seen.py
+      - run: python collectors/collect_loadfc_seen.py --actuals || echo "actuals snapshot failed (load forecast log unaffected)"
       - name: Save buffer
         uses: actions/cache/save@v4
         with:
@@ -92,6 +94,7 @@ jobs:
             DATA_BACKEND
             tools
             data/entsoe/loadfc_seen
+            data/entsoe/actuals_seen
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         if: steps.gate.outputs.go == '1'
         env:
@@ -112,19 +115,20 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           python - <<'PY'
           import glob, gzip, os, pandas as pd
-          root = os.path.join(os.environ["GITHUB_WORKSPACE"], "buf", "data", "entsoe", "loadfc_seen")
-          out = os.path.join("data", "entsoe", "loadfc_seen"); os.makedirs(out, exist_ok=True)
-          for f in sorted(glob.glob(os.path.join(root, "*.csv.gz"))):
-              new = pd.read_csv(f, dtype=str)
-              dst = os.path.join(out, os.path.basename(f))
-              if os.path.exists(dst):
-                  new = pd.concat([pd.read_csv(dst, dtype=str), new]).drop_duplicates(
-                      ["zone", "target_day", "version", "ts_utc"], keep="first")
-              with gzip.open(dst, "wt") as fh:
-                  new.to_csv(fh, index=False)
-              print(os.path.basename(f), len(new), "rows")
+          for sub, key in (("loadfc_seen", ["zone", "target_day", "version", "ts_utc"]),
+                           ("actuals_seen", ["zone", "series", "ts_utc"])):
+              root = os.path.join(os.environ["GITHUB_WORKSPACE"], "buf", "data", "entsoe", sub)
+              out = os.path.join("data", "entsoe", sub); os.makedirs(out, exist_ok=True)
+              for f in sorted(glob.glob(os.path.join(root, "*.csv.gz"))):
+                  new = pd.read_csv(f, dtype=str)
+                  dst = os.path.join(out, os.path.basename(f))
+                  if os.path.exists(dst):
+                      new = pd.concat([pd.read_csv(dst, dtype=str), new]).drop_duplicates(key, keep="first")
+                  with gzip.open(dst, "wt") as fh:
+                      new.to_csv(fh, index=False)
+                  print(sub, os.path.basename(f), len(new), "rows")
           PY
-          git add data/entsoe/loadfc_seen 2>/dev/null || true
+          git add data/entsoe/loadfc_seen data/entsoe/actuals_seen 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git commit -q -m "loadfc seen $(date -u +%Y-%m-%d) (collector-public)"
           for i in 1 2 3 4 5; do
