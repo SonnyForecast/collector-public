@@ -1,0 +1,44 @@
+name: Move the weather grids to their own dataset (one-off)
+
+# User, 22 Dec 2026: the GFS / ENS grid folders (7.1 of 10 GB of the main data dataset) move to the private dataset
+# SonnyCrockettWeather/hpfc-weather-grid, same paths. Run mode=copy with model=gfs, then model=ens, then mode=verify.
+# The old copy is NOT deleted here (readers switch first). Needs HF_TOKEN with write access to the new dataset.
+# Public repo: free minutes. Logs: counts, sizes and times only.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "copy | verify"
+        default: copy
+      model:
+        description: "gfs | ens (copy only)"
+        default: ens
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grid_move
+  cancel-in-progress: false
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk (the GFS grid is ~5 GB)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "huggingface_hub>=0.34"
+      - name: Copy or verify
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: |
+          if [ "${{ github.event.inputs.mode }}" = "verify" ]; then python collectors/grid_move.py verify
+          else python collectors/grid_move.py copy --model "${{ github.event.inputs.model }}"; fi
