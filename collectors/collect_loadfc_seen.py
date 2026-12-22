@@ -11,6 +11,7 @@ what a forecaster could have read at each time (point-in-time scoring). GitHub c
 is loose by the start delay (logged). Logs print counts and times only.
     python collect_loadfc_seen.py            # D = tomorrow
     python collect_loadfc_seen.py --dry-run  # fetch, print counts, write nothing
+    python collect_loadfc_seen.py --actuals [--dry-run]   # first-seen log of ENTSO-E actuals (see actuals())
 Licence: ENTSO-E load forecast is on the free re-use list (CC BY 4.0, claude/data-licences.md)."""
 import argparse
 import gzip
@@ -93,5 +94,80 @@ def main():
     return 1 if failed == len(ZONES) else 0
 
 
+# ---- actuals mode (added 22 Dec 2026, thread "Test a multi-weather TSFM ensemble for PV") --------------------------
+# When are ENTSO-E ACTUALS first readable? Every snapshot run (--actuals) fetches the realised load (A65/A16) and the
+# solar / wind generation (A75/A16, B16 / B18 / B19) of each zone from 00:00 Zurich of the previous day to now and
+# appends only time stamps not stored before (and values that changed) to data/entsoe/actuals_seen/<yyyy-mm>.csv.gz:
+#     fetched_utc, zone, series (load / solar / wind_on / wind_off), ts_utc, mw
+# so the first fetched_utc per (zone, series, ts_utc) bounds the publication time, and later rows keep revisions.
+# Without --actuals the script does exactly what it did before. Logs print counts and times only.
+OUT_ACT = DATA_HOME / "data" / "entsoe" / "actuals_seen"
+ZONES_ACT = dict(ZONES, NL="10YNL----------L", BE="10YBE----------2", PL="10YPL-AREA-----S", CZ="10YCZ-CEPS-----N",
+                 DK_1="10YDK-1--------W", IT_CNOR="10Y1001A1001A70O", IT_CSUD="10Y1001A1001A71M",
+                 IT_SUD="10Y1001A1001A788", IT_CALA="10Y1001C--00096J", IT_SICI="10Y1001A1001A75E",
+                 IT_SARD="10Y1001A1001A74G")
+PSR = {"B16": "solar", "B19": "wind_on", "B18": "wind_off"}
+
+
+def gen_by_type(xml):
+    """{series: Series} from an A75 document; consumption series (outBiddingZone, e.g. pumping) are left out."""
+    import xml.etree.ElementTree as ET
+    out = {}
+    for ts in E.children(ET.fromstring(xml), "TimeSeries"):
+        psr = E.find(ts, "psrType")
+        if psr is None or psr.text not in PSR or E.find(ts, "outBiddingZone_Domain.mRID") is not None:
+            continue
+        vals = {t: v for per in E.children(ts, "Period") for t, v in E.period_points(ts, per)}
+        s = out.get(PSR[psr.text], pd.Series(dtype=float))
+        out[PSR[psr.text]] = pd.concat([s, pd.Series(vals, dtype=float)]).groupby(level=0).last()
+    return out
+
+
+def actuals(dry_run=False):
+    token = os.environ.get("ENTSOE_TOKEN")
+    if not token:
+        print("SKIPPED: set the ENTSOE_TOKEN secret"); return 0
+    now = datetime.now(UTC)
+    d0 = now.astimezone(ZH).date() - timedelta(days=1)
+    t0 = datetime.combine(d0, datetime.min.time(), ZH).astimezone(UTC)
+    t1 = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    f = OUT_ACT / f"{now:%Y-%m}.csv.gz"
+    cols = ["fetched_utc", "zone", "series", "ts_utc", "mw"]
+    prev = pd.read_csv(f, dtype={"zone": str, "series": str, "ts_utc": str}) if f.exists() else pd.DataFrame(columns=cols)
+    last = prev.drop_duplicates(["zone", "series", "ts_utc"], keep="last").set_index(["zone", "series", "ts_utc"]).mw
+    per = {"periodStart": t0.strftime("%Y%m%d%H%M"), "periodEnd": t1.strftime("%Y%m%d%H%M")}
+    rows, failed = [], 0
+    for zone, eic in ZONES_ACT.items():
+        got = {}
+        for what, q in (("load", {"documentType": "A65", "processType": "A16", "outBiddingZone_Domain": eic}),
+                        ("gen", {"documentType": "A75", "processType": "A16", "in_Domain": eic})):
+            try:
+                raw = E.fetch(token, dict(q, **per))
+                if not raw:
+                    continue
+                E.check_units(raw, E.POWER, f"actuals {what} {zone}")
+                got.update({"load": native(raw)} if what == "load" else gen_by_type(raw))
+            except Exception as ex:
+                print(f"FAILED {zone} {what}: {str(ex)[:120]}"); failed += 1
+        n = 0
+        for ser, s in got.items():
+            for t, v in s.items():
+                k = (zone, ser, t.strftime("%Y-%m-%dT%H:%M:%SZ"))
+                if k in last.index and abs(float(last[k]) - v) < 0.05:
+                    continue
+                rows.append(dict(zip(cols, [now.strftime("%Y-%m-%dT%H:%M:%SZ"), *k, round(v, 1)]))); n += 1
+        newest = {ser: s.index.max().strftime("%H:%M") for ser, s in got.items() if len(s)}
+        print(f"{zone}: {n} new or revised points; newest (UTC) {newest}")
+    if rows and not dry_run:
+        OUT_ACT.mkdir(parents=True, exist_ok=True)
+        out = pd.concat([prev, pd.DataFrame(rows)], ignore_index=True)
+        with gzip.open(f, "wt") as fh:
+            out.to_csv(fh, index=False)
+        print(f"stored {len(rows)} rows; file {len(out)} rows")
+    return 1 if failed == 2 * len(ZONES_ACT) else 0
+
+
 if __name__ == "__main__":
+    if "--actuals" in sys.argv:
+        sys.exit(actuals("--dry-run" in sys.argv))
     sys.exit(main())
