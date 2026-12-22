@@ -19,10 +19,15 @@ Units are checked (MAW = MW, EUR / MWH); nothing is stored in another unit. Logs
 
     python collect_entsoe_borders.py                       # daily: D-1 .. D+1, both kinds, first-seen log
     python collect_entsoe_borders.py --first-year 2016     # backfill past years (stored past years skipped)
+    python collect_entsoe_borders.py --watch STATE.json    # one quick check of the auction results (alloc) for
+                                                           # delivery day D+1 (Zurich), directions not seen yet only
+                                                           # (entsoe_borders_watch.yml, every 5 min 09:30-10:00 Zurich)
+    python collect_entsoe_borders.py --watch STATE.json --apply-only   # re-write the files from STATE (after a reset)
 Licence: ENTSO-E Transparency; explicit allocation results are not confirmed on the ENTSO-E free re-use list ->
 research use until checked (claude/data-licences.md)."""
 import argparse
 import gzip
+import json
 import os
 import sys
 import time
@@ -146,7 +151,8 @@ def store(kind, df):
         print(f"{kind} {y}: {len(part)} rows, filled per column min {int(part.notna().sum().min())}", flush=True)
 
 
-def log_first_seen(kind, data, now):
+def log_first_seen(kind, data, now, times=None):
+    """times: {(a, b): fetch time} per direction (watch mode); default: `now` for all."""
     f = OUT / "first_seen.csv"
     seen = set()
     if f.exists():
@@ -157,11 +163,62 @@ def log_first_seen(kind, data, now):
         days = {t.tz_convert(ZH).date().isoformat() for t in d}
         for day in sorted(days):
             if (kind, f"{a}>{b}", day) not in seen:
+                t = (times or {}).get((a, b), now)
                 rows.append({"kind": kind, "direction": f"{a}>{b}", "delivery": day,
-                             "first_seen_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ")})
+                             "first_seen_utc": t.strftime("%Y-%m-%dT%H:%M:%SZ")})
     if rows:
         pd.DataFrame(rows).to_csv(f, mode="a", header=not f.exists(), index=False)
     print(f"first_seen {kind}: {len(rows)} new (direction, day) entries", flush=True)
+
+
+def watch(token, state_file, apply_only=False):
+    """Early checks of the auction results (22 Dec 2026, "Fix failing collector runs" thread). JAO bids close D-1
+    09:30 (CH-DE, AT-CH), 09:45 (CH-FR), 10:00 (CH-IT) Zurich; the daily runs saw the results only at their own, often
+    late, start. One call: fetch alloc (A25) for delivery day D+1 for the directions without values yet, all 8 at once
+    in parallel, and note the time each answer arrived (upper bound of the publication time). STATE keeps what was
+    seen, so a round that could not push (or a reset to the remote after a rebase conflict) is re-applied unchanged
+    with --apply-only. Writes alloc_ch_<year>.csv.gz and first_seen.csv like the daily mode (existing rows win)."""
+    from concurrent.futures import ThreadPoolExecutor
+    day = (datetime.now(UTC).astimezone(ZH) + timedelta(days=1)).date()
+    st = {}
+    if Path(state_file).exists():
+        st = json.loads(Path(state_file).read_text())
+    if st.get("day") != day.isoformat():
+        st = {"day": day.isoformat(), "seen": {}}
+    seen = st["seen"]
+    if not apply_only:
+        t0 = datetime.combine(day, datetime.min.time(), ZH).astimezone(UTC)
+        t1 = datetime.combine(day + timedelta(days=1), datetime.min.time(), ZH).astimezone(UTC)
+        todo = [(a, b) for a, b in DIRS if f"{a}>{b}" not in seen]
+
+        def one(ab):
+            a, b = ab
+            try:
+                d = fetch(token, "alloc", a, b, t0, t1)
+            except Exception as ex:
+                print(f"  FAILED alloc {a}>{b}: {str(ex)[:100]}", flush=True)
+                return ab, None, None
+            return ab, d, datetime.now(UTC)
+
+        with ThreadPoolExecutor(len(todo) or 1) as ex:
+            for (a, b), d, t in ex.map(one, todo):
+                if d:
+                    seen[f"{a}>{b}"] = {"t": t.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                        "points": [[k.isoformat(), v[0], v[1]] for k, v in sorted(d.items())]}
+        Path(state_file).write_text(json.dumps(st))
+    data, times = {}, {}
+    for k, v in seen.items():
+        a, b = k.split(">")
+        data[(a, b)] = {pd.Timestamp(t): (p, q) for t, p, q in v["points"]}
+        times[(a, b)] = datetime.strptime(v["t"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    if data:
+        OUT.mkdir(parents=True, exist_ok=True)
+        store("alloc", frame("alloc", data))
+        log_first_seen("alloc", data, datetime.now(UTC), times)
+    print(f"watch {day}: {len(seen)}/{len(DIRS)} directions have results", flush=True)
+    if len(seen) == len(DIRS):
+        print("ALL_SEEN", flush=True)
+    return 0
 
 
 def main():
@@ -169,10 +226,16 @@ def main():
     ap.add_argument("--first-year", type=int)
     ap.add_argument("--kinds", default="alloc,offered")
     ap.add_argument("--force", action="store_true", help="re-fetch stored past years")
+    ap.add_argument("--watch", metavar="STATE", help="early check of D+1 auction results (see watch())")
+    ap.add_argument("--apply-only", action="store_true", help="with --watch: write the files from STATE, no fetch")
     args = ap.parse_args()
     token = os.environ.get("ENTSOE_TOKEN")
+    if args.watch and args.apply_only:
+        return watch(token, args.watch, apply_only=True)
     if not token:
         print("SKIPPED: set the ENTSOE_TOKEN secret"); return 0
+    if args.watch:
+        return watch(token, args.watch)
     OUT.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC)
     kinds = args.kinds.split(",")
