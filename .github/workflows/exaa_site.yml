@@ -37,7 +37,9 @@ jobs:
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_LFS_INCLUDE: data/exaa   # without it git-lfs hung in this step (21 Dec 2026)
         working-directory: ${{ github.workspace }}
+        timeout-minutes: 20
         run: |
           if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
       - uses: actions/setup-python@v5
