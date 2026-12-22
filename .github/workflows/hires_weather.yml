@@ -67,7 +67,7 @@ jobs:
       MEPS_START: ${{ github.event.inputs.prev_start || '2024-01-01' }}
       AENS_MIN: ${{ github.event_name == 'push' && '10' || github.event.inputs.mode == 'aifs_ens' && '140' || '60' }}
       AROME_DAYS: ${{ github.event_name == 'push' && '14' || '3' }}
-      HIRES_CELLS: '1'   # ~10 % cell lattice of ICON-CH2 / AROME / ICON-2I / ICON-D2, ~34 MB a day (measured 22 Dec 2026)
+      HIRES_CELLS: '1'   # cells of ICON-CH2 / AROME / ICON-2I / ICON-D2 (points/hires_cells.csv), ~46 MB a day
       DIRS: data/weather_fc/history_icon_ch2_cells data/weather_fc/history_arome_cells data/weather_fc/history_icon_2i_cells data/weather_fc/history_icon_d2_cells data/weather_fc/history_arpege data/weather_fc/history_icon_2i data/weather_fc/availability_hires data/weather_fc/history_om_runs data/weather_fc/history_icon_d2 data/weather_fc/history_aifs data/weather_fc/history_icon_ch2 data/weather_fc/history_arome data/weather_fc/history_aifs_ens data/weather_fc/history_om_prev data/weather_fc/history_icon_ch1 data/weather_fc/history_meps data/weather_fc/history_aemet
     steps:
       - uses: actions/checkout@v4

@@ -541,8 +541,8 @@ CH2_VARS = ["T_2M", "U_10M", "V_10M", "CLCT", "ASWDIR_S", "ASWDIFD_S"]
 
 # ---- cells (added 22 Dec 2026): a ~10 % subset of the native grid -------------------------------------------------
 # HIRES_CELLS=1 (default off: nothing changes): besides the points, each official run of a model listed in
-# points/hires_cells.csv (0.06 deg lattice over the land of the countries in the domain, stored as runs along each
-# latitude row; coordinates only) is also
+# points/hires_cells.csv (a 0.06 deg lattice over the land of the countries in the domain plus further cells, stored
+# as runs along latitude rows; coordinates only) is also
 # stored at the nearest native grid point of every cell, for the 24 hours of D+1 local only, as one Parquet file per
 # run: data/weather_fc/history_<model>_cells/<yyyy-mm>/<yyyymmddhh>.parquet (init_utc, lead_h, point, <variables>).
 # Built from the same downloaded fields as the points: nothing is fetched twice.
@@ -551,7 +551,8 @@ CELLS_FILE = Path(__file__).resolve().parent.parent / "points" / "hires_cells.cs
 
 
 def _cells(model):
-    """Cells of a model; the file lists runs of the 0.06 deg lattice (row: model, area, lat, lon0, n -> lon0 + 0.06 k)."""
+    """Cells of a model; the file lists runs along latitude rows (row: model, area, lat, lon0, n, step -> lon0 + step k,
+    step 0.06 deg unless given)."""
     if not HIRES_CELLS or not CELLS_FILE.exists():
         return None
     r = pd.read_csv(CELLS_FILE)
@@ -559,10 +560,11 @@ def _cells(model):
     if not len(r):
         return None
     lat = np.repeat(r.lat.values, r.n.values)
-    lon = np.concatenate([x + 0.06 * np.arange(n) for x, n in zip(r.lon0.values, r.n.values)]).round(3)
+    st = r.step.fillna(0.06).values if "step" in r else np.full(len(r), 0.06)
+    lon = np.concatenate([x + d * np.arange(n) for x, n, d in zip(r.lon0.values, r.n.values, st)]).round(3)
     area = np.repeat(r.area.values, r.n.values)
     pt = [f"h_{a.lower()}_{y:.2f}_{x:.2f}".replace("-", "m") for a, y, x in zip(area, lat, lon)]
-    return pd.DataFrame({"point": pt, "area": area, "lat": lat, "lon": lon})
+    return pd.DataFrame({"point": pt, "area": area, "lat": lat, "lon": lon}).drop_duplicates("point").reset_index(drop=True)
 
 
 def _cells_nearest(glat, glon, cells, max_km):
