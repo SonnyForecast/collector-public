@@ -7,6 +7,11 @@ name: Swiss-border explicit auctions (ENTSO-E A25 / A31 + JAO API)
 # borders-ch tests into the runner's temp folder only (nothing pushed). Logs: counts and dates only.
 on:
   schedule:
+    # UTC crons; bids close by the Zurich clock, i.e. one hour earlier in UTC in summer (Apr - Oct rows, 24 Dec 2026)
+    - cron: "35 7 * 4-10 *"
+    - cron: "50 7 * 4-10 *"
+    - cron: "5 8 * 4-10 *"
+    - cron: "20 8 * 4-10 *"
     - cron: "35 8 * * *"
     - cron: "50 8 * * *"
     - cron: "5 9 * * *"

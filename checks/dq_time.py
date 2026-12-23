@@ -11,6 +11,9 @@ On the rows the job already reads (last VALUE_RECENT_D + VALUE_BASE_D days of ea
   (c) alignment: the solar profile's centre (mean over the window, interval centres) must sit within SOLAR_TOL_H of
       solar noon at the zone's longitude (with the equation of time); prices and load are compared with a second copy
       (Energy-Charts prices, the europe/ load copy) by the hourly-change correlation at lags -2..+2 h.
+      Actual load is also compared with the operator's own day-ahead load forecast in the same file, week by week over
+      the last four weeks (added 24 Dec 2026): ENTSO-E published French actual load 1 h late from 21 Jul to 31 Oct 2023
+      and in Feb - Mar 2024 in every copy, so a second copy shows nothing; the forecast does.
   (d) SDAC / EXAA delivery days: a hole in day-ahead prices must start and end on the CET / CEST day boundary (the
       auction's delivery day); a hole cut at UTC midnight points to a collector fetching UTC days.
 Stdlib only. Public repo: summaries hold file names, times and counts, never values.
@@ -27,6 +30,7 @@ CET = ZoneInfo("Europe/Berlin")          # SDAC delivery day and the zones' civi
 
 SOLAR_TOL_H = 0.75                       # a 1 h shift is clearly outside; profile noise and EoT error stay inside
 LAG_GAIN = 0.10                          # a lag must beat lag 0 by this much (hourly-change correlation)
+FC_LAG_GAIN = 0.05                       # same, actual load against its forecast over one week
 SOLAR_MIN_MW = 5.0                       # mean solar below this (winter in the north): no timing test
 
 # approximate longitude (deg E) of each zone's solar fleet / population centre
@@ -44,7 +48,7 @@ OFFSET = re.compile(r"[+-]\d\d:?\d\d$")
 
 def zone_of(rel):
     """Zone code from a data path, or None."""
-    m = (re.search(r"europe/(?:gen|load|price)_([A-Z]{2}(?:_[A-Z0-9]+)?)_\d{4}\.csv$", rel)
+    m = (re.search(r"europe/(?:gen|load|price|wsfc)_([A-Z]{2}(?:_[A-Z0-9]+)?)_\d{4}\.csv$", rel)
          or re.search(r"entsoe/(?:load|sdac|exaa)_([A-Z]{2}(?:_[A-Z0-9]+)?)(?:_\d{4})?\.csv$", rel)
          or re.search(r"prodex_(DK\d)_", rel) or re.search(r"fundamentals/gen_([a-z]{2})_", rel))
     return m.group(1).upper() if m else None
@@ -244,6 +248,25 @@ def lag_check(rows, cols, rel, data, since):
     return []
 
 
+def forecast_lag_check(rows, cols, now, weeks=4):
+    """(c) [summary] if actual load runs early / late against the day-ahead load forecast in >= 2 of the last weeks.
+    One week alone can be noise (holidays, a poor forecast); a wrong hour at the source stays for weeks."""
+    if "actual_mw" not in cols or "forecast_mw" not in cols:
+        return []
+    act, fc = hourly(rows, "actual_mw"), hourly(rows, "forecast_mw")
+    lags = []
+    for w in range(weeks):
+        a, b = now - timedelta(days=7 * (w + 1)), now - timedelta(days=7 * w)
+        r = best_lag({h: v for h, v in fc.items() if a <= h < b}, {h: v for h, v in act.items() if a <= h < b})
+        if r and r[0] != 0 and r[1] > FC_LAG_GAIN:
+            lags.append(r[0])
+    for lag in sorted(set(lags)):
+        if lags.count(lag) >= 2:
+            return [f"actual_mw: {lag:+d} h against the day-ahead load forecast in {lags.count(lag)} of the last "
+                    f"{weeks} weeks (published under the wrong hour?)"]
+    return []
+
+
 def delivery_day_check(rows, cols, rel):
     """(d) [summary] for day-ahead price holes that do not start / end on the CET delivery-day boundary."""
     if not re.match(r"entsoe/(sdac|exaa)_", rel):
@@ -277,5 +300,7 @@ def time_checks(path, tcol, rel, rows, cols, data, since):
     if zone:
         out += [("timezone", "solar", s) for s in solar_check(rows, cols, zone)]
     out += [("timezone", "lag", s) for s in lag_check(rows, cols, rel, data, since)]
+    if ts:
+        out += [("timezone", "lag_forecast", s) for s in forecast_lag_check(rows, cols, ts[-1])]
     out += [("timezone", "delivery_day", s) for s in delivery_day_check(rows, cols, rel)]
     return out
