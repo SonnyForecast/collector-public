@@ -52,10 +52,17 @@ jobs:
               t = time.time()
               try:
                   res = fn(R.os.environ["ENTSOE_TOKEN"], d)
-                  print(f"{name}: {sum(res.values())}/{len(res)} keys seen for {d} ({time.time() - t:.1f} s)")
+                  print(f"{name}: {sum(1 for v, _ in res.values() if v)}/{len(res)} keys seen, "
+                        f"{sum(1 for v, _ in res.values() if v is None)} failed, for {d} ({time.time() - t:.1f} s)")
               except Exception as ex:
                   print(f"{name}: FAILED {type(ex).__name__}: {str(ex)[:120]}")
           PY
+      - name: The loop for 6 minutes in the open window (temp folder)
+        run: |
+          export DATA_ROOT=$RUNNER_TEMP/probe-test
+          python collectors/release_probe.py --window auto --until $(TZ=Europe/Zurich date -d "+6 min" +%H:%M) --state $RUNNER_TEMP/p.json
+          f=$(ls $DATA_ROOT/data/release_probe/*.csv 2>/dev/null | head -1)
+          [ -n "$f" ] && { wc -l < "$f"; cut -d, -f1,2,3,4,5,6 "$f" | head -40; } || echo "no sightings in 6 min"
   probe:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest

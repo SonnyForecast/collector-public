@@ -13,11 +13,12 @@ Probes (Zurich local times; D = tomorrow):
     ntc          ENTSO-E A61 day-ahead capacity for D, 8 Swiss-border directions   every 5 min  05:30-10:30
     actuals      ENTSO-E A65/A16 actual load, CH and DE_LU, per hour (lag)         every 15 min 05:00-10:10
     ens_dyn      dynamical.org ECMWF IFS ENS, newest init (00Z of today)           every 2 min  08:00-10:45
-    exaa_entsoe  ENTSO-E A44 sequence 2 (EXAA 10:15 auction) for D, AT DE_LU       every 2 min  10:15-12:15
-    exaa_site    EXAA website trading results for D, FR BE NL (as collect_exaa_site) every 2 min 10:15-12:15
+    exaa_entsoe  ENTSO-E A44 sequence 2 (EXAA 10:15 auction) for D, AT DE_LU       every 2 min  10:15-15:00
+    exaa_site    EXAA website trading results for D, FR BE NL (as collect_exaa_site) every 2 min 10:15-15:00
     prices       ENTSO-E A44 day-ahead prices for D (CH auction, SDAC), 5 zones    every 2 min  11:00-13:45
     wsfc         ENTSO-E A69/A01 wind+solar forecast for D, 5 zones                every 15 min 06:00-19:00
-Load on the sources: at most ~10 calls per 2 minutes (ENTSO-E allows 400 a minute per token). The ENTSO-E token is
+Every key of every due probe is checked at once (one thread each; ENTSO-E answers take 10-60 s, a serial round would
+blur the times); the time logged is when that key's answer arrived. Load: at most ~27 calls at one moment, ~60 per 5 min (ENTSO-E allows 400 a minute per token). The ENTSO-E token is
 shared with the live runs: on a 429 / rate-limit answer every ENTSO-E probe pauses 15 minutes.
 
     python release_probe.py --window morning|midday|evening|auto --until HH:MM --state STATE.json
@@ -77,6 +78,24 @@ def entsoe(token, params):
         raise
 
 
+def par(keys, fn):
+    """{key: (seen True/False, or None when the check failed; UTC time the answer arrived)}, all keys at once (ENTSO-E
+    answers take 10-60 s each, so a serial round would blur the times)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(k):
+        try:
+            v = bool(fn(k))
+        except Exception as ex:
+            if str(ex) != "paused":
+                print(f"    {k}: check failed ({type(ex).__name__})", flush=True)
+            v = None
+        return k, v, datetime.now(UTC)
+
+    with ThreadPoolExecutor(max(1, len(keys))) as ex:
+        return {k: (v, t) for k, v, t in ex.map(one, keys)}
+
+
 def full_day(s, d, need=23):
     """True when the hourly series s has at least `need` hours with a value inside Zurich day d."""
     if s is None or not len(s):
@@ -85,67 +104,68 @@ def full_day(s, d, need=23):
     return int(s[(s.index >= t0) & (s.index < t1)].notna().sum()) >= need
 
 
-# ------------------------------------------------------------------ probes: each returns {key: seen (bool)}
+# ------------------------------------------------------------------ probes: each returns par(...) output
 def p_loadfc(token, d):
     t0, t1 = day_bounds(d)
-    out = {}
-    for z in ZONES5:
-        raw = entsoe(token, {"documentType": "A65", "processType": "A01", "outBiddingZone_Domain": E.EIC[z],
-                             "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)})
-        out[z] = full_day(E.parse_series(raw), d)
-    return out
+    return par(ZONES5, lambda z: full_day(E.parse_series(entsoe(token, {
+        "documentType": "A65", "processType": "A01", "outBiddingZone_Domain": E.EIC[z],
+        "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)})), d))
 
 
 def p_ntc(token, d):
     import collect_entsoe_borders as B
     t0, t1 = day_bounds(d)
-    out = {}
-    for a, b in DIRS:
+
+    def one(k):
+        a, b = k.split(">")
         raw = entsoe(token, {"documentType": "A61", "contract_MarketAgreement.Type": "A01",
                              "in_Domain": B.eic(b, t0), "out_Domain": B.eic(a, t0),
                              "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)})
-        out[f"{a}>{b}"] = full_day(E.parse_series(raw, full_period=True), d)
-    return out
+        return full_day(E.parse_series(raw, full_period=True), d)
+    return par([f"{a}>{b}" for a, b in DIRS], one)
 
 
 def p_wsfc(token, d):
     t0, t1 = day_bounds(d)
-    out = {}
-    for z in ZONES5:
-        raw = entsoe(token, {"documentType": "A69", "processType": "A01", "in_Domain": E.EIC[z],
-                             "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)})
-        out[z] = full_day(E.parse_series(raw), d)
-    return out
+    return par(ZONES5, lambda z: full_day(E.parse_series(entsoe(token, {
+        "documentType": "A69", "processType": "A01", "in_Domain": E.EIC[z],
+        "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)})), d))
 
 
 def p_actuals(token, d):
-    """Per hour of the last 30 h: key '<zone> <hour UTC>' seen when the hour has a value (d is not used)."""
+    """Per hour of the last 30 h: key '<zone> <hour UTC>' seen when the hour is complete (d is not used)."""
     now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     t0, t1 = now - timedelta(hours=30), now + timedelta(hours=1)
-    out = {}
-    for z in ("CH", "DE_LU"):
-        s = E.parse_series(entsoe(token, {"documentType": "A65", "processType": "A16", "outBiddingZone_Domain": E.EIC[z],
-                                          "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)}), complete_hours=True)
+    series = {}
+
+    def one(z):
+        series[z] = E.parse_series(entsoe(token, {
+            "documentType": "A65", "processType": "A16", "outBiddingZone_Domain": E.EIC[z],
+            "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)}), complete_hours=True)
+        return True
+    got, out = par(["CH", "DE_LU"], one), {}
+    for z, (ok, t) in got.items():
+        if not ok:
+            continue
+        s = series[z]
         for h in pd.date_range(t0, now - timedelta(hours=1), freq="1h"):
-            out[f"{z} {h:%Y-%m-%dT%H}Z"] = bool(h in s.index and pd.notna(s.get(h)))
+            out[f"{z} {h:%Y-%m-%dT%H}Z"] = (bool(h in s.index and pd.notna(s.get(h))), t)
     return out
 
 
 def _prices(token, d, zones, seq):
+    import collect_entsoe_exaa as X
     t0, t1 = day_bounds(d)
-    out = {}
-    for z in zones:
+
+    def one(z):
         p = {"documentType": "A44", "in_Domain": E.EIC[z], "out_Domain": E.EIC[z],
              "contract_MarketAgreement.type": "A01", "periodStart": ymdhm(t0), "periodEnd": ymdhm(t1)}
         if seq == 2 or z in ("DE_LU", "AT"):
             p["classificationSequence_AttributeInstanceComponent.position"] = str(seq)
-        import collect_entsoe_exaa as X
         rows = X.parse_prices(entsoe(token, p))
         s = pd.Series({pd.Timestamp(t).tz_convert(UTC): v for t, _, v in rows}, dtype=float).sort_index()
-        if len(s):
-            s = s.resample("1h").mean()
-        out[z] = full_day(s, d)
-    return out
+        return full_day(s.resample("1h").mean() if len(s) else s, d)
+    return par(zones, one)
 
 
 def p_exaa_entsoe(token, d):
@@ -158,18 +178,15 @@ def p_prices(token, d):
 
 def p_exaa_site(token, d):
     import collect_exaa_site as S
-    out = {}
-    for z in ("FR", "BE", "NL"):
-        out[z] = bool(S.fetch(d.isoformat(), z, "grey", ""))
-    return out
+    return par(["FR", "BE", "NL"], lambda z: S.fetch(d.isoformat(), z, "grey", ""))
 
 
 def p_ens_dyn(token, d):
     """dynamical.org ENS: is today's 00Z init in the archive (what the live ens_fetch reads)? Metadata only."""
     import dynamical_catalog as dc
-    last = pd.Timestamp(dc.open("ecmwf-ifs-ens-forecast-15-day-0-25-degree").init_time.values[-1])
     today0 = pd.Timestamp(datetime.now(UTC).date())
-    return {"00Z": bool(last >= today0)}
+    return par(["00Z"], lambda k: pd.Timestamp(
+        dc.open("ecmwf-ifs-ens-forecast-15-day-0-25-degree").init_time.values[-1]) >= today0)
 
 
 # name: (every minutes, start, end, function, uses ENTSO-E)
@@ -178,8 +195,8 @@ PROBES = {
     "ntc": (5, "05:30", "10:30", p_ntc, True),
     "actuals": (15, "05:00", "10:10", p_actuals, True),
     "ens_dyn": (2, "08:00", "10:45", p_ens_dyn, False),
-    "exaa_entsoe": (2, "10:15", "12:15", p_exaa_entsoe, True),
-    "exaa_site": (2, "10:15", "12:15", p_exaa_site, False),
+    "exaa_entsoe": (2, "10:15", "15:00", p_exaa_entsoe, True),
+    "exaa_site": (2, "10:15", "15:00", p_exaa_site, False),
     "prices": (2, "11:00", "13:45", p_prices, True),
     "wsfc": (15, "06:00", "19:00", p_wsfc, True),
 }
@@ -243,21 +260,27 @@ def main():
                 continue
             due.append((name, every, fn))
         rows = []
-        for name, every, fn in due:
+        from concurrent.futures import ThreadPoolExecutor
+
+        def run(item):
+            name, every, fn = item
             t = datetime.now(UTC)
             st["next"][name] = (t.replace(second=0, microsecond=0) + timedelta(minutes=every)).isoformat()
             try:
-                res = fn(token, d)
+                return name, fn(token, d)
             except Exception as ex:
                 if str(ex) != "paused":
                     print(f"  {name}: check failed ({type(ex).__name__})", flush=True)
-                continue
-            ts = t.strftime("%Y-%m-%dT%H:%M:%SZ")
+                return name, {}
+        with ThreadPoolExecutor(max(1, len(due))) as ex:
+            results = list(ex.map(run, due))
+        for name, res in results:
             target = "hour" if name == "actuals" else ("today" if name == "ens_dyn" else d.isoformat())
-            for key, ok in res.items():
+            for key, (ok, t) in res.items():
                 k = f"{name}|{key}|{target}"
-                if k in seen:
+                if k in seen or ok is None:
                     continue
+                ts = t.strftime("%Y-%m-%dT%H:%M:%SZ")
                 if ok and name == "actuals" and k not in st["last_no"]:
                     seen.add(k)          # hour already there at our first look: tells nothing about the lag
                     continue
