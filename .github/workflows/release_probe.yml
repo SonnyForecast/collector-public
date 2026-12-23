@@ -1,0 +1,152 @@
+name: Release-time probe (two weeks, ends 10 Jan 2027)
+# When does each source publish? (23 Dec 2026, thread "Measure when each data source is released".) For sources whose
+# logs only show when our collectors looked, collectors/release_probe.py checks the source every 2-15 minutes inside its
+# window and logs first sighting + last check before it to data/release_probe/<yyyy-mm>.csv in the private dataset
+# (no values). Three windows a day, one job each (Zurich): morning 05:00-10:10, midday 10:10-15:30, evening 15:30-19:20.
+# Crons fire ~1 h before each window (CET; the probe ends before summer time); if GitHub drops a fire, dispatch_due.yml
+# starts it (Modal calls dispatch_due at 05:15, 06:03, 08:35 and 10:20 Zurich); a dispatch with window=auto picks the
+# window that is open or starts within 75 min. Own concurrency group: never touches another collector's pending run.
+# Pushes once an hour and at the end. ENTSO-E: <= ~10 calls per 2 min, 15-min pause after any rate-limit answer (token
+# shared with the live runs). After 10 Jan 2027 every run exits at once; delete this file then. A push to the test
+# branch runs each probe once into the runner's temp folder (nothing pushed). Logs: probe names, counts, times only.
+on:
+  schedule:
+    - cron: "30 3 * * *"
+    - cron: "5 9 * * *"
+    - cron: "0 14 * * *"
+  workflow_dispatch:
+    inputs:
+      window:
+        description: "morning | midday | evening | auto"
+        default: "auto"
+  push:
+    branches: [claude/release-probe]
+    paths: [collectors/release_probe.py, .github/workflows/release_probe.yml]
+permissions:
+  contents: read
+concurrency:
+  group: release_probe
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas "dynamical-catalog>=0.8.0" "xarray>=2025.1.2" "zarr>=3.0.8" fsspec aiohttp
+      - name: Each probe once on real data
+        run: |
+          cd collectors
+          python - <<'PY'
+          import time
+          from datetime import datetime, timedelta
+          import release_probe as R
+          d = datetime.now(R.ZH).date() + timedelta(days=1)
+          for name, (every, s0, s1, fn, _) in R.PROBES.items():
+              t = time.time()
+              try:
+                  res = fn(R.os.environ["ENTSOE_TOKEN"], d)
+                  print(f"{name}: {sum(1 for v, _ in res.values() if v)}/{len(res)} keys seen, "
+                        f"{sum(1 for v, _ in res.values() if v is None)} failed, for {d} ({time.time() - t:.1f} s)")
+              except Exception as ex:
+                  print(f"{name}: FAILED {type(ex).__name__}: {str(ex)[:120]}")
+          PY
+      - name: The loop for 6 minutes in the open window (temp folder)
+        run: |
+          export DATA_ROOT=$RUNNER_TEMP/probe-test
+          python collectors/release_probe.py --window auto --until $(TZ=Europe/Zurich date -d "+6 min" +%H:%M) --state $RUNNER_TEMP/p.json
+          f=$(ls $DATA_ROOT/data/release_probe/*.csv 2>/dev/null | head -1)
+          [ -n "$f" ] && { wc -l < "$f"; cut -d, -f1,2,3,4,5,6 "$f" | head -40; } || echo "no sightings in 6 min"
+  probe:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - name: Pick the window (exit after 10 Jan 2027 or outside every window)
+        id: w
+        env:
+          WINDOW: ${{ github.event.inputs.window }}
+          SCHED: ${{ github.event.schedule }}
+        run: |
+          today=$(TZ=Europe/Zurich date +%Y-%m-%d); now=$(TZ=Europe/Zurich date +%H%M)
+          case "$SCHED" in "30 3 * * *") w=morning;; "5 9 * * *") w=midday;; "0 14 * * *") w=evening;; *) w=${WINDOW:-auto};; esac
+          if [ "$w" = auto ]; then
+            if [ "$now" -lt 1010 ] && [ "$now" -ge 0345 ]; then w=morning
+            elif [ "$now" -ge 1010 ] && [ "$now" -lt 1530 ]; then w=midday
+            elif [ "$now" -ge 1530 ] && [ "$now" -lt 1920 ]; then w=evening; else w=none; fi
+          fi
+          ends=$(case $w in morning) echo 1010;; midday) echo 1530;; evening) echo 1920;; *) echo 0;; esac)
+          if [[ "$today" > "2027-01-10" ]] || [ "$w" = none ] || [ "$now" -ge "$ends" ]; then
+            echo "nothing to do (day $today, $now Zurich, window $w)"; echo "go=0" >> $GITHUB_OUTPUT; exit 0; fi
+          echo "window $w, started $now Zurich"; echo "window=$w" >> $GITHUB_OUTPUT; echo "go=1" >> $GITHUB_OUTPUT
+      - name: Wait until 5 min before the window
+        if: steps.w.outputs.go == '1'
+        run: |
+          s=$(case ${{ steps.w.outputs.window }} in morning) echo 05:00;; midday) echo 10:10;; evening) echo 15:30;; esac)
+          t=$(( $(TZ=Europe/Zurich date -d "today $s" +%s) - 300 )); now=$(date +%s)
+          [ "$now" -lt "$t" ] && sleep $((t - now)); echo "go"
+      - uses: actions/checkout@v4
+        if: steps.w.outputs.go == '1'
+      - uses: actions/checkout@v4
+        if: steps.w.outputs.go == '1'
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            tools
+            DATA_BACKEND
+            data/release_probe
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        if: steps.w.outputs.go == '1'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_LFS_INCLUDE: data/release_probe
+        working-directory: ${{ github.workspace }}
+        timeout-minutes: 20
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        if: steps.w.outputs.go == '1'
+        with:
+          python-version: "3.12"
+      - run: pip install -q requests pandas "dynamical-catalog>=0.8.0" "xarray>=2025.1.2" "zarr>=3.0.8" fsspec aiohttp
+        if: steps.w.outputs.go == '1'
+      - name: Probe, push every hour and at the end
+        if: steps.w.outputs.go == '1'
+        working-directory: data-repo
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          W=${{ steps.w.outputs.window }}; S=$RUNNER_TEMP/probe.json
+          end=$(case $W in morning) echo 10:10;; midday) echo 15:30;; evening) echo 19:20;; esac)
+          push() {
+            [ -d data/release_probe ] || return 0
+            git add data/release_probe
+            git diff --cached --quiet && return 0
+            git commit -q -m "release probe $W $(date -u +%Y-%m-%dT%H:%M)Z (collector-public)"
+            for i in 1 2 3 4 5; do
+              if git pull -q --rebase && git push -q; then echo "pushed"; return 0; fi
+              sleep $((20 * i + RANDOM % 30))
+            done
+            echo "::warning::could not push (kept for the next try)"; return 0
+          }
+          rc=0
+          while :; do
+            now=$(date +%s); e=$(TZ=Europe/Zurich date -d "today $end" +%s)
+            [ "$now" -ge "$e" ] && break
+            chunk=$(TZ=Europe/Zurich date -d "@$(( now + 3600 < e ? now + 3600 : e ))" +%H:%M)
+            python $GITHUB_WORKSPACE/collectors/release_probe.py --window $W --until $chunk --state $S || rc=1
+            push
+          done
+          exit $rc
