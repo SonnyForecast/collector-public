@@ -64,13 +64,13 @@ def day_bounds(d):
 
 
 def entsoe(token, params):
-    """One request, no retries (a probe check just counts as 'not seen'); a rate-limit answer pauses all ENTSO-E
-    probes for 15 minutes."""
+    """One request with one retry (ENTSO-E answers 599 gateway timeouts now and then; a check that still fails counts
+    as unknown, not as 'not seen'); a rate-limit answer pauses all ENTSO-E probes for 15 minutes."""
     now = datetime.now(UTC)
     if PAUSE["until"] and now < PAUSE["until"]:
         raise RuntimeError("paused")
     try:
-        return E.fetch(token, params, tries=1)
+        return E.fetch(token, params, tries=2)
     except Exception as ex:
         if "429" in str(ex) or "rate" in str(ex).lower():
             PAUSE["until"] = now + timedelta(minutes=15)
