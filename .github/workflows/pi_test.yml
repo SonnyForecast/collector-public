@@ -1,0 +1,59 @@
+name: Raspberry Pi collector test (real sources, nothing uploaded)
+# Runs pi/ on a 64-bit ARM machine (the Pi's processor type): every job once on the real sources, a second round (only
+# new or changed rows may appear), then setup.sh with a token that Hugging Face refuses: the service must start, survive
+# a restart and keep the captured files. Everything stays in the runner. Logs: job names, counts and times only.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/pi-collector]
+    paths: [pi/**, .github/workflows/pi_test.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pi_test
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+      JAO_TOKEN: ${{ secrets.JAO_TOKEN }}
+    steps:
+      - name: Install with setup.sh (as on the Pi)
+        env:
+          PI_NONINTERACTIVE: "1"
+          PI_BRANCH: ${{ github.ref_name }}
+          HF_TOKEN: refused-on-purpose
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/SonnyForecast/collector-public/$GITHUB_SHA/pi/setup.sh" -o /tmp/setup.sh
+          if bash /tmp/setup.sh; then echo "::error::setup passed although the Hugging Face token is refused"; exit 1; fi
+          stat -c '%a %n' ~/hpfc-pi/tokens.env
+          systemctl is-active hpfc-pi
+          sudo systemctl stop hpfc-pi
+      - name: Every job once, twice in a row
+        run: |
+          P="$HOME/hpfc-pi/venv/bin/python $HOME/hpfc-pi/code/pi/pi_collect.py"
+          $P once; echo "first round exit $?"
+          echo "--- second round"
+          $P once; echo "second round exit $?"
+          cd ~/hpfc-pi/spool; echo "$(find . -type f | wc -l) files, $(du -sk . | cut -f1) kB waiting"
+          find . -type f | sed 's/[0-9]\{6\}Z/HHMMSSZ/' | sort | uniq -c
+          python3 - <<'PY'
+          import csv, glob, gzip
+          bad = 0
+          for f in glob.glob("rows/**/*.csv.gz", recursive=True):
+              r = list(csv.reader(gzip.open(f, "rt")))
+              bad += r[0][0] != "fetched_utc" or len(r) < 2 or any(len(x) != len(r[0]) for x in r)
+          print("malformed files:", bad); assert bad == 0
+          PY
+      - name: Service with a refused upload, killed and restarted - files must survive
+        run: |
+          n0=$(find ~/hpfc-pi/spool -type f | wc -l)
+          sudo systemctl start hpfc-pi; sleep 25
+          sudo systemctl kill -s KILL hpfc-pi; sleep 30
+          systemctl is-active hpfc-pi
+          n1=$(find ~/hpfc-pi/spool -type f | wc -l)
+          echo "files before $n0, after $n1"; [ "$n1" -ge "$n0" ]
+          sudo journalctl -u hpfc-pi --no-pager -o cat | tail -30
+          sudo journalctl -u hpfc-pi --no-pager | grep -q "upload failed" || { echo "::error::refused upload not reported"; exit 1; }
