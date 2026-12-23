@@ -1,6 +1,6 @@
 name: Raspberry Pi collector test (real sources, nothing uploaded)
-# Runs pi/ on a 64-bit ARM machine (the Pi's processor type): every job once on the real sources, a second round (only
-# new or changed rows may appear), then setup.sh with a token that Hugging Face refuses: the service must start, survive
+# Runs pi/ on a 64-bit ARM machine (the Pi's processor type): every job on the real sources, twice (the second round
+# may only bring new or changed rows), one runner per job; and setup.sh with a token that Hugging Face refuses: the service must start, survive
 # a restart and keep the captured files. Everything stays in the runner. Logs: job names, counts and times only.
 on:
   workflow_dispatch:
@@ -13,7 +13,37 @@ concurrency:
   group: pi_test
   cancel-in-progress: true
 jobs:
-  test:
+  collect:
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [loadfc, wsfc_snapshots, swissgrid_tenders, jao_borders, entsoe_borders, jao_core, exaa_entsoe, exaa_site, sdac]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+      JAO_TOKEN: ${{ secrets.JAO_TOKEN }}
+      PI_HOME: ${{ github.workspace }}/pi-home
+      JOB: ${{ matrix.job }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m venv venv && venv/bin/pip install -q requests pandas huggingface_hub
+      - name: First round
+        run: venv/bin/python pi/pi_collect.py once $JOB
+      - name: Second round
+        run: venv/bin/python pi/pi_collect.py once $JOB
+      - name: Captured files
+        run: |
+          cd $PI_HOME/spool; echo "$(find . -type f | wc -l) files, $(du -sk . | cut -f1) kB waiting"; find . -type f
+          python3 - <<'PY'
+          import csv, glob, gzip
+          bad = n = 0
+          for f in glob.glob("rows/**/*.csv.gz", recursive=True):
+              r = list(csv.reader(gzip.open(f, "rt"))); n += 1
+              bad += r[0][0] != "fetched_utc" or len(r) < 2 or any(len(x) != len(r[0]) for x in r)
+          print("files:", n, "malformed:", bad); assert n and not bad
+          PY
+  service:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
@@ -31,22 +61,8 @@ jobs:
           stat -c '%a %n' ~/hpfc-pi/tokens.env
           systemctl is-active hpfc-pi
           sudo systemctl stop hpfc-pi
-      - name: Every job once, twice in a row
-        run: |
-          P="$HOME/hpfc-pi/venv/bin/python $HOME/hpfc-pi/code/pi/pi_collect.py"
-          $P once; echo "first round exit $?"
-          echo "--- second round"
-          $P once; echo "second round exit $?"
-          cd ~/hpfc-pi/spool; echo "$(find . -type f | wc -l) files, $(du -sk . | cut -f1) kB waiting"
-          find . -type f | sed 's/[0-9]\{6\}Z/HHMMSSZ/' | sort | uniq -c
-          python3 - <<'PY'
-          import csv, glob, gzip
-          bad = 0
-          for f in glob.glob("rows/**/*.csv.gz", recursive=True):
-              r = list(csv.reader(gzip.open(f, "rt")))
-              bad += r[0][0] != "fetched_utc" or len(r) < 2 or any(len(x) != len(r[0]) for x in r)
-          print("malformed files:", bad); assert bad == 0
-          PY
+      - name: Capture real files (sources without a token)
+        run: ~/hpfc-pi/venv/bin/python ~/hpfc-pi/code/pi/pi_collect.py once exaa_site swissgrid_tenders
       - name: Service with a refused upload, killed and restarted - files must survive
         run: |
           n0=$(find ~/hpfc-pi/spool -type f | wc -l)
@@ -54,6 +70,6 @@ jobs:
           sudo systemctl kill -s KILL hpfc-pi; sleep 30
           systemctl is-active hpfc-pi
           n1=$(find ~/hpfc-pi/spool -type f | wc -l)
-          echo "files before $n0, after $n1"; [ "$n1" -ge "$n0" ]
+          echo "files before $n0, after $n1"; [ "$n0" -gt 0 ] && [ "$n1" -ge "$n0" ]
           sudo journalctl -u hpfc-pi --no-pager -o cat | tail -30
           sudo journalctl -u hpfc-pi --no-pager | grep -q "upload failed" || { echo "::error::refused upload not reported"; exit 1; }
