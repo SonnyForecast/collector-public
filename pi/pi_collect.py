@@ -28,6 +28,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -92,6 +93,15 @@ def read_table(path):
     return (rows[0], rows[1:]) if rows else ([], [])
 
 
+NUMBER = re.compile(r"-?(0|[1-9]\d*)(\.\d+)?")
+
+
+def norm(v):
+    """A number as text with 4 decimals: some collectors rewrite stored rows as 64.0 / 64.0000 / 47.14809523 / 47.1481,
+    which is no new value. Changes below 0.0001 are therefore not captured. Other text stays as it is."""
+    return f"{float(v):.4f}" if NUMBER.fullmatch(v) else v
+
+
 def capture(name, root, fetched):
     """Write the rows of `root` that are new or changed since the last check to the spool. Returns their number."""
     STATE.mkdir(parents=True, exist_ok=True)
@@ -112,7 +122,7 @@ def capture(name, root, fetched):
         prev = {h for (h,) in db.execute("select h from rows where path=?", (rel,))}
         new, cur = [], set()
         for r in rows:
-            h = hashlib.blake2b("\x1f".join(f"{c}={v}" for c, v in sorted(zip(head, r)) if v != "").encode(),
+            h = hashlib.blake2b("\x1f".join(f"{c}={norm(v)}" for c, v in sorted(zip(head, r)) if v != "").encode(),
                                 digest_size=12).digest()
             if h not in prev and h not in cur:
                 new.append(r)
