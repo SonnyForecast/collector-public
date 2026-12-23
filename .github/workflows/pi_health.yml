@@ -1,0 +1,44 @@
+name: Raspberry Pi collector health
+# Red run (= e-mail) when the Raspberry Pi collector (pi/) has not reported for 6 hours, or when one of its jobs has had
+# no good check for 3 days. Before the Pi is set up there is no status file: nothing to do. GitHub's own collectors keep
+# running either way, so a silent Pi loses punctual fetch times, not data. Logs: job names and times only.
+on:
+  schedule:
+    - cron: "40 5,11,17 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Age of the last report
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+          from datetime import datetime, timezone
+          url = "https://huggingface.co/datasets/SonnyCrockettWeather/hpfc-pi/resolve/main/status/pi.json"
+          req = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["HF_TOKEN"]})
+          try:
+              s = json.load(urllib.request.urlopen(req, timeout=60))
+          except urllib.error.HTTPError as e:
+              if e.code in (401, 403, 404):
+                  print(f"::warning::no Pi status readable (HTTP {e.code}): the Pi is not set up yet, or HF_TOKEN has no access")
+                  sys.exit(0)
+              raise
+          now = datetime.now(timezone.utc)
+          age = lambda t: (now - datetime.fromisoformat(t.replace("Z", "+00:00"))).total_seconds() / 3600
+          bad = []
+          h = age(s["time_utc"])
+          print(f"last report {h:.1f} h ago, {s['waiting_files']} files waiting, {s['disk_free_gb']} GB free")
+          if h > 6: bad.append(f"no report for {h:.0f} h")
+          if s["disk_free_gb"] < 2: bad.append("disk almost full")
+          for name, j in s["jobs"].items():
+              print(f"  {name}: last run {j['last_run']}, last ok {j.get('last_ok', 'never')}")
+              if not j["ok"] and ("last_ok" not in j or age(j["last_ok"]) > 72): bad.append(f"{name} keeps failing")
+          for b in bad: print(f"::error::Pi collector: {b}")
+          sys.exit(1 if bad else 0)
+          PY
