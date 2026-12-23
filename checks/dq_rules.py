@@ -112,6 +112,8 @@ ACCEPTED = [
      "same in the independent ENTSO-E copy; same window as the NL load / 19 Dec price holes, so likely a "
      "publication outage rather than a trip. Values kept; spot-ensemble readers treat the window as a gap (PR 311)",
      "2026-12-20, user (merge of the PR that adds this line)"),
+    ("outlier:entsoe/europe/gen_SI.csv", "SI nuclear one 0 MW quarter-hour 22 Dec 2026 12:45 UTC between ~700 MW, same at "
+     "the source; readers treat a lone nuclear zero as missing (rule for 7 Jan 2027), stored value kept", "2026-12-23, user"),
 ]
 
 # What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
