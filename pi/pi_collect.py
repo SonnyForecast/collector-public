@@ -308,17 +308,22 @@ def once(names):
     unknown = set(names) - {j["name"] for j in JOBS}
     if unknown:
         sys.exit(f"unknown jobs {sorted(unknown)}")
-    bad = 0
+    todo = []
     for j in JOBS:
         if names and j["name"] not in names:
             continue
         if missing(j):
             print(f"{j['name']}: skipped, no {', '.join(missing(j))}")
-            continue
+        else:
+            todo.append(j)
+
+    def timed(j):
         t = time.time()
         n, rc = run_job(j)
-        bad += rc != 0
         print(f"{j['name']}: {'ok' if rc == 0 else rc}, {n} new rows, {time.time() - t:.0f} s", flush=True)
+        return rc != 0
+    with ThreadPoolExecutor(len(todo) or 1) as pool:      # all at once, as in the service
+        bad = sum(pool.map(timed, todo))
     return 1 if bad else 0
 
 
