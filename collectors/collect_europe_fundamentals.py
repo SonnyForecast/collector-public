@@ -141,6 +141,33 @@ def parse_price(xml_bytes, native=False) -> pd.Series:
     return s.resample("1h").mean().dropna() if len(s) else s
 
 
+WITHDRAWN_MIN_MW = 5000     # same floor as the readers' physical cap (spot-ensemble entsoe_gen_physical, PR 270)
+
+
+def drop_withdrawn(df, new, prev):
+    """Blank, in place, stored generation values that the source has withdrawn AND that are physically implausible.
+
+    The merge keeps every stored value the new fetch does not give (ordinary gaps, failed quarters, dropped points
+    must not delete good history). One exception (AT pumped consumption 16 and 22 Dec 2026, ~1-2 million MW, later
+    withdrawn by ENTSO-E but kept here): a cell is blanked only when (1) the fetch answered that hour (the hour is in
+    `new` with at least one value) but gives no value for that column, and (2) the stored value is above
+    max(WITHDRAWN_MIN_MW, 3 x the column's stored 99.9th percentile). The old value stays in the as-fetched vintage
+    log (vintage.py capture writes value empty, old = the blanked value). Returns the number of cells blanked."""
+    answered = new.index[new.notna().any(axis=1)]
+    n = 0
+    for col in prev.columns:
+        old = prev[col].reindex(answered)
+        gone = old.notna() & (new[col].reindex(answered).isna() if col in new.columns else True)
+        if not gone.any():
+            continue
+        cap = max(WITHDRAWN_MIN_MW, 3 * float(prev[col].abs().quantile(0.999)))
+        bad = gone & (old.abs() > cap)
+        if bad.any():
+            df.loc[bad[bad].index, col] = float("nan")
+            n += int(bad.sum())
+    return n
+
+
 RECENT_DAYS = None     # --recent-days N: only the last N days (daily refresh, 9 Dec 2026); None = whole years
 
 
@@ -425,8 +452,14 @@ def main():
                     df = collect(token, part, zone, eic, y)
                 if f.exists():
                     prev = pd.read_csv(f, index_col="ts_utc", parse_dates=["ts_utc"])
+                    new = df
                     df = df.combine_first(prev) if len(df) else prev
                     df.index.name = "ts_utc"
+                    if part in ("gen", "gen15") and len(new):
+                        n = drop_withdrawn(df, new, prev)
+                        if n:
+                            print(f"  {part} {zone} {y}: {n} withdrawn implausible value(s) blanked (old values kept in "
+                                  "the vintage log)")
                 if len(df):
                     df.to_csv(f)
                 print(part, zone, y, len(df), "hours,", df.shape[1], "columns")
