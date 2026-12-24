@@ -47,7 +47,10 @@ jobs:
           step() { n=$1; shift; rc=0; "$@" > "$L/$n.log" 2>&1 || rc=$?; echo "$n: exit $rc, $(wc -l < "$L/$n.log") log lines"; return $rc; }
           step weather python collect_weather_fc.py live || true           # continue-on-error as before
           mkdir -p cache/ec && cp -r data/energy_charts/. cache/ec/
-          step spot_prices env EC_DIR=cache/ec python collect_energy_charts.py spot
+          # Energy-Charts outage 23-24 Dec 2026: this step waited until the 20 min job timeout and no forecast was made.
+          # Now the refresh gets at most 6 min; on failure the forecast runs on the last stored prices (cache/ec).
+          step spot_prices env EC_DIR=cache/ec timeout 360 python collect_energy_charts.py spot \
+            || echo "::warning::Energy-Charts prices not refreshed; forecast uses the last stored prices"
           step forecast python forecast_spot.py --morning --ec-dir cache/ec
           step track_record python track_record.py --raw-dir cache/ec || true
           git add spot_fc data/weather_fc/live hpfc/track_record
