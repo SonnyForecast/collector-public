@@ -9,6 +9,9 @@ name: ENTSO-E outages, outage revisions and Swiss border flows
 on:
   schedule:
     - cron: "41 5 * * *"
+    # sdac only, after the 12:00 CET auction (ENTSO-E posts ~12:45 CET): D's prices are in the data the evening before,
+    # so the 07:00 run's 06:13 bundle has them (24 Dec 2026: Energy-Charts down, the SDAC backup lacked D until 05:41 UTC)
+    - cron: "30 12 * * *"
   workflow_dispatch:
     inputs:
       parts:
@@ -30,7 +33,7 @@ jobs:
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
-      PARTS: ${{ github.event.inputs.parts }}
+      PARTS: ${{ github.event.schedule == '30 12 * * *' && 'sdac' || github.event.inputs.parts }}
       DIRS: data/entsoe
     steps:
       - uses: actions/checkout@v4
