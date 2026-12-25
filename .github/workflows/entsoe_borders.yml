@@ -123,15 +123,26 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           args=""
           [ -n "$FIRST_YEAR" ] && args="--first-year $FIRST_YEAR"
-          rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_entsoe_borders.py $args || rc=1
-          python $GITHUB_WORKSPACE/collectors/collect_jao_borders.py $args || rc=1   # JAO's own API (8 Dec 2026)
-          git add data/entsoe/borders
-          [ -d data/jao/borders_ch ] && git add data/jao/borders_ch
-          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
-          git commit -q -m "borders $(date -u +%Y-%m-%d) (collector-public)"
+          collect() {
+            rc=0
+            python $GITHUB_WORKSPACE/collectors/collect_entsoe_borders.py $args || rc=1
+            python $GITHUB_WORKSPACE/collectors/collect_jao_borders.py $args || rc=1   # JAO's own API (8 Dec 2026)
+            git add data/entsoe/borders
+            [ -d data/jao/borders_ch ] && git add data/jao/borders_ch
+            if git diff --cached --quiet; then return 1; fi
+            git commit -q -m "borders $(date -u +%Y-%m-%d) (collector-public)"
+          }
+          if ! collect; then echo "nothing new"; exit $rc; fi
           for i in 1 2 3 4 5; do
             if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            # entsoe_borders_watch.yml writes the same files: on a conflict, drop the local commit, take the
+            # stored state and collect again on top of it (25 Dec 2026)
+            if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
+              echo "rebase conflict: collecting again on the stored state"
+              git rebase --abort; git fetch -q origin; git reset -q --hard "@{u}"
+              if ! collect; then echo "nothing new after the conflict"; exit $rc; fi
+              continue
+            fi
             sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
           done
           echo "::error::could not push"; exit 1

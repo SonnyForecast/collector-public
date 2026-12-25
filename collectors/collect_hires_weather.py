@@ -1055,6 +1055,9 @@ def i2i_official():
                             eccodes.codes_release(h)
         leads = range(0, end + 1)
         miss = [(v, n) for v in ("T_2M", "U_10M", "V_10M") for n in leads if (v, n) not in vals]
+        if near is None and not vals and init == today and pd.Timestamp(NOW) < today + pd.Timedelta(hours=6):
+            # the 00 UTC run is published around 03-05 UTC: an early start finds nothing yet (25 Dec 2026)
+            print(f"icon_2i {key}: not published yet, next run fetches it", flush=True); continue
         if near is None or miss:
             print(f"icon_2i {key}: {len(miss)} fields missing, run skipped", flush=True); rc = 1; continue
         inside = near >= 0
