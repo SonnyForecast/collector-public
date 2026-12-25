@@ -1,0 +1,67 @@
+name: SMARD day-ahead prices (CH and neighbours, 15-min)
+# Bundesnetzagentur SMARD chart_data, 11 zones, quarter-hour, EUR/MWh, UTC interval starts -> data/smard/prices/.
+# Several runs around the auction result (~12:45 Zurich) record when each delivery day is first complete
+# (data/smard/prices/first_seen.csv). Own workflow, so a dead SMARD host cannot hold up other collectors.
+# Manual run with "from" (YYYY-MM-DD) backfills. Logs: counts and date ranges only.
+on:
+  schedule:
+    - cron: "20 5 * * *"
+    - cron: "48 11 * * *"
+    - cron: "3 12 * * *"
+    - cron: "18 12 * * *"
+    - cron: "33 12 * * *"
+    - cron: "53 12 * * *"
+    - cron: "23 13 * * *"
+    - cron: "13 16 * * *"
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "Backfill from this day (YYYY-MM-DD); empty = last two weeks"
+        required: false
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: smard_prices
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_LFS_INCLUDE: data/smard
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        env:
+          SMARD_FROM: ${{ github.event.inputs.from || '' }}
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rc=0
+          timeout 1200 python $GITHUB_WORKSPACE/collectors/collect_smard_prices.py || rc=1
+          git add data/smard 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "smard prices $(date -u +%Y-%m-%dT%H:%MZ) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+          done
+          echo "::error::could not push"; exit 1
