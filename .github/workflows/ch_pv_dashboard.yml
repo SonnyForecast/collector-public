@@ -1,0 +1,110 @@
+name: Swiss PV estimate and forecast (energy dashboard)
+
+# Added 25 Dec 2026: collectors/collect_ch_pv_dashboard.py (BFE energy dashboard open data, no key).
+#   forecast  one district PV forecast run a day (~14:00 UTC); the API keeps only the latest run, so each run is stored
+#   estimate  hourly PV estimate per district, first-seen value kept (history from 12 Jul 2026 via dispatch)
+# 14:40 UTC daily, 05:40 UTC catch-up. ~0.3 MB a day. Data go to the private data store; logs show counts and dates only.
+on:
+  schedule:
+    - cron: "40 14 * * *"
+    - cron: "40 5 * * *"
+  workflow_dispatch:
+    inputs:
+      parts: {description: "forecast estimate (empty = both)", required: false, default: ""}
+      start: {description: "estimate start date (empty = 4 days back; history 2026-07-01)", required: false, default: ""}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ch_pv_dashboard
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+          sparse-checkout: |
+            DATA_BACKEND
+            data/ch_pv_dashboard
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q pandas huggingface_hub
+      # Reads and writes only the files it changes through the Hub API when the backend is hf (a full Hugging Face clone
+      # takes > 45 min since 22 Dec 2026). Backend github: commit and push the sparse checkout.
+      - name: Collect and push
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        working-directory: data-repo
+        run: |
+          BACKEND=$(tr -d '[:space:]' < DATA_BACKEND 2>/dev/null || echo github)
+          echo "data backend: $BACKEND"
+          PARTS="${{ github.event.inputs.parts }}"; START="${{ github.event.inputs.start }}"; export START
+          if [ "$BACKEND" = "hf" ]; then
+            # current month files from the Hub so first-seen merges and "already stored" checks see what is there
+            python - <<'PY'
+          import os, pandas as pd
+          from huggingface_hub import hf_hub_download
+          try:
+              from huggingface_hub.errors import EntryNotFoundError
+          except ImportError:
+              from huggingface_hub.utils import EntryNotFoundError
+          repo = "SonnyCrockettWeather/hpfc-data"
+          now = pd.Timestamp.now(tz="UTC")
+          start = os.environ.get("START") or ""
+          months = pd.period_range(pd.Timestamp(start) if start else now - pd.Timedelta(days=5), now, freq="M")
+          for m in months:
+              try:
+                  hf_hub_download(repo, f"data/ch_pv_dashboard/estimate/{m}.csv.gz", repo_type="dataset", local_dir=".")
+                  print("got estimate", m)
+              except EntryNotFoundError:
+                  print("no estimate file yet", m)
+          from huggingface_hub import HfApi
+          try:
+              for f in HfApi().list_repo_files(repo, repo_type="dataset"):
+                  if f.startswith(f"data/ch_pv_dashboard/forecast/{now:%Y-%m}/"):
+                      os.makedirs(os.path.dirname(f), exist_ok=True); open(f, "a").close()  # marker: run already stored
+          except Exception as e:
+              print("listing failed:", type(e).__name__)
+          PY
+          fi
+          rc=0
+          python $GITHUB_WORKSPACE/collectors/collect_ch_pv_dashboard.py --root . ${PARTS:+--parts $PARTS} ${START:+--start $START} || rc=1
+          if [ ! -s .ch_pv_changed ]; then echo "nothing new"; exit $rc; fi
+          if [ "$BACKEND" = "hf" ]; then
+            python - <<'PY'
+          import random, time
+          from huggingface_hub import HfApi, CommitOperationAdd
+          files = [l.strip() for l in open(".ch_pv_changed") if l.strip()]
+          ops = [CommitOperationAdd(path_in_repo=f, path_or_fileobj=f) for f in files]
+          for i in range(6):
+              try:
+                  HfApi().create_commit("SonnyCrockettWeather/hpfc-data", repo_type="dataset", operations=ops,
+                                        commit_message="ch_pv_dashboard (collector-public)")
+                  print("pushed", len(ops), "files"); break
+              except Exception as e:
+                  if i == 5:
+                      raise
+                  w = 45 * (i + 1) + random.randint(0, 45)
+                  print(f"push try {i + 1} failed ({type(e).__name__}), retry in {w}s", flush=True); time.sleep(w)
+          PY
+          else
+            git config user.name "collector-public"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add data/ch_pv_dashboard
+            git commit -q -m "ch_pv_dashboard $(date -u +%Y-%m-%d) (collector-public)"
+            for i in 1 2 3 4 5; do
+              if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+              sleep $((20 * i + RANDOM % 30))
+            done
+            echo "::error::could not push"; exit 1
+          fi
+          exit $rc
