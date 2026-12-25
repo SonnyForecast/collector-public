@@ -1,8 +1,8 @@
 name: Capacity grid (wind / PV capacity on the ENS 0.25° grid, DE / FR / CH)
 
 # Installed wind and PV capacity by 0.25° cell, country and year (MaStR, ODRÉ, BFE; open licences, see
-# collectors/collect_capacity_grid.py) -> HPFC-data data/weather_fc/capacity_grid/. Used as weights for the
-# capacity-weighted ENS areas (collect_ecmwf_ens_history.py --set cap; Sheet task 20). Raw exports stay on the runner.
+# collectors/collect_capacity_grid.py) -> HPFC-data data/weather_fc/capacity_grid/. Weights for the
+# capacity-weighted ENS areas (collect_ecmwf_ens_history.py --set cap). Raw exports stay on the runner.
 # Monthly, 4th at 02:41 UTC (MaStR export day after the solar collector's).
 on:
   schedule:

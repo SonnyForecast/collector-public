@@ -1,13 +1,13 @@
 name: Release-time probe (two weeks, ends 10 Jan 2027)
-# When does each source publish? (23 Dec 2026, thread "Measure when each data source is released".) For sources whose
-# logs only show when our collectors looked, collectors/release_probe.py checks the source every 2-15 minutes inside its
+# When does each source publish? (23 Dec 2026) For sources whose
+# logs only show when the collectors looked, collectors/release_probe.py checks the source every 2-15 minutes inside its
 # window and logs first sighting + last check before it to data/release_probe/<yyyy-mm>.csv in the private dataset
 # (no values). Three windows a day, one job each (Zurich): morning 05:00-10:10, midday 10:10-15:30, evening 15:30-19:20.
 # Crons fire ~1 h before each window (CET; the probe ends before summer time); if GitHub drops a fire, dispatch_due.yml
-# starts it (Modal calls dispatch_due at 05:15, 06:03, 08:35 and 10:20 Zurich); a dispatch with window=auto picks the
+# starts it (external scheduler at 05:15, 06:03, 08:35 and 10:20 Zurich); a dispatch with window=auto picks the
 # window that is open or starts within 75 min. Own concurrency group: never touches another collector's pending run.
 # Pushes once an hour and at the end. ENTSO-E: <= ~10 calls per 2 min, 15-min pause after any rate-limit answer (token
-# shared with the live runs). After 10 Jan 2027 every run exits at once; delete this file then. A push to the test
+# shared with other jobs). After 10 Jan 2027 every run exits at once; delete this file then. A push to the test
 # branch runs each probe once into the runner's temp folder (nothing pushed). Logs: probe names, counts, times only.
 on:
   schedule:

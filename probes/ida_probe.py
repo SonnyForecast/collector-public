@@ -1,4 +1,4 @@
-"""Probe 15-min intraday-auction (IDA) price sources for DE-LU / NL / BE (spot-ensemble task 17).
+"""Probe 15-min intraday-auction (IDA) price sources for DE-LU / NL / BE.
 
 Public logs: prints only HTTP status, series names, row counts, resolutions and date ranges, never values.
   1. Energy-Charts API: paths / parameters that mention price or intraday (openapi.json).

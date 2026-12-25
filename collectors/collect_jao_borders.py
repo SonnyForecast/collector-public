@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""JAO daily explicit auctions on the Swiss borders, from JAO's own auction API (Best-inputs thread, 8 Dec 2026).
+"""JAO daily explicit auctions on the Swiss borders, from JAO's own auction API (8 Dec 2026).
 
 The ENTSO-E copy (collect_entsoe_borders.py) misses whole direction-days (13 since Oct 2026, e.g. CH-FR 5-6 Dec,
 "No matching data" at ENTSO-E). JAO has them, plus the publication times of each auction:
@@ -20,7 +20,7 @@ Direction names as in data/entsoe/borders (CH>DE_LU, FR>CH, ...). Logs print cou
     python collect_jao_borders.py                    # daily: deliveries D-1 .. D+1
     python collect_jao_borders.py --first-year 2016  # backfill (complete past years skipped unless --force)
 
---set gb (GB borders thread, 20 Dec 2026): the GB interconnectors' daily explicit auctions instead, written to
+--set gb (20 Dec 2026): the GB interconnectors' daily explicit auctions instead, written to
 data/jao/borders_gb/ in the same two-file format. JAO names one corridor per cable and direction (getcorridors,
 20 Dec 2026): IF1 / IF2 / EL1 (GB-FR), NLL = Nemo (GB-BE), BDL = BritNed (GB-NL), VKL = Viking (GB-DK1); NSL (GB-NO2)
 is listed but has no Daily auctions; IE/NI corridors have none either. Columns are "<cable>_A>B_<field>", e.g.

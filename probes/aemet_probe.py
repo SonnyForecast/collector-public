@@ -1,5 +1,5 @@
-"""AEMET HARMONIE-AROME download: GeoTIFF metadata per field code (thread "Test a multi-weather TSFM ensemble for PV",
-19 Dec 2026). Public log: dtype, nodata, colour table yes/no, tag NAMES and unit/scale tags, distinct-value counts only;
+"""AEMET HARMONIE-AROME download: GeoTIFF metadata per field code (19 Dec 2026). Public log: dtype, nodata, colour
+table yes/no, tag NAMES and unit/scale tags, distinct-value counts only;
 no data values."""
 import io
 import re

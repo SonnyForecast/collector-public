@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Release-time probe (23 Dec 2026, thread "Measure when each data source is released"; ends by itself 10 Jan 2027).
+"""Release-time probe (23 Dec 2026; ends by itself 10 Jan 2027).
 
-For sources we already collect but whose logs only show when OUR collector looked, this checks the source every few
+For sources whose logs only show when the collector looked, this checks the source every few
 minutes inside its window and logs when a value for the target first appears, together with the last check before
 that (so each time comes with its real uncertainty):
     data/release_probe/<yyyy-mm>.csv   probe, key, target, first_seen_utc, last_not_seen_utc, checks_before
@@ -19,7 +19,7 @@ Probes (Zurich local times; D = tomorrow):
     wsfc         ENTSO-E A69/A01 wind+solar forecast for D, 5 zones                every 15 min 06:00-19:00
 Every key of every due probe is checked at once (one thread each; ENTSO-E answers take 10-60 s, a serial round would
 blur the times); the time logged is when that key's answer arrived. Load: at most ~27 calls at one moment, ~60 per 5 min (ENTSO-E allows 400 a minute per token). The ENTSO-E token is
-shared with the live runs: on a 429 / rate-limit answer every ENTSO-E probe pauses 15 minutes.
+shared with other jobs: on a 429 / rate-limit answer every ENTSO-E probe pauses 15 minutes.
 
     python release_probe.py --window morning|midday|evening|auto --until HH:MM --state STATE.json
 Windows (one GitHub job each, see release_probe.yml): morning 05:00-10:10, midday 10:10-15:30, evening 15:30-19:20.
@@ -282,7 +282,7 @@ def main():
                     continue
                 ts = t.strftime("%Y-%m-%dT%H:%M:%SZ")
                 if ok and name == "actuals" and k not in st["last_no"]:
-                    seen.add(k)          # hour already there at our first look: tells nothing about the lag
+                    seen.add(k)          # hour already there at the first look: tells nothing about the lag
                     continue
                 if ok:
                     rows.append({"probe": name, "key": key, "target": target, "first_seen_utc": ts,

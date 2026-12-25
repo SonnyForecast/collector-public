@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ENTSO-E total load: day-ahead forecast and actual, hourly, for CH and its neighbours (spot-ensemble inputs).
+"""ENTSO-E total load: day-ahead forecast and actual, hourly, for CH and its neighbours.
 
 ENTSO-E Transparency Platform REST API (free token, repository secret ENTSOE_TOKEN; without it the script skips):
   documentType A65 (system total load), processType A01 = day-ahead forecast, A16 = realised (actual)
@@ -38,7 +38,7 @@ FIRST_YEAR = 2023
 ZONES = {"CH": "10YCH-SWISSGRIDZ", "DE_LU": "10Y1001A1001A82H", "FR": "10YFR-RTE------C",
          "IT_NORTH": "10Y1001A1001A73I"}
 PROCESS = {"forecast_mw": "A01", "actual_mw": "A16"}
-# --ring (2 Dec 2026, DNN-ring chat): north-western ring zones, same file format, from 2021. Day-ahead forecasts are
+# --ring (2 Dec 2026): north-western ring zones, same file format, from 2021. Day-ahead forecasts are
 # stored as last published (no vintage), so models use them for the 10:30 issue only.
 RING_ZONES = {"NL": "10YNL----------L", "BE": "10YBE----------2", "DK_1": "10YDK-1--------W",
               "DK_2": "10YDK-2--------M", "PL": "10YPL-AREA-----S", "CZ": "10YCZ-CEPS-----N"}

@@ -1,6 +1,6 @@
 name: Data vintages (monthly 6-week re-fetch, git-history backfill, append-only check)
 
-# Thread "Keep as-fetched data next to corrected data" (user go, 7 Dec 2026). collectors/vintage.py keeps, next to the
+# Added 7 Dec 2026. collectors/vintage.py keeps, next to the
 # current files, an append-only as-fetched layer (data/vintage/raw, written by the collector workflows before each
 # commit) and a monthly revised snapshot (data/vintage/revised/<yyyy-mm-01>/...). This workflow:
 #   revised   1st of each month 03:17 UTC: the last 42 days re-fetched from the sources into an EMPTY folder (pure

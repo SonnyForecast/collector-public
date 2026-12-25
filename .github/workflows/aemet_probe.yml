@@ -1,6 +1,6 @@
 name: AEMET OpenData probe
 # AEMET OpenData: model-related API paths (needs secret AEMET_API_KEY). Names and status only.
-# Thread "Test a multi-weather TSFM ensemble for PV" (18 Dec 2026). No data written; public log shows names, counts and sizes only.
+# Added 18 Dec 2026. No data written; public log shows names, counts and sizes only.
 on:
   push:
     branches: [claude/pv-official-weather]

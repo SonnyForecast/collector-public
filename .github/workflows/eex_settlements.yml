@@ -2,7 +2,7 @@ name: EEX settlements (runs HPFC-data's collectors, free minutes)
 # Moved here from HPFC-data eex.yml on 28 Nov 2026: private-repo Actions minutes ran out (this job was ~150 min/week).
 # The collector code stays private: it is run from the HPFC-data checkout, nothing is copied into this public repo.
 # Evening run looks back 4 trading days; the morning run only collects if the last trading day is still missing.
-# The push to HPFC-data (data/eex/settlements.csv) triggers the HPFC build there.
+# The push to HPFC-data (data/eex/settlements.csv) triggers the next build there.
 on:
   schedule:
     - cron: "43 21 * * 1-5"

@@ -1,15 +1,13 @@
-"""Data-quality check: were the inputs of each forecast run in the data repo before the run read them?
-(user, 5 Dec 2026: "a check in the availability timing of the data to be sure it is available before a forecast is made")
+"""Data-quality check: were the morning inputs in the data repo in time? (5 Dec 2026)
 
 The data repo's git history says when each file changed. For every recent issue day I (delivery day D = I + 1) and every
 input a run reads from the data repo, the file is read as it was at the last commit before the run's read time and
 tested for what the run needs (e.g. all hours of D−2 for actual load). Needs the history of the last few days
 (the workflow deepens the shallow checkout; with no history the check says so and passes).
 
-- 07:00 run (the live product): read from the data bundle refreshed at 06:24 Zurich. A missing input is a `timing`
+- 0700 set: read at 06:24 Zurich. A missing input is a `timing`
   problem (flagged with options), listing the issue days and when the data did arrive.
-- 09:00 / 10:30 / 10:55 shadows: computed after the gate on purpose, so a late arrival is a note only (it says the
-  shadow could not have been delivered on time with today's collection, e.g. EXAA before the paid feed).
+- later sets (09:00 / 10:30 / 10:55): a late arrival is a note only.
 Inputs the runs fetch themselves at run time (day-ahead prices, Open-Meteo weather) are not read from the data repo and
 are not checked here. Public log: names, days and times only, never values.
 """

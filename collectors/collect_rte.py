@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""RTE (France) peak-day signals, Tempo colours and RTE's own consumption forecasts, for the Swiss spot ensemble's
-scarcity work (spot-ensemble Sheet task 56, 30 Nov 2026).
+"""RTE (France) peak-day signals, Tempo colours and RTE's own consumption forecasts (30 Nov 2026).
 
 Writes to DATA_ROOT/data/rte/:
   pp_days.csv            capacity-mechanism peak days since 2017 (PP1 / PP2, and "PP" from 1 Nov 2026), one row per
@@ -207,7 +206,7 @@ def read_eco2mix(b, src):
 def paris_to_utc(ts_local):
     """Europe/Paris wall-clock strings (file order) -> UTC strings "YYYY-MM-DD HH:MM:SS+00:00". The repeated autumn hour
     (02:00-02:59 twice) is summer time at its first occurrence and winter time at the second; times in the skipped
-    spring hour become NaN. Added 4 Dec 2026 (user: everything in UTC)."""
+    spring hour become NaN. Added 4 Dec 2026."""
     t = pd.to_datetime(ts_local, format="%Y-%m-%d %H:%M")
     first = (t.groupby(t).cumcount() == 0).to_numpy()          # first occurrence of a wall-clock time = DST
     u = t.dt.tz_localize("Europe/Paris", ambiguous=first, nonexistent="NaT").dt.tz_convert("UTC")

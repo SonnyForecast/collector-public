@@ -2,8 +2,8 @@ name: Energy-Charts futures and generation, World Bank gas, EUA auctions, ENTSO-
 
 # Energy-Charts price futures, spot, BFE reservoirs; World Bank gas, EUA auction results, ECB EUR/USD; ENTSO-E actual
 # load and day-ahead load forecasts (secret ENTSOE_TOKEN); Energy-Charts hourly generation and installed capacity.
-# Saturdays 05:27 UTC. Input parts=load (4 Dec 2026): only the ENTSO-E load fetch (CH + neighbours + ring), dispatched by
-# Modal prep_cron at 05:15 Zurich so actual load of D-2 is in HPFC-data before the 07:00 run's 06:13 bundle.
+# Saturdays 05:27 UTC. Input parts=load (4 Dec 2026): only the ENTSO-E load fetch (CH + neighbours + ring), dispatched
+# by an external scheduler at 05:15 Zurich so actual load of D-2 is stored early in the morning.
 # Code: this public repo. Data: written into the private data repo (checked out with the HPFC_DATA_TOKEN secret,
 # write access to that repo only) and pushed there. Logs show counts and dates only.
 on:
@@ -55,7 +55,7 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # as-fetched vintages (thread "Keep as-fetched data next to corrected data", 7 Dec 2026): copy the watched
+          # as-fetched vintages (7 Dec 2026): copy the watched
           # files now, write every new / changed value with its capture time before each commit (collectors/vintage.py)
           VT="python $GITHUB_WORKSPACE/collectors/vintage.py"
           $VT stash --root . --stash $RUNNER_TEMP/vstash || echo "::warning::vintage stash failed"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""High-resolution morning weather runs for the CH 09:00 / 10:00 / 10:55 (Europe/Zurich) runs (7 Dec 2026, thread
-"Add high-resolution morning weather runs"). Prints, for each source, WHEN each recent run was really published, and
+"""High-resolution morning weather runs (7 Dec 2026). Prints, for each source, WHEN each recent run was really
+published, and
 what the Open-Meteo single-runs archive holds for each model. Public log: names, counts and times only, no values.
 
 Sources (all open data):

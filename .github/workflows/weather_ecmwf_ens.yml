@@ -6,13 +6,13 @@ name: Weather forecast history (ECMWF IFS ENS, dynamical.org)
 # spread -> HPFC-data data/weather_fc/history_ens/. Resumable, up to 5 h per run; daily at 04:23 UTC until complete,
 # then it appends the new runs (00 UTC run published ~08:00 UTC; the next day's run picks it up).
 # Ring set (1 Dec 2026): 18 points + DK1/DK2/PL_N/offshore regions -> history_ens_ring/ after the core set.
-# Cap set (2 Dec 2026, task 20): capacity-weighted DE / FR / CH wind and PV areas -> history_ens_cap/ (needs
+# Cap set (2 Dec 2026): capacity-weighted DE / FR / CH wind and PV areas -> history_ens_cap/ (needs
 # data/weather_fc/capacity_grid/ from capacity_grid.yml; skipped until it exists). Backfill: dispatch with sets=cap.
 # Members sets (5 Dec 2026, weather-ensemble price member): every one of the 51 members for the price-model regions,
 # leads 21-72 h -> history_ens_members/ (sets members, members_cap; 90 min each per run until the backfill is done).
 # Gust set (19 Dec 2026): 10 m gust member stats at the core + extra points (all of Europe) -> history_ens_gust/
 # (90 min per daily run until the backfill from Oct 2020 is done; a dispatch with sets=gust alone gets 300 min).
-# Long set (7 Dec 2026, Open-Meteo swap of the HPFC spot forecast): the 37 points, leads 45-198 h ->
+# Long set (7 Dec 2026): the 37 points, leads 45-198 h ->
 # history_ens_long/. Second cron 16:23 UTC (sets core long) so the evening spot forecast (22:13 UTC) has the 00 UTC run
 # of the trade date (dynamical.org lists it by ~14:00 UTC); a partly ingested run is rewritten by the next run.
 on:

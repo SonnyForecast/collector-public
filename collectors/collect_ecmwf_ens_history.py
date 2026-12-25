@@ -3,7 +3,7 @@
 15 Oct 2020, 51 members, 0.25°, 3-hourly to 144 h). Attribution (CC BY 4.0 + ECMWF Terms of Use): "ECMWF IFS ENS
 forecast data processed by dynamical.org from ECMWF Open Data".
 
-Point-in-time weather for training before the Open-Meteo lead-time archive (2024) and the forecast spread. Per 00 UTC
+Point-in-time weather for the years before the Open-Meteo lead-time archive (2024) and the forecast spread. Per 00 UTC
 run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_ens/:
 
   points/<point>/<yyyy-mm>.csv.gz    the 37 points of points.csv (nearest cell): control, member mean and sd of
@@ -18,19 +18,19 @@ run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_
   python collect_ecmwf_ens_history.py inspect
   python collect_ecmwf_ens_history.py history [--start 2020-10-15] [--end yyyy-mm-dd] [--set core|ring]
   --set ring: ring/points_ring.csv + DK1/DK2/PL_N/offshore regions -> data/weather_fc/history_ens_ring/
-  --set cap (2 Dec 2026, Sheet task 20): capacity-weighted areas, no points -> data/weather_fc/history_ens_cap/
+  --set cap (2 Dec 2026): capacity-weighted areas, no points -> data/weather_fc/history_ens_cap/
              regions DE_WINDCAP, DE_PVCAP, FR_WINDCAP, FR_PVCAP, CH_PVCAP: cells weighted by the installed capacity
              in operation on 1 Jan of the init's year (data/weather_fc/capacity_grid/, collect_capacity_grid.py), so
              the weights are point-in-time; same columns as regions/ (wind_cf for the wind areas, ghi for PV)
-  --set members / members_cap (5 Dec 2026, weather-ensemble price member): every one of the 51 members, not only the
-             statistics, for the regions a price model reads, leads 21-72 h only (the D+1 delivery day from the 00 UTC
+  --set members / members_cap (5 Dec 2026): every one of the 51 members, not only the
+             statistics, for selected regions, leads 21-72 h only (the D+1 delivery day from the 00 UTC
              runs of D-2 and D-1) -> data/weather_fc/history_ens_members/regions/<region>/<yyyy-mm>.csv.gz, columns
              init_utc, lead_h, valid_utc, member (0 = control), wind_cf (4 decimals), ghi_wm2 (1), temp_c (2).
              members: DE, FR, AT, CH, IT_N, CH_ALPS, DE_OFF_NORTH; members_cap: DE_WINDCAP, DE_PVCAP, FR_WINDCAP,
              FR_PVCAP, CH_PVCAP (same capacity weights as --set cap).
   --set grid (22 Dec 2026): every 0.25 deg land cell of points/grid_cells_025.csv inside the box, leads 21-72 h,
              member mean and sd of wind100_ms, ghi_wm2, temp_c -> data/weather_fc/history_ens_grid/<yyyy-mm>/<CC>.parquet
-  --set long (7 Dec 2026, Open-Meteo swap of the HPFC spot forecast D+2..D+7): the 37 points only, leads 45-198 h
+  --set long (7 Dec 2026): the 37 points only, leads 45-198 h
              (3-hourly to 144 h, then 6-hourly; ghi after 144 h is the mean flux over the 6 h ending at valid_utc),
              same columns as points/ -> data/weather_fc/history_ens_long/points/<point>/<yyyy-mm>.csv.gz.
   --set gust (19 Dec 2026, gust test): 10 m wind gust (dataset variable wind_gust_10m) at the 37 points of points.csv
@@ -65,7 +65,7 @@ SUBREGIONS = {"IT_N": ("IT", (43.8, 48.0), (6.0, 14.0)), "CH_ALPS": ("CH", (45.7
 SEA = {"DE_OFF_NORTH": ((53.6, 55.6), (5.5, 8.6)), "DE_OFF_BALTIC": ((54.2, 55.0), (12.0, 14.6))}
 
 # --set ring (1 Dec 2026): north-western ring zones NL, BE, DK1, DK2, PL, CZ. Own points file (in this repo, the
-# list is configuration, not data) and own output folder, so the 37 core points, the 14 regions and the live runs are
+# list is configuration, not data) and own output folder, so the 37 core points, the 14 regions and the daily runs are
 # untouched. The country regions NL/BE/DK/PL/CZ already exist in the core set; the ring adds the bidding-zone split
 # of Denmark (DK1 = Jutland + Funen, west of the Great Belt ~10.95° E; DK2 = Zealand, Lolland-Falster, Bornholm),
 # northern Poland (most PL wind) and the offshore areas (sea cells only).

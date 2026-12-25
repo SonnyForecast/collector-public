@@ -1,6 +1,5 @@
 name: CH balancing (ENTSO-E A81/A84/A85/A86 + Swissgrid control-area balance)
-# Added 9 Dec 2026 (thread "Build CH balancing and fundamentals forecasts"; user chose "data + fundamentals now, models
-# 11 Jan"): CH imbalance prices / volumes (NRV), activated aFRR / mFRR energy prices, contracted FCR / aFRR /
+# Added 9 Dec 2026: CH imbalance prices / volumes (NRV), activated aFRR / mFRR energy prices, contracted FCR / aFRR /
 # mFRR capacity and prices from ENTSO-E (collectors/collect_entsoe_balancing.py), and Swissgrid's 15-min control-area
 # balance + control-energy files (collectors/collect_swissgrid_balance.py). Daily 07:11 UTC (last 21 days re-fetched:
 # TSOs revise up to ~2 weeks). Manual dispatch: first_year = ENTSO-E backfill, history = 1 also reads Swissgrid's yearly
@@ -75,7 +74,7 @@ jobs:
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # as-fetched vintages (collectors/vintage.py): every new / changed value gets its capture time, an upper bound of
-          # its publication time (aFRR capacity / energy prices, tender results: no look-ahead in backtests)
+          # its publication time (aFRR capacity / energy prices, tender results)
           VT="python $GITHUB_WORKSPACE/collectors/vintage.py"
           $VT stash --root . --stash $RUNNER_TEMP/vstash || echo "::warning::vintage stash failed"
           FY="${{ github.event.inputs.first_year }}"; LY="${{ github.event.inputs.last_year }}"; ZONES="${{ github.event.inputs.zones }}"; ZONES="${ZONES:-CH}"

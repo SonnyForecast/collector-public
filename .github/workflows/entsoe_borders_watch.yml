@@ -1,14 +1,14 @@
 name: Swiss-border auction results, early checks (ENTSO-E A25, 09:30-10:00 Zurich)
-# Early checks of the JAO daily explicit auctions on the Swiss borders (22 Dec 2026, "Fix failing collector runs"
-# thread). Bids close D-1 09:30 (CH-DE, AT-CH), 09:45 (CH-FR), 10:00 (CH-IT) Zurich; first_seen.csv (written by
+# Early checks of the JAO daily explicit auctions on the Swiss borders (22 Dec 2026). Bids close D-1 09:30 (CH-DE,
+# AT-CH), 09:45 (CH-FR), 10:00 (CH-IT) Zurich; first_seen.csv (written by
 # entsoe_borders.yml) only had the start time of its own runs, which GitHub's cron started up to hours late.
 # This job checks the ENTSO-E copy of the results (alloc, delivery day D+1) every 5 minutes from 09:30 to 10:00
 # Zurich (CET and CEST alike) and writes each direction's first sighting to data/entsoe/borders/first_seen.csv
 # with the time the answer arrived, plus the values to alloc_ch_<year>.csv.gz. It stops early once all 8 directions
 # are in.
 # Start: one cron early in the morning (05:00 UTC = 06:00 CET / 07:00 CEST), so a cron start that is hours late still
-# lands before the window. If GitHub drops or delays the fire, dispatch_due.yml starts it: Modal calls dispatch_due at
-# 06:03 and 08:35 Zurich every day (no Modal change). The job sleeps until 09:20 Zurich before checking out the data.
+# lands before the window. If GitHub drops or delays the fire, dispatch_due.yml starts it (external scheduler, 06:03
+# and 08:35 Zurich every day). The job sleeps until 09:20 Zurich before checking out the data.
 # Its own concurrency group, so it never replaces a pending entsoe_borders.yml run (and a second start waits and then
 # exits at once). A start after 10:00 Zurich exits at once. A push to this workflow's test branch fetches into the
 # runner's temp folder only (nothing pushed). Logs: counts, dates and times only.

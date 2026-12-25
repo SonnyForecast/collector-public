@@ -1,5 +1,5 @@
 name: IDA probe (manual)
-# Task 17: which sources serve 15-min intraday-auction prices for DE-LU / NL / BE. Counts and names only.
+# Which sources serve 15-min intraday-auction prices for DE-LU / NL / BE. Counts and names only.
 on:
   workflow_dispatch:
     inputs:

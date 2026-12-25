@@ -1,6 +1,6 @@
-"""Weather behind a live forecast day: ECMWF (Open-Meteo previous-runs API) at the 37 price points, daily means per
-area for a few delivery days and leads. Lead 2 (previous_day2) is what the 07:00 run on D−1 uses; lead 1 is the run of
-D−1 00Z (out by ~07:40, after our issue, before the 11:00 gate); lead 0 the newest. Diagnostic only.
+"""Weather of a delivery day: ECMWF (Open-Meteo previous-runs API) at the 37 points, daily means per
+area for a few delivery days and leads. Lead 2 (previous_day2) is the run of D−2; lead 1 is the run of
+D−1 00Z (out by ~07:40); lead 0 the newest. Diagnostic only.
     python probes/weather_check_days.py 2026-11-24 2026-11-26"""
 import sys
 import pandas as pd

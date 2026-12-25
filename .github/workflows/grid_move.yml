@@ -1,6 +1,6 @@
 name: Move the weather grids to their own dataset (one-off)
 
-# User, 22 Dec 2026: the GFS / ENS grid folders (7.1 of 10 GB of the main data dataset) move to the private dataset
+# 22 Dec 2026: the GFS / ENS grid folders (7.1 of 10 GB of the main data dataset) move to the private dataset
 # SonnyCrockettWeather/hpfc-weather-grid, same paths. Run mode=copy with model=gfs, then model=ens, then mode=verify.
 # The old copy is NOT deleted here (readers switch first). Needs HF_TOKEN with write access to the new dataset.
 # Public repo: free minutes. Logs: counts, sizes and times only.

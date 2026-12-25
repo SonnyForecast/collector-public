@@ -2,7 +2,7 @@ name: Start missed scheduled collectors
 
 # GitHub cron is unreliable here (27 Nov - 4 Dec 2026: scheduled runs a median ~9 h late, many fires dropped).
 # checks/dispatch_due.py dispatches every collector whose latest cron fire has no run yet (workflow_dispatch starts at
-# once). Driven by Modal's crons in spot-ensemble CH/modal/app.py (reliable, several times a day, Europe/Zurich);
+# once). Driven by an external scheduler (several times a day, Europe/Zurich);
 # the cron below is only a backup tick. Public repo: free minutes, ~1 min per tick.
 on:
   schedule:

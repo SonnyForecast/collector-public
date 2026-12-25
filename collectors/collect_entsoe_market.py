@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ENTSO-E market inputs for the Swiss spot forecast (spot-ensemble): outages, cross-border flows, day-ahead NTC.
+"""ENTSO-E market data: outages, cross-border flows, day-ahead NTC.
 
   outages   Unavailability of generation units (A80) and production units (A77) in CH, FR, DE_LU, IT_NORTH.
             One row per (document mRID, revision, unit, available-capacity block):
@@ -10,7 +10,7 @@
             the last run, so from now on all revisions are kept (point-in-time archive). For the history a backtest
             must drop outages whose (latest) revision was created after the issue time.
             -> data/entsoe/outages_<zone>.csv.gz
-  outages --since-update N   (added 1 Dec 2026, supply-margin input, task 77) Only the outage documents updated in the
+  outages --since-update N   (added 1 Dec 2026) Only the outage documents updated in the
             last N days (API filters PeriodStartUpdate / PeriodEndUpdate), event window one year back to two years
             ahead. Cheap enough for zones with many documents (DE_LU, IT_NORTH) and AT; run daily it builds the same
             point-in-time archive as CH / FR (every revision with its created_utc) from now on. Zones outside

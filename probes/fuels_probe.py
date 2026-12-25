@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe free daily fuel price history (5 Dec 2026, multizone step 2: gas per hub, coal; user 5 Dec 10:04 UTC).
+"""Probe free daily fuel price history (5 Dec 2026: gas per hub, coal).
 Prints only counts, date ranges and field names (public logs: no values, no response bodies).
   THE   Trading Hub Europe XML interface, final imbalance prices / reference prices (datenservice.tradinghub.eu)
   TTF   Yahoo Finance chart API, ICE Dutch TTF front month (TTF=F)

@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""High-resolution morning weather runs for the CH 09:00 / 10:00 / 10:55 (Europe/Zurich) runs, added 7 Dec 2026
-(thread "Add high-resolution morning weather runs"; probe: probes/hires_weather_probe.py).
+"""High-resolution morning weather runs, added 7 Dec 2026 (probe: probes/hires_weather_probe.py).
 
   arrival     when each run of DWD ICON-D2, MeteoSwiss ICON-CH2, Meteo-France AROME and ECMWF AIFS was really
               published (complete up to the step that ends D+1 local), for the runs of the last ~24 h
               -> data/weather_fc/availability_hires/<yyyy-mm>.csv (one row per check x source x run).
               Sources keep runs ~24 h (DWD, MeteoSwiss) or longer; a daily check after 11:00 UTC sees every morning run.
   om_history  point history of exact single runs from the Open-Meteo single-runs archive (from 2 Apr 2026), at the
-              37 weather points, for the runs the CH runs could use (see RUNS) ->
+              37 weather points, for the morning runs (see RUNS) ->
               data/weather_fc/history_om_runs/<model>/<point>/<yyyy>.csv.gz
               (init_utc, lead_h, valid_utc, temp_c, wind10_ms, wind100_ms, ghi_wm2, cloud_pct).
-              RESEARCH ONLY: Open-Meteo free tier is non-commercial; a live run must read the same model from the
+              RESEARCH ONLY: Open-Meteo free tier is non-commercial; operational use must read the same model from the
               official open-data source (DWD / MeteoSwiss / Meteo-France / ECMWF, all reusable commercially with
               attribution). Resumable; stops at --max-calls (free tier 10,000 calls a day; one point = one call).
               ghi_wm2 = Open-Meteo shortwave_radiation = mean of the hour ENDING at valid_utc. Wind in m/s.
@@ -56,8 +55,7 @@ RUNS = {
     "arome": ("meteofrance_arome_france", (3,)),         # 0.025 deg: all variables (HD 0.01 has no radiation);
                                                          # 03Z ~05:33 UTC, 06Z ~10:53-11:23 UTC (too late)
     "aifs": ("ecmwf_aifs025_single", (0,)),              # 00Z ~06:00 UTC; 06Z ~12:00 UTC (too late)
-    # Added 18 Dec 2026 (thread "Test a multi-weather TSFM ensemble for PV"; user: collect every model needed for
-    # DE, AT, CH, IT, FR). Run hours are first guesses for a 09:00 Zurich issue; arrival is not measured yet.
+    # Added 18 Dec 2026 for DE, AT, CH, IT, FR. Run hours are first guesses; arrival is not measured yet.
     "harmonie": ("knmi_harmonie_arome_europe", (3,)),     # KNMI 5.5 km; 03Z lands ~2h36 after init, CC BY 4.0; KNMI itself keeps only 72 h
     "icon_2i": ("italia_meteo_arpae_icon_2i", (0,)),     # ItaliaMeteo-ARPAE ~2 km, Italy + Mediterranean, 00/12Z
     "arpege": ("meteofrance_arpege_europe", (0,)),       # Meteo-France 0.1 deg Europe, Licence Ouverte 2.0

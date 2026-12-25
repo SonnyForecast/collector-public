@@ -1,6 +1,6 @@
 name: JAO Core flow-based (day-ahead)
 # JAO publication tool, Core day-ahead: flow-based domain summaries, presolved CNECs (initial / final), shadow prices,
-# net positions (collectors/collect_jao_core.py; Multizone chat, 2 Dec 2026). Data -> private HPFC-data
+# net positions (collectors/collect_jao_core.py, 2 Dec 2026). Data -> private HPFC-data
 # data/jao/core/. Daily 13:20 UTC (after the SDAC results; the API's lastModifiedOn gives the publication times).
 # Manual dispatch = backfill (stored days skipped; rerun until "written 0"). A push to the branch jao-core runs a
 # test into the runner's temp folder only (nothing pushed). Logs: counts and dates only.

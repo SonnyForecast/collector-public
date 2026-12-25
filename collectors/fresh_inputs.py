@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""On-time inputs for the live CH spot runs: fetch each input straight from its source as soon as it is published,
-check it, and only then store it (thread "Fetch forecast inputs as soon as published", 5 Dec 2026).
+"""On-time inputs: fetch each input straight from its source as soon as it is published,
+check it, and only then store it (5 Dec 2026).
 
-Why: the 07:00 run never had the actual load of D−2, and EEX settlements / ECMWF ENS were late on some days
-(data-quality timing check, 23 Nov – 4 Dec 2026), because the GitHub collectors start late and refresh whole years.
-This script fetches only the few days a run needs, so one round takes seconds, and is run in a loop from the
-publication time on (Modal prep_cron / collect1030_cron) and once more inside the run itself.
+Why: the actual load of D−2, EEX settlements / ECMWF ENS were late on some days, because the GitHub collectors start
+late and refresh whole years.
+This script fetches only the few days needed, so one round takes seconds, and is run in a loop from the publication
+time on.
 
 Inputs per issue (D = delivery day):
   0700  load_actual     ENTSO-E A65 realised load, all hours of D−2 (local day), CH DE_LU FR IT_NORTH
@@ -14,7 +14,7 @@ Inputs per issue (D = delivery day):
                         needs heavy libraries, the caller dispatches it when this is missing)
   1030  load_forecast   ENTSO-E A65 day-ahead load forecast, all hours of D, CH DE_LU IT_NORTH (+ FR)
 
-Quality gate (user, 5 Dec 2026: "when the data is fetched we should check its quality first"):
+Quality gate (5 Dec 2026):
   * schema — the source document is compared with the stored expected schema (fresh/schema.json): root type, field
     names, units, time resolution, curve type, business type, zone codes, number of series; for files: column
     names, and for EEX the areas / products present on the newest trade date. Any difference blocks the input and is
@@ -55,7 +55,7 @@ ROOT = Path(os.environ.get("DATA_ROOT", HERE)).resolve()
 os.environ["DATA_ROOT"] = str(ROOT)                 # the data-quality modules read it at import
 sys.path.insert(0, str(HERE)); sys.path.insert(0, str(HERE.parent / "checks"))
 import entsoe_api  # noqa: E402
-try:                                              # as-fetched vintages; never a reason for a live run to fail
+try:                                              # as-fetched vintages; never a reason to fail
     import vintage  # noqa: E402
 except Exception:                                 # pragma: no cover
     vintage = None

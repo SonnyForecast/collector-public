@@ -1,6 +1,6 @@
 """EEX day futures (public, delayed, ~45 days kept): which areas list them and what they settled at each trade date.
-Question (25 Nov 2026): is the settlement of the day-D contract on the evening of D−2 (known at our 07:00 issue on
-D−1) a useful signal for the level of D? Writes eex_day_futures.csv (uploaded as a workflow artifact).
+Question (25 Nov 2026): is the settlement of the day-D contract on the evening of D−2 available on D−1? Writes
+eex_day_futures.csv (uploaded as a workflow artifact).
     python probes/eex_day_futures.py [areas, default CH,DE,FR,AT,IT]"""
 import base64, csv, json, sys, time
 from datetime import date, timedelta

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """ECMWF IFS HRES (0.25 deg) forecasts by lead time at the 37 weather points, straight from ECMWF open data
 (CC BY 4.0, "Copernicus/ECMWF open data", commercial use allowed). Licence-clean replacement of the Open-Meteo
-previous-runs history (data/weather_fc/history, free tier non-commercial). Added 6 Dec 2026, thread "Replace
-Open-Meteo with licence-clean weather" (user: "switch from open meteo unless there is a drawback").
+previous-runs history (data/weather_fc/history, free tier non-commercial). Added 6 Dec 2026.
 
 Same meaning as Open-Meteo's `previous_day2` (checked on real data, 6 Dec 2026): the value at valid hour t comes
 from the IFS run initialised at floor6(t - 48 h) (00/06/12/18 UTC; 06/18 UTC = the "scda" stream, steps to 90 h),
@@ -15,7 +14,7 @@ adds one to temperature, so 2 m temperature differs by a roughly constant offset
 
   data/weather_fc/history_ifs/<point>.csv.gz   time_utc, wind100_kmh_d2, ghi_wm2_d2, temp_c_d2, init_utc,
                                                 gust10_ms_d2 (from 19 Dec 2026; max gust of the 3 h holding the hour)
-     (column names as data/weather_fc/history, so spot-ensemble harness/hpfc_spot_io.py reads both; lead 2 only)
+     (column names as data/weather_fc/history, so one reader works for both; lead 2 only)
 
 Sources: data.ecmwf.int (the last ~4 days; first for `live`), the Google Cloud mirror gs://ecmwf-open-data and the AWS
 mirror s3://ecmwf-forecasts (from Jan 2023; 0.25 deg from 1 Feb 2024; first for `history`; AWS throttles hard). Byte ranges of the 4 fields only (~1.3 MB each).

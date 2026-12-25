@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""15-min intraday-auction prices (spot-ensemble task 17: 15-min shape history before CH / SDAC cleared in 15 min).
+"""15-min intraday-auction prices (15-min shape history before CH / SDAC cleared in 15 min).
 
-Sources (research use; licences in the project doc claude/data-licences.md):
+Sources (research use):
   ec : Energy-Charts website chart data, DE 15-min price chart (data from EPEX SPOT via Energy-Charts):
        `call15` = EPEX intraday opening auction, 15-min, 15:00 D-1 (DE-AT-LU / DE-LU, Dec 2014 - Jun 2024),
        `ida1` / `ida2` / `ida3` = pan-European SIDC intraday auctions (from 13 Jun 2024; IDA3 covers 12-24 h only).

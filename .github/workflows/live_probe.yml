@@ -1,7 +1,7 @@
 name: Live data probe
-# Daily source probe before the CH live runs (05:31 UTC = 06:31 CET): every source the runs read answers with the
+# Daily source probe (05:31 UTC = 06:31 CET): every main source answers with the
 # expected fields, units and a recent value (probes/source_probe.py). Red run = a source is down or changed: switch
-# to its backup (claude/input-fallback-findings.md). Public log: names, counts, times and states only.
+# to its backup. Public log: names, counts, times and states only.
 on:
   schedule:
     - cron: "31 5 * * *"

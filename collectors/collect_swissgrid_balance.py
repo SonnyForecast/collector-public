@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Swissgrid control-area balance and control energy, 15 min (thread "Build CH balancing and fundamentals
-forecasts", 9 Dec 2026: CH NRV and aFRR / mFRR energy prices need a longer history than ENTSO-E's A86 from Apr 2026).
+"""Swissgrid control-area balance and control energy, 15 min (9 Dec 2026: longer history than ENTSO-E's A86 from Apr 2026).
 
 Sources (links are scraped from the pages because the /dam/jcr:<id>/ part changes per file):
   https://www.swissgrid.ch/en/home/operation/grid-data/control-energy-system-balance.html
@@ -17,7 +16,7 @@ start, original column names (units in the names). Newer fetch wins per cell.
     python collect_swissgrid_balance.py                   # current-year CSVs (+ current-year xlsx)
     python collect_swissgrid_balance.py --history         # also every linked xlsx year
     python collect_swissgrid_balance.py --dry-run         # fetch + parse, print shapes / headers, write nothing
-Licence: Swissgrid states no open licence -> research use only (claude/data-licences.md). Logs: counts, dates, headers."""
+Licence: Swissgrid states no open licence -> research use only. Logs: counts, dates, headers."""
 import argparse
 import gzip
 import io

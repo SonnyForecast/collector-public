@@ -1,12 +1,12 @@
 name: Data quality (check, safe fixes, report)
 
-# Added 2 Dec 2026 (data-quality-auto chat). Daily after the freshness check (series_age.yml, 09:47 UTC).
-# checks/dq_check.py: age / hole checks of check_series_age.py + value checks; safe fixes only (rule decided by the
-# user, 2 Dec 2026, see checks/dq_rules.py): a stale series or a short hole is re-fetched from the original source by
+# Added 2 Dec 2026. Daily after the freshness check (series_age.yml, 09:47 UTC).
+# checks/dq_check.py: age / hole checks of check_series_age.py + value checks; safe fixes only (see
+# checks/dq_rules.py): a stale series or a short hole is re-fetched from the original source by
 # re-running its collector workflow, at most twice; stored history is never edited. Everything else is flagged.
 # Report, per-series status (ok / blocked), state and fix log (before / after) are written to the private data repo
-# under quality/. A daily Claude review reads quality/dq_report.json and asks the user how to resolve flagged
-# problems. The run is red when something is flagged. Public log: series names, kinds, timestamps, counts only.
+# under quality/. Flagged problems are reviewed by hand. The run is red when something is flagged. Public log: series
+# names, kinds, timestamps, counts only.
 on:
   schedule:
     - cron: "17 10 * * *"

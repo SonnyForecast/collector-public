@@ -8,7 +8,7 @@
      stay reproducible)
 The World Bank file URL carries a hash that changes monthly, so it is read from the commodity-markets page.
 
-  Daily front-month futures (added 5 Dec 2026, multizone step 2 fuel inputs), Yahoo Finance chart API, from 2017:
+  Daily front-month futures (added 5 Dec 2026), Yahoo Finance chart API, from 2017:
      ICE Dutch TTF natural gas (TTF=F, EUR/MWh) and ICE Rotterdam coal API2 (MTF=F, USD/t)
      -> data/fuels/futures_daily.csv (trade_date, symbol, open, high, low, close, volume). Rows already stored are kept
      as they are (only new trade dates are added), so backtests stay reproducible. Personal, non-commercial use

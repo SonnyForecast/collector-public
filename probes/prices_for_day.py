@@ -1,5 +1,5 @@
-"""Print the CH day-ahead prices of one delivery day from ENTSO-E (A44), for scoring a live forecast as soon as the
-prices are out. Usage: python probes/prices_for_day.py 2026-11-26 [ZONE]   (default CH; quarter-hours averaged to hours)"""
+"""Print the CH day-ahead prices of one delivery day from ENTSO-E (A44). Usage: python probes/prices_for_day.py
+2026-11-26 [ZONE]   (default CH; quarter-hours averaged to hours)"""
 import os, re, sys
 from datetime import date, timedelta
 sys.path.insert(0, "collectors")

@@ -1,5 +1,5 @@
 name: JAO Core flow-based probe
-# Sizes, fields and D+1 availability of the JAO Core day-ahead publication tool (Multizone chat). Counts only in logs.
+# Sizes, fields and D+1 availability of the JAO Core day-ahead publication tool. Counts only in logs.
 on:
   workflow_dispatch: {}
 permissions:

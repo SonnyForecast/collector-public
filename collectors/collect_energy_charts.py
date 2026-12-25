@@ -92,8 +92,7 @@ def get(url, tries=12):
 def futures():
     EC.mkdir(parents=True, exist_ok=True)
     for c in ["ch", "de", "fr", "at"]:
-        # DE also carries EEX THE gas futures (daily settlements per contract since 2021): daily gas input for the
-        # spot ensemble (spot-ensemble/CH) and the HPFC fuel history.
+        # DE also carries EEX THE gas futures (daily settlements per contract since 2021).
         kinds = ["power_year", "power_quarter", "power_month", "power_week"]
         if c == "de":
             kinds += ["gas_month", "gas_year"]

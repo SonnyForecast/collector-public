@@ -1,5 +1,5 @@
 """Live check (23 Nov 2026): does the Open-Meteo previous-runs API return lead-2 (previous_day2) values for the
-NEXT day already today, at the 37 points? That is what the 07:00 live run needs (same definition as the backtest)."""
+NEXT day already today, at the 37 points?"""
 import datetime as dt
 import pandas as pd, requests
 PREV = "https://previous-runs-api.open-meteo.com/v1/forecast"

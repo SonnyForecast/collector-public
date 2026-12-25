@@ -24,7 +24,7 @@ The raw export (several GB) stays on the runner; only the aggregate is written:
     python collect_mastr_solar.py            # monthly 2015-01 .. current month (env MASTR_FIRST)
 
 Before 2019 (the MaStR started 31 Jan 2019) mw_known is near zero: units were registered later. Use mw (by
-commissioning date) for training years before 2019; units decommissioned before registration are missing there.
+commissioning date) for years before 2019; units decommissioned before registration are missing there.
 """
 import json
 import os

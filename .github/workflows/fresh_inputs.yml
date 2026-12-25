@@ -1,9 +1,9 @@
 name: On-time live inputs (fetch + quality gate, test and timing probe)
 
-# collectors/fresh_inputs.py on a copy of HPFC-data: fetches the inputs of one live run (issue 0700 / 1030) straight
+# collectors/fresh_inputs.py on a copy of HPFC-data: fetches one set of inputs (0700 / 1030) straight
 # from the sources, checks schema, units, time zone, completeness and values, and polls until they are all there or
 # until `until` (Zurich time). Read-only: nothing is pushed. Used to test the gate on real data and to measure when
-# each source publishes; the live runs call the same script on Modal (spot-ensemble CH/modal/app.py).
+# each source publishes.
 # Logs show names, counts, times and states only (public repository).
 on:
   workflow_dispatch:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""SMARD (Bundesnetzagentur, CC BY 4.0) as a backup source for DE inputs (input fallback procedure,
-claude/input-fallback-findings.md §3; 6 Dec 2026). For each series: does the API serve it, at which resolution, how far
+"""SMARD (Bundesnetzagentur, CC BY 4.0) as a backup source for DE inputs (6 Dec 2026). For each series: does the API
+serve it, at which resolution, how far
 its newest value reaches (publication time), and how closely it matches the stored ENTSO-E copy in HPFC-data over the
 last 14 days (hourly means, same UTC hours). Manual run (live_probe.yml, probe=smard).
 

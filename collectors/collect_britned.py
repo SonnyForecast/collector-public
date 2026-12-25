@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BritNed (GB-NL) daily explicit capacity auctions from BritNed's own platform Empire (BritNed thread, 20 Dec 2026).
+"""BritNed (GB-NL) daily explicit capacity auctions from BritNed's own platform Empire (20 Dec 2026).
 
 BritNed left JAO on 18 Sep 2023 (collect_jao_borders.py --set gb has BDL up to then). From the delivery day
 21 Sep 2023 its day-ahead explicit auctions run on Empire, whose public API needs no login:

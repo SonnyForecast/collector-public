@@ -4,7 +4,7 @@ fetch()        GET with retries (429, 5xx, 599 gateway timeouts); returns bytes,
                Zip answers (outage documents) are returned as a list of XML byte strings.
 parse_series() TimeSeries/Period/Point documents (load, flows, capacities) -> hourly pd.Series (UTC, interval start).
 check_units()  the units a document declares (quantity_Measure_Unit / price_Measure_Unit / currency_Unit) against the
-               expected ones; raises on a mismatch so no value in a wrong unit is stored (user rule, 4 Dec 2026:
+               expected ones; raises on a mismatch so no value in a wrong unit is stored (4 Dec 2026:
                check units such as kW vs kWh / MW vs MWh when fetching).
 """
 import io

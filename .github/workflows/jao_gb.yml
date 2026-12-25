@@ -1,10 +1,10 @@
 name: GB interconnector explicit auctions (JAO API)
 # Daily explicit capacity auctions on the GB cables (IF1, IF2, ElecLink to FR; Nemo BE; BritNed NL; Viking DK1) from
-# JAO's auction API with publication times: collect_jao_borders.py --set gb, secret JAO_TOKEN (GB borders thread,
-# 20 Dec 2026). Data -> data backend data/jao/borders_gb/. GB-cable bids close 09:10-10:00 Zurich (Nemo 09:30,
+# JAO's auction API with publication times: collect_jao_borders.py --set gb, secret JAO_TOKEN (20 Dec 2026). Data ->
+# data backend data/jao/borders_gb/. GB-cable bids close 09:10-10:00 Zurich (Nemo 09:30,
 # Viking/ElecLink 09:50, IFA/IFA2 10:00), results ~5 min later: runs 10:15 Zurich in winter and summer (08:15 / 09:15
 # UTC) plus a 10:40 UTC catch-up. Manual dispatch with first_year = backfill (2021 = post-Brexit start; full backfill
-# ~8 min, ~2.9 MB). A push to the thread branch tests into the runner's temp folder only (nothing pushed).
+# ~8 min, ~2.9 MB). A push to the test branch tests into the runner's temp folder only (nothing pushed).
 # Logs: counts and dates only.
 on:
   schedule:

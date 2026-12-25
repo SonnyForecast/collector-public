@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""EXAA 10:15 auction results of FR, BE and NL from the public results page of exaa.at (EXAA products thread, 21 Dec 2026).
+"""EXAA 10:15 auction results of FR, BE and NL from the public results page of exaa.at (21 Dec 2026).
 
 ENTSO-E carries the EXAA auction for DE-LU and AT only (collect_entsoe_exaa.py); the site is the only free source for
 the other zones and shows the latest 4 delivery days only, so a missed day cannot be fetched later.

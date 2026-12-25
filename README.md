@@ -1,7 +1,7 @@
 # collector-public
 
 Small downloaders for **public energy-market and weather data**, run on a schedule by GitHub Actions.
-This repository holds **code only**: no data is stored here, and the forecasting models live elsewhere.
+This repository holds **code only**: no data is stored here.
 
 | Workflow | Source | Schedule (UTC) |
 |---|---|---|
@@ -13,7 +13,7 @@ This repository holds **code only**: no data is stored here, and the forecasting
 | `rte.yml` | RTE (France): capacity-mechanism peak days (via Jour Tempo's compilation), Tempo colours (RTE services portal), eCO2mix consumption + RTE D−1 forecast; first-seen log of the day-ahead signals; RTE data-portal API with secret `RTE_CLIENT_B64` | hourly 05–20 (snapshot), Saturday 04:41 (history) |
 | `backfill_history.yml` | One-off history to 2015 (parts): ENTSO-E load, flows, NTC, outages, EXAA, SDAC, Energy-Charts generation, EUA auctions; `prices` day-ahead CH/DE-LU/FR/IT-North/AT 2015–2018 into the Energy-Charts year files (joint DE-AT-LU price before Oct 2018); `load_de` German load before the zone split (DE + LU); `outages_de_it` DE_LU / IT_NORTH outages one year at a time (sequential; prefer `outages_history.yml`, one parallel job per zone and year) | manual |
 | `gefs_reforecast.yml`, `gefs_operational.yml` | NOAA GEFS (AWS open data): v12 reforecast 2015–2019; operational 2020–2021 (v11 to 22 Sep 2020 at 1°, 6-hourly; v12 after at 0.5°), control run, leads 45–96 h | manual |
-| `telescope.yml` | Telescope Energy public CH day-ahead forecast (`collect_telescope.py`, public API without key): 15-min P10/P50/P90 at the 10:55 gate (served after delivery, 14-day history) and QH MAE per decision time 09:00 / 10:00 / 10:55, into HPFC-data `data/competitor/`; benchmark for the CH live runs (added 5 Dec 2026) | daily 05:17 Zurich |
+| `telescope.yml` | Telescope Energy public CH day-ahead forecast (`collect_telescope.py`, public API without key): 15-min P10/P50/P90 at the 10:55 gate (served after delivery, 14-day history) and QH MAE per decision time 09:00 / 10:00 / 10:55, into HPFC-data `data/competitor/` | daily 05:17 Zurich |
 | `rivers_europe.yml` | River discharge (GloFAS via Open-Meteo Flood API) and Rhine water levels (Pegelonline, WSV); ENTSO-E generation per type, load, day-ahead prices, installed capacity for 16 European zones | rivers daily 06:53, Europe Saturdays (red run if a series has no row for 72 h) |
 | `swissgrid_tenders.yml` | Swissgrid ancillary-service auction results (FCR / aFRR / mFRR capacity, per auction and 4-h block: prices, offered and awarded MW), 2015 → | 05:41, 12:41 |
 | `balancing.yml` | ENTSO-E CH balancing (aFRR / mFRR activation prices, contracted capacity and prices, imbalance) and Swissgrid control-energy / control-area-balance files | daily 07:11 |
@@ -28,7 +28,7 @@ This repository holds **code only**: no data is stored here, and the forecasting
 
 Collected files are written to a private data repository (`DATA_ROOT`), not to this one, and the logs show only
 counts and dates. Workflows that call `collectors/vintage.py` also keep every new or changed value with its capture time
-(`data/vintage/raw/<tag>/`): an upper bound of when the source published it, for backtests without look-ahead. Each source keeps its own terms: Open-Meteo free tier and Energy-Charts data for non-commercial use,
+(`data/vintage/raw/<tag>/`): an upper bound of when the source published it. Each source keeps its own terms: Open-Meteo free tier and Energy-Charts data for non-commercial use,
 ENTSO-E Transparency Platform terms of use, World Bank (CC BY 4.0), ICON data from DWD (CC BY 4.0), RTE eCO2mix / services-portal data (RTE terms; Jour Tempo asks for the credit "RTE, via Jour Tempo" when shown publicly).
 
 Run locally: `DATA_ROOT=/path/to/data-repo python collectors/collect_weather_fc.py --status`

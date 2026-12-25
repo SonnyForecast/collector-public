@@ -6,8 +6,7 @@
            1..7 days earlier (`previous_dayN`), so a backtest sees only what was forecast at the time. Available
            from about March 2024. -> data/weather_fc/history/<point>.csv.gz
   live     Open-Meteo forecast API, ECMWF IFS, next 15 days, newest run -> data/weather_fc/live/<yyyy-mm>/<fetch time>.csv.gz
-  --model icon  same history from DWD ICON (icon_seamless; CC BY 4.0) -> data/weather_fc/history_icon/<point>.csv.gz,
-           a second weather source with different errors for the ensemble (M1 on ICON).
+  --model icon  same history from DWD ICON (icon_seamless; CC BY 4.0) -> data/weather_fc/history_icon/<point>.csv.gz.
 Variables: wind speed 100 m (km/h), global horizontal irradiance (W/m2, mean of the hour ending at the time),
 2 m temperature (C), cloud cover (%). Times UTC, hour of the valid time.
 

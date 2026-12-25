@@ -1,5 +1,5 @@
 name: RTE peak days, Tempo, consumption forecasts
-# Sheet task 56 (30 Nov 2026): French peak-day (PP1/PP2/PP) and Tempo signals + RTE consumption forecasts ->
+# 30 Nov 2026: French peak-day (PP1/PP2/PP) and Tempo signals + RTE consumption forecasts ->
 # HPFC-data data/rte/. Hourly snapshots build a first-seen log of the day-ahead signals (GitHub cron starts late:
 # fetched_utc is an upper bound); Saturdays and manual runs refresh the history files.
 on:

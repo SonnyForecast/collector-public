@@ -1,4 +1,4 @@
-"""Telescope Energy public CH day-ahead forecasts (benchmark for the CH runs 09:00 / 10:00 / 10:55; user, 5 Dec 2026).
+"""Telescope Energy public CH day-ahead forecasts (5 Dec 2026).
 
 Public API, no key, documented for public integrations (https://telescope.energy/docs/en/api-reference/public):
   preview   /api/v2/public/products/day-ahead-price-ch/preview?variant=15m[&beforeDay=D+1]
@@ -12,20 +12,20 @@ Output (DATA_ROOT = HPFC-data checkout):
                                          computed_at, fetched_utc
 Upserts (newest fetch wins; preview values are final, actuals may be provisional at first). Logs counts and days only.
 
---product fcr-ch (added 9 Dec 2026, thread "Build CH balancing and fundamentals forecasts"): Telescope's CH FCR
+--product fcr-ch (added 9 Dec 2026): Telescope's CH FCR
 capacity-price forecast (preview product, 6 x 4 h blocks, EUR/MW/h, issued before the 08:00 D-1 gate; actuals
 regelleistung.net) -> data/competitor/telescope_fcr_ch.csv (valid_utc = block start, delivery_day, p10, p50, p90,
-actual, actual_status, fetched_utc). Benchmark for our CH FCR forecast; preview history from 25 Nov 2026.
+actual, actual_status, fetched_utc). Preview history from 25 Nov 2026.
 
---product price --zone de-lu|at|fr (added 20 Dec 2026, thread "Compare our weather forecasts with Telescope's", user:
-benchmarking): same preview + performance pull as CH for day-ahead-price-<zone> (no variant; gate 12:00 CET, decision
+--product price --zone de-lu|at|fr (added 20 Dec 2026): same preview + performance pull as CH for
+day-ahead-price-<zone> (no variant; gate 12:00 CET, decision
 time 11:55) -> data/competitor/telescope_<zone>_15m.csv and telescope_<zone>_mae.csv (zone with "_", same columns).
-Since 20 Dec 2026 (thread "Collect Telescope forecasts for more zones", user yes) also nl, be, cz, dk1, dk2.
+Since 20 Dec 2026 also nl, be, cz, dk1, dk2.
 MAE history: the daily pull covers the last 16 delivery days. When a zone's _mae.csv does not exist yet, the pull
 starts at the API's historyFrom (performance history, ~3 months; the 15-min preview keeps only 14 days), so a new zone
 is backfilled on its first run. PERF_FROM=YYYY-MM-DD (or "history") forces that start for existing files too.
 
---product mw (added 20 Dec 2026, same thread): Telescope's DE/AT fundamentals forecasts (rolling, 15-min, MW) at the
+--product mw (added 20 Dec 2026): Telescope's DE/AT fundamentals forecasts (rolling, 15-min, MW) at the
 public lead times 60 and 1440 min (forecast issued 1 h / 24 h before each quarter-hour), last MW_DAYS (default 5) days
 of the 14-day public history per call -> data/competitor/telescope_mw/<slug>_<year>.csv (valid_utc, lead_min, p10,
 p50, p90, actual, actual_status, fetched_utc), key valid_utc + lead_min. MW_DAYS=14 on a manual run backfills."""

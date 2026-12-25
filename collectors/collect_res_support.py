@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""Renewable fleets by support-scheme attributes and vintage, from open plant registers (thread "Map renewable
-subsidy schemes by country", 4 Dec 2026).
+"""Renewable fleets by support-scheme attributes and vintage, from open plant registers (4 Dec 2026).
 
 Why: how deep the summer midday price dip goes depends on which plants keep producing at negative prices, and that
 is set by each plant's support scheme (feed-in tariff, market premium with or without the negative-price rule,
 merchant / PPA, self-consumption rooftop PV), which in turn depends on its commissioning date, size and the rules of
-its vintage. This collector counts the fleets bottom-up from the registers; the scheme rules and bid floors are
-applied downstream (spot-ensemble, claude/res-subsidy-findings.md).
+its vintage. This collector counts the fleets bottom-up from the registers.
 
 Sources (open data; attribution in meta.json):
   DE  Marktstammdatenregister (Bundesnetzagentur, dl-de/by-2-0) via open-mastr bulk export: solar, wind, biomass,
