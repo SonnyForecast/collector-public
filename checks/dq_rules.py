@@ -112,6 +112,8 @@ ACCEPTED = [
      "2026-12-20, user (merge of the PR that adds this line)"),
     ("outlier:entsoe/europe/gen_SI.csv", "SI nuclear one 0 MW quarter-hour 22 Dec 2026 12:45 UTC between ~700 MW, same at "
      "the source; readers treat a lone nuclear zero as missing (rule for 7 Jan 2027), stored value kept", "2026-12-23, user"),
+    ("flat:entsoe/europe/gen_IT_NORTH.csv", "IT_NORTH oil: small whole-MW series that often repeats one value for days, "
+     "same in the independent ENTSO-E copy (Dec 2026); values kept", "2026-12-25, daily review"),
 ]
 
 # Options for each kind of problem: (option, consequence). The first option marked "*" is the
