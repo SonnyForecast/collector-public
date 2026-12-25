@@ -36,17 +36,56 @@ ZONES = ["CH", "DE-LU", "FR", "IT-North", "AT"]
 ENTSOE_CODE = {"CH": "CH", "DE-LU": "DE_LU", "FR": "FR", "IT-North": "IT_NORD", "AT": "AT"}
 
 
+# Circuit breaker (25 Dec 2026): Energy-Charts' API answered 503 / timed out from 23 Dec; each URL then took up to
+# 12 x 90 s and the energy_charts.yml job hit its 90 min timeout before the later targets (BFE reservoirs) and the
+# final commit. After one URL of a host has given up, later calls to that host get a single short try. EC_DOWN_FILE
+# (set by the workflow) carries this to the next script of the same job. A healthy source is never affected.
+_DOWN = set()
+_DOWN_FILE = os.environ.get("EC_DOWN_FILE")
+
+
+def _host(url):
+    return url.split("/")[2] if "//" in url else url
+
+
+def _is_down(host):
+    if host in _DOWN:
+        return True
+    try:
+        return bool(_DOWN_FILE) and host in Path(_DOWN_FILE).read_text().split()
+    except OSError:
+        return False
+
+
 def get(url, tries=12):
+    host = _host(url)
+    down = _is_down(host)
+    if down:
+        tries = 1
     for i in range(tries):
         try:
-            r = requests.get(url, headers=UA, timeout=90)
+            r = requests.get(url, headers=UA, timeout=30 if down else 90)
         except requests.RequestException as e:
-            print("  network error, retrying:", e); time.sleep(10); continue
+            print("  network error, retrying:", e)
+            if i + 1 < tries:
+                time.sleep(10)
+            continue
         if r.status_code in (429, 502, 503, 504):
             wait = min(20 * (i + 1), 120)
-            print(f"  HTTP {r.status_code}, waiting {wait}s"); time.sleep(wait); continue
+            print(f"  HTTP {r.status_code}" + (f", waiting {wait}s" if i + 1 < tries else ", giving up"))
+            if i + 1 < tries:
+                time.sleep(wait)
+            continue
         r.raise_for_status()
         return r
+    if not down:
+        _DOWN.add(host)
+        if _DOWN_FILE:
+            try:
+                with open(_DOWN_FILE, "a") as fh:
+                    fh.write(host + "\n")
+            except OSError:
+                pass
     raise RuntimeError(f"gave up: {url}")
 
 
@@ -280,9 +319,18 @@ def bfe():
 
 if __name__ == "__main__":
     jobs = {"futures": futures, "spot": spot, "bfe": bfe, "spot_ring": spot_ring, "spot_history": spot_history}
-    todo = sys.argv[1:] or ["futures", "spot", "bfe", "spot_ring"]
+    todo = sys.argv[1:] or ["bfe", "futures", "spot", "spot_ring"]   # bfe first: not an Energy-Charts host
     for t in todo:
         if t not in jobs:
             sys.exit(f"unknown target {t!r}; choose from {list(jobs)}")
-        print(f"== {t} =="); jobs[t]()
-    print("done; data in", ROOT)
+    # each target on its own (25 Dec 2026): a failing source (Energy-Charts 23-24 Dec) no longer stops the others
+    failed = []
+    for t in todo:
+        print(f"== {t} ==")
+        try:
+            jobs[t]()
+        except Exception as e:
+            print(f"  FAILED {t}: {type(e).__name__}: {str(e)[:160]}")
+            failed.append(t)
+    print("done; data in", ROOT, "| failed:", " ".join(failed) or "none")
+    sys.exit(1 if failed else 0)

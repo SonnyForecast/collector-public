@@ -80,10 +80,16 @@ jobs:
             commit "entsoe load" || rc=1
             exit $rc
           fi
+          # 25 Dec 2026: commit after each script, so a source that hangs until the job timeout (Energy-Charts 23-24 Dec)
+          # no longer throws away what the others collected; EC_DOWN_FILE lets later scripts skip a dead host quickly
+          export EC_DOWN_FILE=$RUNNER_TEMP/ec_down
           python $C/collect_energy_charts.py || rc=1
+          commit "energy-charts" || rc=1
           python $C/collect_fuels.py || rc=1
+          commit "fuels" || rc=1
           python $C/collect_entsoe_load.py || rc=1
           python $C/collect_entsoe_load.py --ring || rc=1
+          commit "entsoe load" || rc=1
           python $C/collect_fundamentals.py --out $RUNNER_TEMP/fundamentals --csv-dir data/energy_charts/fundamentals || rc=1
-          commit "energy-charts, fuels, entsoe load" || rc=1
+          commit "energy-charts fundamentals" || rc=1
           exit $rc
