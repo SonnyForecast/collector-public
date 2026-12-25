@@ -1,15 +1,15 @@
 name: Rivers and European fundamentals
 
-# Added 29 Nov 2026 (scarcity chat). Two parts, each committed when done:
+# Added 29 Nov 2026. Two parts, each committed when done:
 #   rivers  — GloFAS discharge (Open-Meteo Flood API) at hydro / cooling / shipping points + daily forecast archive,
 #             Pegelonline Rhine water levels (only ~31 days served, so the archive starts now). Daily 06:53 UTC.
 #   europe  — ENTSO-E actual generation per type, actual load, day-ahead prices and installed capacity for 16 European
 #             zones (collect_europe_fundamentals.py). Saturdays; workflow_dispatch with years for the backfill.
 #             Other days (9 Dec 2026): part europe_recent = gen / load / price of the last 10 days for all zones
-#             (--recent-days 10), so multizone / PyPSA inputs are at most a day old instead of up to 7 days.
+#             (--recent-days 10), so the files are at most a day old instead of up to 7 days.
 #             Fails (red run) when a series has no row for 72 h (added 1 Dec 2026 after DK_1 generation stopped unseen).
 #             Since 1 Dec 2026 also part "units": ENTSO-E A71 installed capacity per production unit (>= 100 MW),
-#             data/entsoe/europe/units_<zone>.csv (supply-margin input, task 77); current and next year every run.
+#             data/entsoe/europe/units_<zone>.csv; current and next year every run.
 #             Since 3 Dec 2026 also the 23 other SDAC zones (--zone-set all on the schedule; dispatch input zone_set).
 #   energinet — DK1 / DK2 generation from Energi Data Service (collect_energinet.py), daily; fallback for ENTSO-E DK_1
 #             generation, which stopped on 4 Nov 2026. CC BY 4.0.
@@ -65,7 +65,7 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # as-fetched vintages (thread "Keep as-fetched data next to corrected data", 7 Dec 2026): copy the watched
+          # as-fetched vintages (7 Dec 2026): copy the watched
           # files now, write every new / changed value with its capture time before each commit (collectors/vintage.py)
           VT="python $GITHUB_WORKSPACE/collectors/vintage.py"
           $VT stash --root . --stash $RUNNER_TEMP/vstash || echo "::warning::vintage stash failed"
@@ -107,7 +107,7 @@ jobs:
             python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set $ZS ${Y:+--years $Y} ${Z:+--zones $Z} ${EP:+--parts $EP} $F || rc=1
             commit "europe fundamentals" data/entsoe/europe || rc=1
           fi
-          if echo "$PARTS" | grep -qw europe_recent; then   # daily refresh of the last 10 days (Best-inputs thread, 9 Dec 2026)
+          if echo "$PARTS" | grep -qw europe_recent; then   # daily refresh of the last 10 days (9 Dec 2026)
             ZS="${{ github.event.inputs.zone_set }}"; ZS="${ZS:-all}"
             python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set $ZS --parts gen load price gen15 load15 --recent-days 10 || rc=1
             # 15-min day-ahead prices of the six Italian zones south of IT-North (22 Dec 2026; IT-North 15-min comes from

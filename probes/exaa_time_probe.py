@@ -1,10 +1,9 @@
 """When are tomorrow's EXAA 10:15 auction prices published, and where first? Run every ~5 min from 10:00 to 14:00
-Zurich time for a few days (started by a Modal cron in spot-ensemble, CH/modal/app.py exaa_probe_cron). Decides
-whether a 10:30 issue with EXAA is possible from free sources (spot-ensemble task 8).
+Zurich time for a few days (started by an external scheduler).
 
 One line per source and zone:  PROBE <now UTC> <source> <zone> delivery <D> values <n> [first prices]
 Sources: exaa.at public JSON (www.exaa.at/data/trading-results, the site's own data endpoint), ENTSO-E A44
-sequence 2 (what our collector uses), APG transparency (AT; endpoint tried, raw answer logged until it is known)."""
+sequence 2 (what the collector uses), APG transparency (AT; endpoint tried, raw answer logged until it is known)."""
 import os
 import sys
 from datetime import date, datetime, timedelta, timezone

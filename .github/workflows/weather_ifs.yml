@@ -3,8 +3,8 @@ name: Weather forecasts by lead time (ECMWF open data, IFS HRES)
 # Licence-clean replacement of the Open-Meteo previous-runs history (weather_ecmwf.yml; Open-Meteo free tier is
 # non-commercial). ECMWF IFS HRES 0.25 deg open data (CC BY 4.0, commercial use allowed), lead 48-53 h = Open-Meteo
 # previous_day2, at the 37 points -> HPFC-data data/weather_fc/history_ifs (collectors/collect_ifs_open.py).
-# 01:47 UTC: every run feeding D−1 .. D+2 (the 18 UTC run of D−2 is complete ~00:30 UTC), well before the 09:00
-# Zurich CH run; 13:47 UTC: the 00/06 UTC runs of the day. Live runs also fetch at run time (spot-ensemble run_live).
+# 01:47 UTC: every run feeding D−1 .. D+2 (the 18 UTC run of D−2 is complete ~00:30 UTC);
+# 13:47 UTC: the 00/06 UTC runs of the day.
 # A few minutes a run; free minutes (public repo). mode=history backfills from --start (resumable).
 on:
   schedule:

@@ -1,6 +1,6 @@
 """OMIE day-ahead aggregated bid curves (public files curva_pbc_YYYYMMDD.1) -> compact hourly curve features, plus
 OMIE Spanish prices (marginalpdbc) and the ENTSO-E day-ahead forecasts for Spain (load A65/A01, wind and solar
-A69/A01). Research input for the solar-crash curve test (spot-ensemble CH/results/solar_crash_20261128).
+A69/A01).
 
 Writes into DATA_ROOT (the HPFC-data checkout):
   data/omie/curve_features.csv  day, hour (1..25, OMIE local delivery hour), price_es, and per hour (mean of the four

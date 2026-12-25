@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """ENTSO-E week-ahead total load forecast (documentType A65, processType A31) for CH and its neighbours.
 
-Research input for spot-ensemble (29 Nov 2026): the day-ahead load forecast (A01) comes too late for the 07:00 issue on
-D-1, the week-ahead one is published by rule on the last working day before the week, so it is known at 07:00 on D-1
+Added 29 Nov 2026. The day-ahead load forecast (A01) comes later on D-1; the week-ahead one is published by rule on
+the last working day before the week, so it is known at 07:00 on D-1
 for every delivery day. Its shape varies by TSO (often daily min and max as two series, sometimes hourly), so every
 point is kept raw: one row per (series, interval start).
 

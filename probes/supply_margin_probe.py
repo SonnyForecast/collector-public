@@ -1,4 +1,4 @@
-"""Supply-margin / outage re-test (task 6b), dry run 8 (2 Dec 2026): is the CH / FR outage archive
+"""Outage check, dry run 8 (2 Dec 2026): is the CH / FR outage archive
 (outages_<zone>.csv.gz, fetched daily in long windows) complete? Nothing is written; prints counts only (public logs).
 For one-month windows, the number of outages (mRID) whose period overlaps the window, fetched with --split-pages
 (complete answers, probes 5-7). Compared offline with the stored archive."""

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Swissgrid ancillary-service auction results: FCR (PRL), aFRR (SRL), mFRR (TRL) capacity, per auction and block
-(thread "Build CH balancing and fundamentals forecasts", 12 Dec 2026: ENTSO-E publishes the CH FCR capacity price
+(12 Dec 2026: ENTSO-E publishes the CH FCR capacity price
 ~2 days and the aFRR price ~1 day after the auction; Swissgrid's results file has them right after the auction, and
 its values equal ENTSO-E's: FCR = CH settlement price per MWh*, aFRR = awarded-volume-weighted capacity price / 4).
 
@@ -22,7 +22,7 @@ file's Last-Modified header when the auction first appeared: an upper bound of i
     python collect_swissgrid_tenders.py              # current-year file
     python collect_swissgrid_tenders.py --history    # also the archive (2015 ->)
     python collect_swissgrid_tenders.py --dry-run    # fetch + parse, print counts, write nothing
-Licence: Swissgrid states no open licence -> research use only (claude/data-licences.md). Logs: counts, dates only."""
+Licence: Swissgrid states no open licence -> research use only. Logs: counts, dates only."""
 import argparse
 import io
 import os

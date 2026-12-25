@@ -1,7 +1,7 @@
 """What the Raspberry Pi collects and when (Europe/Zurich clock). Read by pi_collect.py.
 
 Each job runs an existing collector of this repo in its own local data folder. Start times come from the measured
-release times (thread "Measure when each data source is released", 23 Dec 2026); tighten them after 10 Jan 2027.
+release times (23 Dec 2026); tighten them after 10 Jan 2027.
 Not here on purpose:
   - weather runs: providers keep the files for a day or more with their true file times, so a late GitHub start loses
     nothing;

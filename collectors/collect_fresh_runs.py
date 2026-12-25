@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Fresh weather runs and TSO forecasts for the 07:00 and 10:25 (Europe/Zurich) issues of the Swiss spot forecast,
-stored point-in-time (fetch time and run time on every row), so later backtests use only what was really out.
-Added 2 Dec 2026 (fresh-weather thread; spot-ensemble CH/results/fresh_weather_20261202).
+"""Fresh weather runs and TSO forecasts for the morning, stored point-in-time (fetch time and run time on every row).
+Added 2 Dec 2026.
 
   availability  which runs of each source are published right now, and when (Last-Modified of the run's last
                 needed step): DWD ICON global / ICON-EU / ICON-D2, ECMWF open data IFS HRES + ENS (0.25°),
@@ -18,8 +17,8 @@ Added 2 Dec 2026 (fresh-weather thread; spot-ensemble CH/results/fresh_weather_2
   inspect_icon  print the dynamical.org ICON-EU dataset (variables, init range, leads) — run once first.
   icon_eu_dwd   the same ICON-EU runs straight from DWD open data (opendata.dwd.de v1 layout, CC BY 4.0, "Source:
                 Deutscher Wetterdienst"), for the inits DWD still serves (the last ~24 h of runs):
-                00/06/12/18 UTC, leads 0-72 h, same 37 points, same columns and files as icon_eu (added 6 Dec 2026,
-                user: dynamical.org stopped after 3 Dec). The v1 layout serves the native icosahedral grid (~6.5 km);
+                00/06/12/18 UTC, leads 0-72 h, same 37 points, same columns and files as icon_eu (added 6 Dec 2026:
+                dynamical.org stopped after 3 Dec). The v1 layout serves the native icosahedral grid (~6.5 km);
                 each point takes the nearest cell centre (CLAT / CLON of the run). T_2M K ->
                 deg C; U/V_10M -> speed (no 100 m wind in ICON-EU single-level, as in icon_eu); CLCT %; ASWDIR_S and
                 ASWDIFD_S are averages since the run start, turned into the mean of the hour ending at the lead
@@ -389,8 +388,8 @@ def _grib_points(raw, pts):
 
 
 def icon_eu_dwd(model="icon-eu", out=None, hours=None, leads=None, keep=5, every=6):
-    """ICON-EU (default) or another DWD v1 model at the 37 points. Option added 7 Dec 2026 (thread "Add
-    high-resolution morning weather runs"): model="icon-d2" -> data/weather_fc/history_icon_d2, runs 03/06 UTC,
+    """ICON-EU (default) or another DWD v1 model at the 37 points. Option added 7 Dec 2026: model="icon-d2" ->
+    data/weather_fc/history_icon_d2, runs 03/06 UTC,
     leads 0-48 (python collect_fresh_runs.py icon_d2_dwd). Defaults keep the ICON-EU output unchanged."""
     global ICON_OUT
     ICON_OUT_SAVED, ICON_OUT = ICON_OUT, (out or ICON_OUT)

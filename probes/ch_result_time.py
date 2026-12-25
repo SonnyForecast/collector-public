@@ -1,4 +1,4 @@
-"""When are CH day-ahead results for tomorrow public? (6 Dec 2026, post-CH SDAC run design.) Polls every minute
+"""When are CH day-ahead results for tomorrow public? (6 Dec 2026) Polls every minute
 from start until all sources have tomorrow's full day or the time limit, and prints, per source, the first UTC time it
 was complete (point counts only, no prices). Sources: ENTSO-E A44 CH, Energy-Charts CH, Nord Pool N2EX UK (GB), and (7 Dec) the EXAA copy on ENTSO-E
 (A44 DE-LU, classification sequence 2)."""

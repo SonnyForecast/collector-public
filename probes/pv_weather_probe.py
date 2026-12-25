@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe official open-data sources for the PV multi-weather test (18 Dec 2026): Meteo-France ARPEGE Europe 0.1
+"""Probe official open-data sources (18 Dec 2026): Meteo-France ARPEGE Europe 0.1
 (file names, packages, fields), ItaliaMeteo MeteoHub ICON-2I (dataset id, open-data file names, licence page) and
 KNMI HARMONIE-AROME Europe (file listing; needs secret KNMI_API_KEY). Public log: names, counts, sizes and status only,
 never data values."""

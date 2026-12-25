@@ -5,7 +5,7 @@ workflow). Only the current year is refetched once the past years are present.
 
   python collect_fundamentals.py [--first-year 2021] [--out cache/fundamentals] [--csv-dir data/energy_charts/fundamentals]
 
---csv-dir also writes compact hourly files that are committed (spot-ensemble reads them):
+--csv-dir also writes compact hourly files that are committed:
   gen_<country>_<year>.csv.gz  (ts_utc, one column per Energy-Charts production type and load, MW, hourly mean)
   installed_<country>.json     (installed capacity; DE monthly, others yearly)
 """

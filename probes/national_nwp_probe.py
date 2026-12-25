@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe national open-data NWP sources (18 Dec 2026, thread "Test a multi-weather TSFM ensemble for PV"):
+"""Probe national open-data NWP sources (18 Dec 2026):
 MET Norway MEPS archive (thredds), DMI HARMONIE (STAC), GeoSphere Austria AROME (dataset API), FMI HARMONIE (WFS),
 CHMI ALADIN (opendata.chmi.cz), IMGW (danepubliczne). Public log: names, counts, date ranges and status only,
 never data values."""

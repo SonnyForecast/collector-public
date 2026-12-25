@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Daily source probe before the CH live runs (input fallback procedure, claude/input-fallback-findings.md §4,
-6 Dec 2026). Why: on ~3 Dec DWD moved its open data to a new layout; ICON-EU stopped for three days and only the
-availability log saw it (as 0, without an alert). This probe asks every source the live runs read whether it still
+"""Daily source probe (6 Dec 2026). Why: on ~3 Dec DWD moved its open data to a new layout; ICON-EU stopped for three
+days and only the
+availability log saw it (as 0, without an alert). This probe asks every main source whether it still
 answers with the expected fields, units and a recent enough value, and exits 1 (red run, GitHub e-mails the owner)
 when one does not, early enough (before 07:00 Zurich) to switch to a backup source.
 
 Checks (each prints one line: name, ok / FAIL, counts, times; never values, URLs with tokens or response bodies):
-  openmeteo_<model>  Open-Meteo previous-runs API, previous_day2 for tomorrow at 3 points (ecmwf_ifs025 = v10
-                     weather, icon_seamless = 09:00 ICON delta): share of the 24 UTC hours with a value
+  openmeteo_<model>  Open-Meteo previous-runs API, previous_day2 for tomorrow at 3 points (ecmwf_ifs025,
+  icon_seamless): share of the 24 UTC hours with a value
   energy_charts_CH   Energy-Charts CH day-ahead prices: unit, newest hour covers today (Zurich)
   entsoe_A44_CH      ENTSO-E CH day-ahead prices for today: document parses, 24 hours (needs ENTSOE_TOKEN)
   dwd_icon_eu        DWD open data v1 layout: newest ICON-EU run listed is at most 12 h old
@@ -34,8 +34,8 @@ TOMORROW = TODAY + timedelta(days=1)
 UA = {"User-Agent": "collector-public source probe"}
 PREV = "https://previous-runs-api.open-meteo.com/v1/forecast"
 DWD_RUNS = "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p/T_2M/r/"
-# newest available run per source in the availability log must be younger than this (hours); sources the live runs
-# do not read (dynamical_icon_eu: archive ended 3 Dec 2026, replaced by the DWD collector) are not listed
+# newest available run per source in the availability log must be younger than this (hours); unused sources
+# (dynamical_icon_eu: archive ended 3 Dec 2026, replaced by the DWD collector) are not listed
 AVAIL_MAX_H = {"icon_eu": 18, "icon": 18, "ecmwf_ens": 30, "ecmwf_hres": 30, "gfs": 18, "dynamical_ens": 54}
 results = []
 

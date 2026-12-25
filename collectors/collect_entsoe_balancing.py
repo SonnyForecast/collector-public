@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Balancing data from the ENTSO-E Transparency Platform (thread "Build CH balancing and fundamentals forecasts",
-user 9 Dec 2026: forecast CH NRV, FCR / aFRR / mFRR capacity and energy prices).
+"""Balancing data from the ENTSO-E Transparency Platform (9 Dec 2026).
 
 Kinds (controlArea / area = the zone's EIC; native resolution kept, timestamps = interval start, UTC):
     imb_price     A85                       imbalance prices (CH: single price since 1 Jan 2026)
@@ -15,7 +14,7 @@ Kinds (controlArea / area = the zone's EIC; native resolution kept, timestamps =
 Columns are built from what each TimeSeries declares, so schema changes add columns instead of breaking:
     <processType>_<businessType>_<flowDirection>[_<marketAgreement>]_<field>[_<category>]_<unit or currency>
 e.g. act_price "A16_A96_A01_activation_Price.amount_EUR" = aFRR up price. Prices keep their currency (CH capacity
-prices are CHF); quantities must be MW (MAW) or MWh (MWH) — anything else (kW ...) stops the kind (user rule 4 Dec 2026).
+prices are CHF); quantities must be MW (MAW) or MWh (MWH) — anything else (kW ...) stops the kind (4 Dec 2026).
 
 Writes data/entsoe/balancing/<kind>_<zone>_<year>.csv.gz (newer fetch wins per cell; TSOs revise up to ~2 weeks).
     python collect_entsoe_balancing.py                         # daily: last 21 days .. D+2, all kinds, CH
@@ -23,8 +22,8 @@ Writes data/entsoe/balancing/<kind>_<zone>_<year>.csv.gz (newer fetch wins per c
     python collect_entsoe_balancing.py --zones CH,AT,FR --kinds cap_fcr,cap_afrr
     python collect_entsoe_balancing.py --dry-run               # fetch 3 days, print shapes, write nothing
 Windows that fail are split (month -> 8 days -> 1 day); a day that still fails is reported (red run).
-Licence: ENTSO-E Transparency; balancing items not yet confirmed on the free re-use list -> research only
-(claude/data-licences.md). Logs: counts, dates, column names only."""
+Licence: ENTSO-E Transparency; balancing items not yet confirmed on the free re-use list -> research only. Logs:
+counts, dates, column names only."""
 import argparse
 import gzip
 import os

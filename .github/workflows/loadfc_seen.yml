@@ -1,8 +1,8 @@
 name: TSO day-ahead load forecast first-seen log (ENTSO-E A65)
-# Added 9 Dec 2026 (thread "Build CH balancing and fundamentals forecasts"; user asked when RTE's DA load forecast is
-# available). Every 15 min 04:00-12:45 UTC: fetch tomorrow's TSO load forecast for CH, DE_LU, FR, AT, IT_NORTH and
+# Added 9 Dec 2026 (when are the TSO load forecasts available?). Every 15 min 04:00-12:45 UTC: fetch tomorrow's TSO
+# load forecast for CH, DE_LU, FR, AT, IT_NORTH and
 # keep a new version only when it changed (collectors/collect_loadfc_seen.py) -> publication times and as-fetched
-# versions for point-in-time scoring.
+# versions kept point-in-time.
 # 10 Dec 2026: the 15-min runs no longer touch Hugging Face (each clone counted against the shared 1,000 calls / 5 min
 # quota and collided with other collectors -> 429). The day's log lives in the Actions cache between runs; one push to
 # HF per day at 13:23 UTC (also on manual dispatch). A pull request runs one dry run. Logs: counts and times only.

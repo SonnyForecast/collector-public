@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Swiss inflow and snow inputs for the hydro block (reservoir water value, PyPSA, multi-zone, HPFC).
-Added 5 Dec 2026 (thread "Collect Swiss inflow and snowmelt data"). All sources free, no key:
+"""Swiss inflow and snow inputs. Added 5 Dec 2026. All sources free, no key:
 
   foen   FOEN/BAFU hydrological observations, GraphQL https://data.bafu.admin.ch/api ("Open use. Must provide the
          source", commercial use allowed). Daily mean discharge Q (m3/s) at every active station that measures Q.
@@ -8,7 +7,7 @@ Added 5 Dec 2026 (thread "Collect Swiss inflow and snowmelt data"). All sources 
            data/hydro_ch/foen_q_daily.csv           date (local day, Europe/Zurich), one column per station number
            data/hydro_ch/foen_q_first_seen.csv      date, station, first_seen_utc, value, release   (no look-ahead:
                                                     the first value we saw and when; provisional data get revised)
-  foen_wt  (opt-in part, 21 Dec 2026, thread "Collect river and Rhine data for plant limits") FOEN daily mean WATER
+  foen_wt  (opt-in part, 21 Dec 2026) FOEN daily mean WATER
          TEMPERATURE WT (°C) at every station that measures it (Aare at Brugg / Stilli / Felsenau around Beznau, Rhine,
          Rhône at Chancy / Geneva upstream of Bugey, Doubs, ...). Inputs for nuclear river-cooling limits.
            data/hydro_ch/foen_wt_daily.csv          date (local day), one column per station number

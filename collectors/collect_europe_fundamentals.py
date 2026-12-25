@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """ENTSO-E fundamentals for the wider European market (beyond CH and its four neighbours), hourly.
 
-Why (29 Nov 2026, scarcity chat): scarcity days are regional; the Swiss price follows a continental balance (wind and
-solar droughts, nuclear and thermal availability, hydro, demand) that our CH/DE/FR/IT/AT data only partly show.
+Added 29 Nov 2026: extends the CH/DE/FR/IT/AT files to the wider market.
 
 ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the script skips):
   A75 / A16  actual generation per production type  -> data/entsoe/europe/gen_<zone>_<year>.csv   (MW, one column per
@@ -10,10 +9,9 @@ ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the scri
   A65 / A16  actual total load                      -> data/entsoe/europe/load_<zone>_<year>.csv  (actual_mw)
   A44        day-ahead prices                       -> data/entsoe/europe/price_<zone>_<year>.csv (eur_mwh)
   A69 / A01  TSO day-ahead wind / solar forecasts   -> data/entsoe/europe/wsfc_<zone>_<year>.csv (MW, columns solar,
-             wind_offshore, wind_onshore; part "wsfc", added 4 Dec 2026 as a benchmark for the multizone MW
-             forecasts; not in the default parts). Stored as ENTSO-E holds them now (latest version), so for a
-             benchmark only, not as a point-in-time model input.
-  gen15 / load15 / wsfc15 (added 19 Dec 2026, user: solar / wind / load forecasts quarter-hourly): the same documents
+             wind_offshore, wind_onshore; part "wsfc", added 4 Dec 2026; not in the default parts). Stored as ENTSO-E
+             holds them now (latest version), not point-in-time.
+  gen15 / load15 / wsfc15 (added 19 Dec 2026): the same documents
              at the NATIVE resolution (15 min where the zone publishes 15 min, else 30 / 60 min), not averaged to
              hours -> data/entsoe/europe/<part>15_<zone>_<year>.csv (ts_utc = interval start). Not in the default
              parts; the hourly files are unchanged.
@@ -22,14 +20,14 @@ ENTSO-E Transparency Platform REST API (secret ENTSOE_TOKEN; without it the scri
              (eur_mwh, ts_utc = interval start). Not in the default parts; price_<zone>_<year>.csv is unchanged.
   A68 / A33  installed capacity per type (yearly)   -> data/entsoe/europe/installed_<zone>.csv
   A71 / A33  installed capacity per production unit -> data/entsoe/europe/units_<zone>.csv (part "units", added 1 Dec
-             2026 for the supply-margin input, task 77): one row per (year, unit), units >= 100 MW, columns year,
+  2026): one row per (year, unit), units >= 100 MW, columns year,
              unit_eic, unit_name, psr, type, voltage_kv, installed_mw, first_seen_utc. ENTSO-E publishes the list
              for year Y about a week before Y starts, so the current and the next year are refreshed every run.
              first_seen_utc = first run that saw the row (for years backfilled on 1 Dec 2026 that is the backfill
              date, not the publication date). Rows dropped by ENTSO-E later are kept.
   A73 / A16  actual generation per generation unit -> data/entsoe/europe/unitgen_<zone>_<year>.csv (part "unitgen",
-             added 6 Dec 2026 for the plant-bids thread: revealed bid thresholds per unit / owner for the PyPSA member;
-             not in the default parts). Hourly mean MW, one column per generation-unit EIC (suffix "_cons" for pumping
+             added 6 Dec 2026; not in the default parts). Hourly mean MW, one column per generation-unit EIC (suffix
+             "_cons" for pumping
              consumption series); unit names and types in unitgen_names_<zone>_<year>.csv (eic, name, psr, type, first_seen).
              The API serves at most one day per request, so a year is ~365 requests; run per zone for a backfill.
 Past years are fetched once; the current and previous year are refreshed every run (realised data get revised for a
@@ -62,7 +60,7 @@ ZONES = {
     "CZ": "10YCZ-CEPS-----N", "SK": "10YSK-SEPS-----K", "HU": "10YHU-MAVIR----U", "SI": "10YSI-ELES-----O",
     "ES": "10YES-REE------0", "DK_1": "10YDK-1--------W", "SE_3": "10Y1001A1001A46L", "NO_2": "10YNO-2--------T",
 }
-# Rest of SDAC (3 Dec 2026, Multizone / PriceFM threads: joint model over all SDAC zones + CH). Collected only with
+# Rest of SDAC (3 Dec 2026). Collected only with
 # --zone-set sdac (these zones only) or --zone-set all; the default set "core" keeps the 16 zones above unchanged.
 ZONES_SDAC_EXTRA = {
     "BG": "10YCA-BULGARIA-R", "HR": "10YHR-HEP------M", "DK_2": "10YDK-2--------M", "EE": "10Y1001A1001A39I",
@@ -141,7 +139,7 @@ def parse_price(xml_bytes, native=False) -> pd.Series:
     return s.resample("1h").mean().dropna() if len(s) else s
 
 
-WITHDRAWN_MIN_MW = 5000     # same floor as the readers' physical cap (spot-ensemble entsoe_gen_physical, PR 270)
+WITHDRAWN_MIN_MW = 5000     # same floor as the readers' physical cap
 
 
 def drop_withdrawn(df, new, prev):

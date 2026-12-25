@@ -1,5 +1,5 @@
 name: OMIE curves (research)
-# One-off research job (solar-crash chat, 28 Nov 2026): OMIE aggregated day-ahead bid curves -> compact hourly curve
+# One-off research job (28 Nov 2026): OMIE aggregated day-ahead bid curves -> compact hourly curve
 # features in HPFC-data data/omie/. mode=probe only prints file formats.
 on:
   workflow_dispatch:

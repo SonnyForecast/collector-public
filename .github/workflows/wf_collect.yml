@@ -1,14 +1,14 @@
 name: BESS weather collectors (WeatherForecasts, private)
-# Moved here 11 Dec 2026 (user card 18:55 UTC, thread "Cut Modal and GitHub Actions costs"): the 4x-a-day collect job
-# of the private repo SonnyForecast/WeatherForecasts (its .github/workflows/collect.yml, ~15 private Actions min a day)
-# runs here, where Actions minutes are free. The collector CODE stays in the private repo (checked out at run time);
+# Moved here 11 Dec 2026: the 4x-a-day collect job
+# of a private repo runs here, where Actions minutes are free. The collector CODE stays in the private repo (checked
+# out at run time);
 # only this file is public. The data are committed to the private repo as before.
 # This log is public: every collector writes its output to the log files committed to the private repo
 # (data/**/last_output.log, as before); here only step outcomes and the number of changed files are printed.
-# Secret WF_TOKEN: fine-grained token, Contents read/write on SonnyForecast/WeatherForecasts only.
+# Secret WF_TOKEN: fine-grained token, Contents read/write on that repo only.
 on:
   schedule:
-    - cron: "50 3,9,15,21 * * *"   # ICON-CH2 00/06/12/18 UTC runs + ~3.5 h (same as WeatherForecasts collect.yml)
+    - cron: "50 3,9,15,21 * * *"   # ICON-CH2 00/06/12/18 UTC runs + ~3.5 h
   workflow_dispatch: {}
 permissions:
   contents: read

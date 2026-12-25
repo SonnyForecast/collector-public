@@ -1,7 +1,7 @@
 name: Weather forecast history (NOAA GFS, dynamical.org)
 
 # NOAA GFS archived forecasts (dynamical.org Zarr, CC BY 4.0) at the weather points, 00 UTC runs, lead 0-72 h, from
-# May 2021: point-in-time weather for training on years before the Open-Meteo lead-time archive starts (2024).
+# May 2021: point-in-time weather for the years before the Open-Meteo lead-time archive starts (2024).
 # Resumable, up to 5 h per run (free minutes on this public repo); daily at 03:37 UTC until complete, then appends.
 on:
   schedule:
@@ -31,7 +31,7 @@ jobs:
     env:
       DATA_ROOT: ${{ github.workspace }}/data-repo
       MODE: ${{ github.event.inputs.mode || 'history' }}
-      PTS: ${{ github.event.inputs.points || 'core ring' }}   # schedule: both sets (ring daily from 6 Dec 2026, multizone live step 1)
+      PTS: ${{ github.event.inputs.points || 'core ring' }}   # schedule: both sets (ring daily from 6 Dec 2026)
       DIRS: data/weather_fc/history_gfs
     steps:
       - uses: actions/checkout@v4

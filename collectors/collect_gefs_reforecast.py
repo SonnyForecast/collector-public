@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NOAA GEFSv12 reforecast history (2000–2019) at the spot-forecast weather points and regions, for training years
+"""NOAA GEFSv12 reforecast history (2000–2019) at the weather points and regions, for the years
 before the ECMWF ENS archive (dynamical.org, from 15 Oct 2020). Source: AWS open data bucket noaa-gefs-retrospective
 (NOAA, no restrictions on use), GEFSv12/reforecast/<yyyy>/<yyyymmdd>00/<member>/Days:1-10/<var>_<init>_<member>.grib2,
 0.25° global, 3-hourly. Daily 00 UTC runs with 5 members (c00, p01–p04); kept: the control member c00 (env

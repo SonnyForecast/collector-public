@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit day-ahead capacity auctions on the Swiss borders (Best-inputs thread, 7 Dec 2026; user go 13:45 UTC).
+"""Explicit day-ahead capacity auctions on the Swiss borders (7 Dec 2026).
 
 Switzerland is outside SDAC: its borders are allocated in JAO daily explicit auctions (bids close D-1 09:30 CH-DE /
 AT-CH, 09:45 CH-FR, 10:00 CH-IT; 15-min MTU from ~2 Sep 2026). The clearing price is the market's expected price
@@ -24,7 +24,7 @@ Units are checked (MAW = MW, EUR / MWH); nothing is stored in another unit. Logs
                                                            # (entsoe_borders_watch.yml, every 5 min 09:30-10:00 Zurich)
     python collect_entsoe_borders.py --watch STATE.json --apply-only   # re-write the files from STATE (after a reset)
 Licence: ENTSO-E Transparency; explicit allocation results are not confirmed on the ENTSO-E free re-use list ->
-research use until checked (claude/data-licences.md)."""
+research use until checked."""
 import argparse
 import gzip
 import json
@@ -172,7 +172,7 @@ def log_first_seen(kind, data, now, times=None):
 
 
 def watch(token, state_file, apply_only=False):
-    """Early checks of the auction results (22 Dec 2026, "Fix failing collector runs" thread). JAO bids close D-1
+    """Early checks of the auction results (22 Dec 2026). JAO bids close D-1
     09:30 (CH-DE, AT-CH), 09:45 (CH-FR), 10:00 (CH-IT) Zurich; the daily runs saw the results only at their own, often
     late, start. One call: fetch alloc (A25) for delivery day D+1 for the directions without values yet, all 8 at once
     in parallel, and note the time each answer arrived (upper bound of the publication time). STATE keeps what was

@@ -1,5 +1,4 @@
-"""Time-zone checks of the daily data-quality job (checks/dq_check.py). Added 4 Dec 2026 (user: "are CET/CEST times
-checked, is everything in UTC?").
+"""Time-zone checks of the daily data-quality job (checks/dq_check.py). Added 4 Dec 2026.
 
 Every stored series must be in UTC. Known failures this catches: ENTSO-E CH actual load 1 h late in 2021, 2022 and 2024
 (vs Swissgrid), Energinet DK1 / DK2 missing the repeated hour on the October DST day, local time stored as UTC.

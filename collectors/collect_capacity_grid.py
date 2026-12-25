@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Installed wind / PV capacity on the ECMWF ENS 0.25° grid, by country and year (capacity weights for the weather
-areas; Sheet task 20 step 2, 2 Dec 2026).
+areas, 2 Dec 2026).
 
 Why: the ENS collector stores area averages with uniform weights inside each country mask. Wind and PV fleets are
 not uniform (PV sits mostly in southern Germany, wind in the north), so the weather that matters for output is the

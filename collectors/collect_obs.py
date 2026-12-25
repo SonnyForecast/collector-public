@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Hourly weather observations near the weather points, to score our weather forecasts (thread "Score our own weather
-and load forecasts daily", 7 Dec 2026). CH first: MeteoSwiss SwissMetNet (OGD, CC BY 4.0, "Source: MeteoSwiss").
+"""Hourly weather observations near the weather points (7 Dec 2026). CH first: MeteoSwiss SwissMetNet (OGD, CC BY 4.0,
+"Source: MeteoSwiss").
 
 For every point of data/weather_fc/points.csv in area CH, the nearest SMN stations (<= 30 km) are read from the OGD
 hourly files; the first one with air temperature AND global radiation is used, wind from the same station.

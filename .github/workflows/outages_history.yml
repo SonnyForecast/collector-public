@@ -1,5 +1,5 @@
 name: Outage history DE_LU / IT_NORTH (one job per zone and year)
-# One-off history backfill (spot-ensemble task 12): ENTSO-E unavailability of generation / production units, latest
+# One-off history backfill: ENTSO-E unavailability of generation / production units, latest
 # revision, one file per zone and year in HPFC-data data/entsoe/outages_<zone>_<year>.csv.gz. Germany has ~30k rows a
 # year and ENTSO-E answers slowly (~1-2 h per year), so years run in parallel. Stored past years are skipped: rerun
 # until every job reports "stored".

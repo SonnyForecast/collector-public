@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Danish generation by price area from Energinet's Energi Data Service (fallback for ENTSO-E A75 DK_1).
 
-Why (1 Dec 2026, data / planning chat): ENTSO-E stopped publishing actual generation per type for DK_1 on
-4 Nov 2026 07:45 UTC (seen in our files and in an independent ENTSO-E mirror; DK_1 load and prices still current).
+Why (1 Dec 2026): ENTSO-E stopped publishing actual generation per type for DK_1 on
+4 Nov 2026 07:45 UTC (seen in the stored files and in an independent ENTSO-E mirror; DK_1 load and prices still current).
 The DNN-ring work adds DK1 / DK2, so we take the same quantities from the Danish TSO directly.
 
 Source: https://api.energidataservice.dk, dataset ElectricityProdex5MinRealtime (5-min, near real time, per price area).
@@ -17,14 +17,14 @@ settlement dataset; as model inputs use values of D-2 and older, as for the ENTS
     python collect_energinet.py --start 2022-01-01    # backfill from a date
     python collect_energinet.py --load [--start ...]  # DK1 / DK2 total load instead (see below)
 
---load (4 Dec 2026, user choice on the data-quality card): ENTSO-E actual load for DK_1 / DK_2 has many short holes
+--load (4 Dec 2026): ENTSO-E actual load for DK_1 / DK_2 has many short holes
 that are empty at the source too (~10 holes of 2-4 h in 14 days, Nov-Dec 2026). Backup from Energinet, dataset
 ElectricityBalanceNonv (hourly, non-validated, per price area), field TotalLoad (MWh per hour = mean MW). Output
 data/energinet/load_<DK1|DK2>_<year>.csv: ts_utc (hour start, from HourUTC), actual_mw. The freshness / quality checks
 count an ENTSO-E DK load hole as covered when these files have every hour of it. The dataset has no rows after
 2026-01-06 12:00 UTC (backfill run 4 Dec 2026), so --load is no longer run daily.
 
---balance (5 Dec 2026, user choice: replace the dead load backup): DK1 / DK2 load derived from the same 5-min
+--balance (5 Dec 2026, replaces the dead load backup): DK1 / DK2 load derived from the same 5-min
 ElectricityProdex5MinRealtime dataset as the default output: load_est_mw = production (wind + solar + plants
 < / >= 100 MW) + net imports (sum of the Exchange* columns and BornholmSE4; Energinet sign: positive = into the
 area). Output data/energinet/balance_<DK1|DK2>_<year>.csv: ts_utc, production_mw, net_import_mw, load_est_mw, ex_<line>

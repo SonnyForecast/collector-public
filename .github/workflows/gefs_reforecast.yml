@@ -2,7 +2,7 @@ name: Weather forecast history (NOAA GEFSv12 reforecast)
 
 # NOAA GEFSv12 reforecast (AWS open data, noaa-gefs-retrospective; no use restrictions), 00 UTC control runs, leads
 # 45-96 h: the 37 weather points and the ENS area averages -> HPFC-data data/weather_fc/history_gefs_rf/, for the
-# training years before the ECMWF ENS archive (Oct 2020). Resumable by month; commits after each year.
+# years before the ECMWF ENS archive (Oct 2020). Resumable by month; commits after each year.
 on:
   workflow_dispatch:
     inputs:

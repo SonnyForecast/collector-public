@@ -1,6 +1,6 @@
 name: EXAA 10:15 auction FR / BE / NL (exaa.at)
-# EXAA's own 10:15 results for FR, BE and NL from the public results page (no key): collect_exaa_site.py (EXAA products
-# thread, user yes 21 Dec 2026). ENTSO-E has the EXAA auction for DE-LU and AT only. The page shows the
+# EXAA's own 10:15 results for FR, BE and NL from the public results page (no key): collect_exaa_site.py (21 Dec
+# 2026). ENTSO-E has the EXAA auction for DE-LU and AT only. The page shows the
 # latest 4 delivery days only: a longer outage loses days for good, so three runs a day, each reading all 4 days.
 # Data -> data backend data/exaa/site_<YYYY-MM>.csv.gz (~60 KB per month). first_seen = the run that first read a value,
 # so the three times also show when the page is filled. Research use only (exchange-owned, licence needed before any

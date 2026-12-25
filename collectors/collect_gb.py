@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""GB inputs for the multi-zone price model (6 Dec 2026). GB is not coupled to SDAC; its hourly day-ahead auction
-(N2EX / EPEX GB) clears ~09:56-10:00 UTC on D-1, i.e. after the 10:55 Zurich run in winter, so models use the
-D-1 GB price as a lag at 09:00 / 10:00 / 10:55 and the D price only in a run after ~11:05 Zurich.
+"""GB inputs (6 Dec 2026). GB is not coupled to SDAC; its hourly day-ahead auction
+(N2EX / EPEX GB) clears ~09:56-10:00 UTC on D-1.
 
 Parts (python collect_gb.py <part> [<part> ...]); every part only ADDS rows newer than the stored ones (stored rows
 are never rewritten, so backtests stay reproducible), except where noted.

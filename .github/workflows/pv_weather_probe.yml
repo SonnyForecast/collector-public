@@ -1,6 +1,6 @@
 name: PV weather sources probe
 # ARPEGE (Meteo-France), ICON-2I (MeteoHub), HARMONIE Europe (KNMI): file names, packages, fields, licence page.
-# Thread "Test a multi-weather TSFM ensemble for PV" (18 Dec 2026). No data written; public log shows names, counts and sizes only.
+# Added 18 Dec 2026. No data written; public log shows names, counts and sizes only.
 on:
   push:
     branches: [claude/pv-official-weather]

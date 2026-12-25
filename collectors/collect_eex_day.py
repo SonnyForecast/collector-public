@@ -2,10 +2,8 @@
 """Archive EEX day futures settlements (public, delayed; EEX keeps each contract only ~45 days) for CH, DE, FR, AT,
 IT, Base and Peak -> data/eex/day_futures.csv in the data repo (DATA_ROOT); single-weekend contracts (EEX maturity
 type "Weekend", Sat+Sun) of the same areas -> data/eex/weekend_futures.csv (added 28 Nov 2026, delivery = the
-Saturday; for crash-depth tests on solar-surplus weekends). One row per (area, product, delivery day,
-trade date). Why (25 Nov 2026): the CH day contract for D settled on the evening of D−2 is known at the 07:00 issue on
-D−1 and carried the level the members missed on 26 Nov (settled 288, actual 280, ensemble 258); 37-day test in
-spot-ensemble CH/results/day_futures_20261125. Personal, non-commercial research use (EEX Market Data Hub).
+Saturday). One row per (area, product, delivery day,
+trade date). Personal, non-commercial research use (EEX Market Data Hub).
     python collect_eex_day.py [--days 12]     (first run / after a gap: --days 46)"""
 import argparse
 import base64
@@ -43,8 +41,8 @@ def catalogue(s):
 def deliv_of(c, mtype):
     """Day: delivery day from maturity (yyyymm) + displayDay. Weekend: EEX numbers weekends within the month like the
     weeks (short code ends in n = 1..5, no displayDay); returns the Saturday of the n-th weekend whose Sunday falls in
-    the month (the CH week convention). Checked against the Sat/Sun day futures (spot-ensemble
-    CH/results/solar_crash_20261128/check_weekend_mapping.py); the raw maturity and n are kept in the file so another
+    the month (the CH week convention). Checked against the Sat/Sun day futures; the raw maturity and n are kept in
+    the file so another
     convention can be re-mapped without a re-download."""
     y, m = int(str(c["maturity"])[:4]), int(str(c["maturity"])[4:6])
     if mtype == "Day":

@@ -1,4 +1,4 @@
-"""JAO Core day-ahead flow-based probe (Multizone chat, 2 Dec 2026), part 3: presolved filter, Swiss elements,
+"""JAO Core day-ahead flow-based probe (2 Dec 2026), part 3: presolved filter, Swiss elements,
 size per day, publication time (lastModifiedOn) of recent delivery days. Prints counts, sizes, field names and
 timestamps only (public logs), never values."""
 import gzip, io, json

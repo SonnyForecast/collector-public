@@ -2,7 +2,7 @@
 """River discharge and water levels that matter for power: hydro (run-of-river), cooling water of nuclear and thermal
 plants, and Rhine shipping of coal / oil (low water at Kaub raises freight costs and can limit coal plants).
 
-Two free sources (29 Nov 2026, scarcity chat):
+Two free sources (29 Nov 2026):
   1. GloFAS river discharge via the Open-Meteo Flood API (Copernicus CEMS GloFAS v4, ~5 km grid; free tier,
      non-commercial; CC BY 4.0 upstream): daily m3/s from 2015 at fixed points, plus each day's forecast (30 days)
      archived with its issue date so later tests can use only what was known.
@@ -18,7 +18,7 @@ before use (a wrong cell shows up as a mean far from the river's).
     python collect_rivers.py --history        # GloFAS 2015-01-01 .. today
     python collect_rivers.py --snap           # (5 Dec 2026) find each point's main-river cell, then its history
 
-Cell snapping (--snap, added 5 Dec 2026, multizone river tests): the fixed coordinates above land on side cells for
+Cell snapping (--snap, added 5 Dec 2026): the fixed coordinates above land on side cells for
 most big rivers (Rhine, Danube, Rhône at Bugey / Tricastin, Garonne, Meuse, Po, Ticino: long-term means of 0–3 m3/s).
 --snap searches the 7 x 7 GloFAS cells (0.05°) around each point and keeps the one whose 2023 mean discharge is closest
 (log scale) to the station's known long-term mean (EXPECTED below), writes the choice to data/rivers/glofas_cells.csv

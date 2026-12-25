@@ -1,6 +1,6 @@
 name: High-resolution weather probe
 # ICON-D2 / ICON-CH2 / AROME / AIFS: when each morning run is really published, and what the Open-Meteo single-runs
-# archive holds (probes/hires_weather_probe.py; thread "Add high-resolution morning weather runs", 7 Dec 2026).
+# archive holds (probes/hires_weather_probe.py, 7 Dec 2026).
 # Manual, or on a push to branch hires-weather. Public repo: free minutes; no data written; public log shows names, counts and times only.
 on:
   push:

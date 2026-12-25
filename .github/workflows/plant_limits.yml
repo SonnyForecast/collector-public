@@ -1,7 +1,7 @@
 name: Plant limits (river temperature, Rhine gauges, EDF unavailabilities)
 
-# Added 21 Dec 2026 (thread "Collect river and Rhine data for plant limits"): inputs for the heatwave nuclear-derating
-# and Rhine low-water coal terms. collectors/collect_plant_limits.py + collect_hydro_ch.py part foen_wt.
+# Added 21 Dec 2026: inputs for nuclear river-cooling and Rhine low-water limits. collectors/collect_plant_limits.py +
+# collect_hydro_ch.py part foen_wt.
 #   hourly 04-20 UTC : French river flows at the plants (hubeau_q: real-time hourly + daily means), Kaub / Koblenz / Köln / Duisburg / Emmerich water-level forecasts (pegel_fc), EDF SA
 #                      unavailabilities (edf_unav, live monthly files) and REMIT messages (edf_msgs), each with the
 #                      time it was first seen

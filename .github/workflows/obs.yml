@@ -1,8 +1,8 @@
 name: Weather observations (MeteoSwiss SMN hourly)
 
-# Added 7 Dec 2026 (thread "Score our own weather and load forecasts daily"): collectors/collect_obs.py, hourly
-# temperature / global radiation / 10 m wind at the SMN stations nearest the CH weather points, to score every weather
-# forecast source per run time. Daily 05:47 UTC (yesterday complete); dispatch with history=1 for the backfill.
+# Added 7 Dec 2026: collectors/collect_obs.py, hourly
+# temperature / global radiation / 10 m wind at the SMN stations nearest the CH weather points. Daily 05:47 UTC
+# (yesterday complete); dispatch with history=1 for the backfill.
 # A pull request that changes the collector runs it once on real data in dry-run mode (counts only, nothing written).
 # Public repository: free minutes; logs show counts, dates and station codes only.
 on:

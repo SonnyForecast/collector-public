@@ -11,7 +11,7 @@ Two models in the archive (column `model`):
             pgrb2ap5|pgrb2bp5/gec00.t00z.pgrb2[a|b].0p50.f<LLL>. Radiation converted to the 3-h mean ending at the
             step as in the reforecast collector (ghi_span_h = 3).
 Fields: 100 m wind (pgrb2b), 2 m temperature and surface short-wave (pgrb2a). Points = nearest grid cell, so v11
-values are coarser than v12 / reforecast / ENS: use a weather-source flag or mapping when training on the splice.
+values are coarser than v12 / reforecast / ENS: use a weather-source flag or mapping for the splice.
 
 Stored in HPFC-data data/weather_fc/history_gefs_op/ (layout and columns of history_gefs_rf, plus model, ghi_span_h):
   points/<point>/<yyyy-mm>.csv.gz, regions/<region>/<yyyy-mm>.csv.gz

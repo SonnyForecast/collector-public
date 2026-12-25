@@ -1,6 +1,5 @@
 name: NTC publication-time probe
-# When are the day-ahead capacities of the Swiss borders published (createdDateTime)? Decides whether the 07:00 or
-# 10:30 run may use them.
+# When are the day-ahead capacities of the Swiss borders published (createdDateTime)?
 on:
   workflow_dispatch: {}
 permissions:

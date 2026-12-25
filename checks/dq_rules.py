@@ -1,27 +1,26 @@
 """Rules for the automated data-quality job (checks/dq_check.py, workflow data_quality.yml).
 
-Units and resolution (user, 4 Dec 2026): collectors check the units ENTSO-E declares (MW power, EUR/MWh) before
+Units and resolution (4 Dec 2026): collectors check the units ENTSO-E declares (MW power, EUR/MWh) before
 storing (entsoe_api.check_units); the daily check flags a change of time step (15 / 30 / 60 min) and isolated
 x2 / x4 jumps (sub-hourly values summed instead of averaged, energy stored as power).
 
-Time zones (user, 4 Dec 2026): every series is stored in UTC; the daily check flags non-UTC offsets, wrong row counts
+Time zones (4 Dec 2026): every series is stored in UTC; the daily check flags non-UTC offsets, wrong row counts
 on DST days, hour shifts (solar timing, lag against a second copy) and price holes off the CET delivery day
 (checks/dq_time.py).
 
-Fix rule decided by the user on 2 Dec 2026 ("safe fixes only, flag the rest"):
+Fix rule (2 Dec 2026): safe fixes only, flag the rest.
 - Auto-fix only safe, reversible cases: re-fetch missing or late data from the original source (which also takes up
   official source revisions) and re-run a collector after a timeout or failed window.
 - Never interpolate, clip or overwrite values in stored history.
-- Flag outliers, unit or time shifts, duplicates and long gaps for review; the user is told and offered ways to resolve.
+- Flag outliers, unit or time shifts, duplicates and long gaps for review.
 - Log every fix with a before / after record (HPFC-data quality/dq_fixlog.csv).
-- A series that is stale or fails a check is marked "blocked" in quality/dq_status.json; forecast code that reads it
-  falls back as it already does.
+- A series that is stale or fails a check is marked "blocked" in quality/dq_status.json.
 
 This repository is public: no data values here, only names, limits and options.
 """
 import re
 
-# How many automatic re-fetches one problem gets before it is flagged to the user, and how many workflow dispatches
+# How many automatic re-fetches one problem gets before it is flagged, and how many workflow dispatches
 # one run may start (Actions minutes).
 MAX_ATTEMPTS = 2
 MAX_DISPATCH_PER_RUN = 6
@@ -35,7 +34,7 @@ VALUE_BASE_D = 53
 PRICE_MIN, PRICE_MAX = -500.0, 4000.0      # SDAC harmonised min / max clearing price (EUR/MWh)
 OUT_K = 1.0       # volume outlier: beyond the base max (min) by more than OUT_K x the base range (not prices)
 UNIT_RATIO = 200.0                         # mean of the recent days vs the base days (kW <-> MW is x1000)
-# "Small relative to the zone" (user, 2 Dec 2026): a column is checked for unit shifts and outliers only where its size
+# "Small relative to the zone" (2 Dec 2026): a column is checked for unit shifts and outliers only where its size
 # matters for the zone. Zone size = sum of the mean absolute values of all volume columns of the file over the base
 # days (generation file: total generation of the zone; load file: the zone's load; flows file: all Swiss borders).
 ZONE_SHARE = 0.005                         # ignore values / columns below 0.5 % of the zone size
@@ -75,8 +74,7 @@ FIXES = [
 ]
 EUROPE_PART = {"gen": "gen", "load": "load", "price": "price"}
 
-# Flags the user has reviewed and accepted (problem id prefix, reason, date). They are reported as notes, not again
-# as problems. Added only on the user's choice.
+# Flags reviewed and accepted (problem id prefix, reason, date). They are reported as notes, not again as problems.
 ACCEPTED = [
     ("outlier:entsoe/europe/gen_SE_1.csv", "SE_1 'other' ~94 MW since 1 Dec, same at the source (ENTSO-E copy)",
      "2026-12-04, user"),
@@ -88,9 +86,9 @@ ACCEPTED = [
      "3 quarter-hours left empty", "2026-12-05, user"),
     ("outlier:entsoe/europe/gen_NO_4.csv", "NO_4 gas ~138 -> ~70 MW 3 Dec 12:00 - 4 Dec 02:00 UTC 2026, a plant dip "
      "(similar dips Mar / Jun 2026), values kept", "2026-12-08, user"),
-    # CH actual load from ENTSO-E (user, input audit 4 Dec 2026 14:45/14:53 UTC): readers use Swissgrid where it exists,
-    # else ENTSO-E with hours outside 0.8-1.25 x the TSO forecast replaced by that forecast (spot-ensemble PRs 31, 32);
-    # live inputs blank values outside 0.4-2.5 x the 28-day median (collector-public PR 47). Stored values kept.
+    # CH actual load from ENTSO-E (4 Dec 2026): readers use Swissgrid where it exists,
+    # else ENTSO-E with hours outside 0.8-1.25 x the TSO forecast replaced by that forecast;
+    # live inputs blank values outside 0.4-2.5 x the 28-day median. Stored values kept.
     ("load_ratio:entsoe/load_CH", "CH actual load outside 0.8-1.25 x forecast: handled by readers (Swissgrid / "
      "forecast replacement)", "2026-12-04, user"),
     ("outlier:entsoe/load_CH.csv", "CH actual load spike (e.g. 3 Dec 2026 23:00 UTC), same at the ENTSO-E source; "
@@ -116,7 +114,7 @@ ACCEPTED = [
      "the source; readers treat a lone nuclear zero as missing (rule for 7 Jan 2027), stored value kept", "2026-12-23, user"),
 ]
 
-# What the user is offered for each kind of problem: (option, consequence). The first option marked "*" is the
+# Options for each kind of problem: (option, consequence). The first option marked "*" is the
 # recommendation unless the daily review finds better evidence (e.g. an independent copy has the data).
 OPTIONS = {
     "stale": [

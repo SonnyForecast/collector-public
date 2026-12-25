@@ -1,4 +1,4 @@
-"""Copy the weather grid folders from the main data dataset to their own private dataset (user, 22 Dec 2026: the
+"""Copy the weather grid folders from the main data dataset to their own private dataset (22 Dec 2026: the
 grids were 7.1 of 10 GB of SonnyCrockettWeather/hpfc-data) and check the copy file by file.
 
   python collectors/grid_move.py copy   --model gfs|ens   download one grid folder, upload it to the new dataset

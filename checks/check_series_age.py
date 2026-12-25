@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Last-timestamp age check for every scheduled data series in the private HPFC-data repo (data/).
 
-Moved 1 Dec 2026 from HPFC-data (check_data_health.py section 7, written by the data-quality chat) to collector-public:
+Moved 1 Dec 2026 from HPFC-data to collector-public:
 HPFC-data is written by collector workflows only. Runs daily in `series_age.yml`, which checks out HPFC-data read-only
 and sets DATA_ROOT. This repository is public: the output holds series names, timestamps and ages only, never values.
 
@@ -117,7 +117,7 @@ KNOWN = [
 ]
 
 
-# backup sources (user choice, 4 Dec 2026): a HOLE (not staleness) in these series is a note, not a problem, when the
+# backup sources (4 Dec 2026): a HOLE (not staleness) in these series is a note, not a problem, when the
 # backup file has a value for every hour of it. (series name, backup glob with {year}, backup value column)
 BACKUP = {
     # 5 Dec 2026: load derived from Energinet production + net imports (collect_energinet.py --balance); the

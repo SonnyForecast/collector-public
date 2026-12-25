@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""As-fetched data vintages (thread "Keep as-fetched data next to corrected data", user go 7 Dec 2026).
+"""As-fetched data vintages (7 Dec 2026).
 
 Why: most collectors overwrite their files with the latest source values (TSO revisions, re-published forecasts,
-dropped points), so a backtest reading those files sees corrected data it could not have had at the issue time.
+dropped points), so those files do not show what was known at an earlier time.
 This module keeps, next to the current files and never instead of them, three things:
 
   L0 raw as-fetched  data/vintage/raw/<tag>/<yyyy-mm>/<yyyymmddTHHMMSSZ>.csv.gz
@@ -14,9 +14,9 @@ This module keeps, next to the current files and never instead of them, three th
   L2 revised         data/vintage/revised/<yyyy-mm-01>/<same relative path as the current file>.csv.gz
                      on the 1st of each month the last REVISED_DAYS days re-fetched from the sources into an empty
                      folder (pure source values, no merge with stored ones), written as a dated snapshot (`revised`).
-  L1 cleaned         not stored: rebuilt on read by the backtest reader (spot-ensemble CH/harness/vintage.py) from L0
+  L1 cleaned         not stored: rebuilt on read from L0
                      plus logged deterministic rules. Holes are left missing or filled from a second real source,
-                     tagged (user's card, 7 Dec 2026 09:42 UTC); never made-up or model-made values.
+                     tagged; never made-up or model-made values.
 
 Workflow use (any collector workflow, data checkout in DATA_ROOT):
     python vintage.py stash   --root $DATA_ROOT --stash $RUNNER_TEMP/vstash        # before the collectors run
@@ -46,7 +46,7 @@ import pandas as pd
 
 RAW = Path("data/vintage/raw")
 REVISED = Path("data/vintage/revised")
-REVISED_DAYS = 42            # user, 7 Dec 2026: "the 1st of each month, the 6 weeks back"
+REVISED_DAYS = 42            # 6 weeks (7 Dec 2026)
 BASELINE_DAYS = 60           # first capture of a file without stash/history: keep only its last 60 days as baseline
 TOL = 1e-6                   # values are stored rounded; smaller differences are float noise
 
@@ -70,8 +70,8 @@ WATCH = [
     ("data/ida/*/*_{Y}.csv.gz", ["ts_utc"]),
     ("data/hydro_ch/meteoswiss_*_daily.csv", ["date"]),
     ("data/rivers/glofas_discharge_daily.csv", ["date"]),
-    # CH balancing (thread "Collect Swissgrid aFRR tender data", 17 Dec 2026): capture time of every aFRR / mFRR
-    # capacity and energy price, volume and tender result = upper bound of when it was published (no look-ahead)
+    # CH balancing (17 Dec 2026): capture time of every aFRR / mFRR
+    # capacity and energy price, volume and tender result = upper bound of when it was published
     ("data/entsoe/balancing/*_{Y}.csv.gz", ["ts_utc"]),
     ("data/swissgrid/balance/control_energy_{Y}.csv.gz", ["ts_utc"]),
     ("data/swissgrid/balance/control_area_balance_{Y}.csv.gz", ["ts_utc"]),

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """EXAA day-ahead auction prices (10:15 CET auction, ENTSO-E sequence 2) for AT and DE_LU, native resolution.
 
-The EXAA auction clears before the Swiss day-ahead gate (11:00), so its prices for day D are known at a ~10:30 issue
-on D−1 (spot-ensemble: candidate issue time). ENTSO-E documentType A44 with
+The EXAA auction clears before the Swiss day-ahead gate (11:00). ENTSO-E documentType A44 with
 classificationSequence_AttributeInstanceComponent.position=2 (sequence 1 = SDAC).
 Writes data/entsoe/exaa_<zone>.csv: ts_utc (interval start), resolution_min, price_eur_mwh. Months already stored
 completely are skipped (a month with more than one day missing is fetched again); the last 45 days are refreshed every run. Logs show counts and dates only.

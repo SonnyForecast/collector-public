@@ -3,7 +3,7 @@
 
 GitHub cron is unreliable for this repo: 27 Nov - 4 Dec 2026 scheduled runs started a median ~9 h late and many fires
 never came (data_quality / jao_core / ida 1 of 8, rte 4 of 122). workflow_dispatch starts at once. This script is run
-by dispatch_due.yml, which Modal's crons (reliable, Europe/Zurich) dispatch several times a day; its own GitHub cron is
+by dispatch_due.yml, which an external scheduler dispatches several times a day; its own GitHub cron is
 only a backup tick.
 
 For each workflow in .github/workflows with a `schedule`, it finds the latest cron fire <= now (UTC, the workflow's
@@ -31,9 +31,9 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "SonnyForecast/collector-public")
 WF_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows")
 MAX_AGE_H = 20
 STAGGER_S = 90   # seconds between two dispatches (40 until 20 Dec 2026: ~10 jobs in 6 min still hit the HF 1,000 calls / 5 min quota)
-# started elsewhere: Modal dispatches them at fixed times (CH/modal/app.py), or this workflow itself
+# started elsewhere: an external scheduler dispatches them at fixed times, or this workflow itself
 SKIP = {"dispatch_due.yml", "eex_day.yml", "live_probe.yml"}
-# Modal prep_cron starts these itself at 05:15 Zurich (energy_charts parts=load, eex_settlements) for the 07:00 run;
+# the external scheduler starts these itself at 05:15 Zurich (energy_charts parts=load, eex_settlements);
 # never start them here between 05:10 and 06:35 Zurich, so nothing queues in front of those runs
 QUIET = {"energy_charts.yml": ("05:10", "06:35"), "eex_settlements.yml": ("05:10", "06:35")}
 ZH = ZoneInfo("Europe/Zurich")

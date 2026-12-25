@@ -1,5 +1,5 @@
-"""EPEX SPOT day-ahead aggregated curves from the public market-results page (research only, internal use; see the
-project doc claude/data-licences.md). Added 1 Dec 2026 (Bid-curve chat, Sheet tasks 54/55).
+"""EPEX SPOT day-ahead aggregated curves from the public market-results page (research only, internal use). Added 1
+Dec 2026.
 
 The page serves only a window of about three delivery days, so this runs daily and keeps what it sees.
 One page per area and delivery day holds the whole day: drupalSettings.charts.aggregated (demand / supply step

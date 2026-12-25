@@ -1,7 +1,6 @@
 name: EXAA publication-time probe
-# When do tomorrow's EXAA 10:15 prices appear on exaa.at, ENTSO-E and APG? Started every 5 min 10:00–14:00 Zurich by a
-# Modal cron (spot-ensemble CH/modal/app.py exaa_probe_cron; GitHub cron is hours late). Manual runs too. Remove after
-# a few days once task 8 (10:30 live run) has its answer.
+# When do tomorrow's EXAA 10:15 prices appear on exaa.at, ENTSO-E and APG? Started every 5 min 10:00–14:00 Zurich by
+# an external scheduler (GitHub cron is hours late). Manual runs too.
 on:
   workflow_dispatch: {}
 permissions:

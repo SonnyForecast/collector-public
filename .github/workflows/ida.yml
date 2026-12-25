@@ -1,6 +1,6 @@
 name: Intraday auctions 15-min (IDA, DE opening auction)
 
-# Task 17 (spot-ensemble): 15-min intraday-auction prices. Energy-Charts DE 15-min chart (EPEX opening auction from
+# 15-min intraday-auction prices. Energy-Charts DE 15-min chart (EPEX opening auction from
 # Dec 2014, IDA1-3 from Jun 2024) and Nord Pool data portal IDA1-3 for NL, BE, AT, FR, DE-LU.
 # Daily 13:17 UTC: last 21 days. Manual: backfill with parts / from / to; dry = structure and counts only.
 # Data: private HPFC-data data/ida/. Logs show counts and dates only.
@@ -67,7 +67,7 @@ jobs:
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # as-fetched vintages (thread "Keep as-fetched data next to corrected data", 7 Dec 2026): copy the watched
+          # as-fetched vintages (7 Dec 2026): copy the watched
           # files now, write every new / changed value with its capture time before each commit (collectors/vintage.py)
           VT="python $GITHUB_WORKSPACE/collectors/vintage.py"
           $VT stash --root . --stash $RUNNER_TEMP/vstash || echo "::warning::vintage stash failed"

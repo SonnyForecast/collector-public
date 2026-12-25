@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Inputs for plant limits: river water temperature at nuclear sites, Rhine gauges and the Kaub forecast, EDF
-unavailabilities and REMIT messages (heat / low-flow warnings). Added 21 Dec 2026 (thread "Collect river and Rhine data
-for plant limits"; heatwave nuclear derating + Rhine low-water coal terms of the country ensembles).
+unavailabilities and REMIT messages (heat / low-flow warnings). Added 21 Dec 2026.
 
 Every live value is stored with first_seen_utc = the run that first saw it (an upper bound of its publication time), so
 backtests can use only what was known at the issue time. History backfills leave first_seen_utc empty where the source
@@ -28,7 +27,7 @@ Parts (default: all live parts; --history adds the backfill of the parts that ha
                data/river_temp/hubeau_temp.csv                   station, ts (date + hour as served), temp_c,
                                                                  first_seen_utc (empty for the backfill)
                data/river_temp/hubeau_stations.csv
-  hubeau_q   (21 Dec 2026, user: fresh inputs) Hub'Eau hydrometry (Licence Ouverte 2.0), river FLOW at the gauge next to
+  hubeau_q   (21 Dec 2026) Hub'Eau hydrometry (Licence Ouverte 2.0), river FLOW at the gauge next to
              each river-cooled EDF plant (list STATIONS_Q). Daily mean QmnJ (m3/s) with the source's production time
              date_prod (the day-D mean is produced at about D+1 22:45 UTC, so at a D−1 morning issue the last daily
              mean is D−3), and real-time flow (observations_tr, 5–60 min, ~1 h late) as hourly means with first-seen

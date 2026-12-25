@@ -6,7 +6,7 @@ name: Weather forecast grid history (NOAA GFS / ECMWF IFS ENS, dynamical.org)
 #   model ens: ECMWF IFS ENS from Oct 2020, leads 21-72 h 3-hourly, member mean / sd, cells inside the ENS box
 #              (collect_ecmwf_ens_history.py --set grid) -> history_ens_grid/
 # Output data/weather_fc/<dir>/<yyyy-mm>/<CC>.parquet in the private dataset SonnyCrockettWeather/hpfc-weather-grid
-# (own dataset since 22 Dec 2026, user; same paths as before in hpfc-data). Own concurrency group per model, so the
+# (own dataset since 22 Dec 2026; same paths as before in hpfc-data). Own concurrency group per model, so the
 # daily point runs are never held up. Dispatch only (backfill by ranges).
 on:
   workflow_dispatch:
@@ -61,7 +61,7 @@ jobs:
       - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_DATA_REPO: SonnyCrockettWeather/hpfc-weather-grid   # grids have their own dataset (user, 22 Dec 2026)
+          HF_DATA_REPO: SonnyCrockettWeather/hpfc-weather-grid   # grids have their own dataset (22 Dec 2026)
         working-directory: ${{ github.workspace }}
         run: |
           if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi

@@ -5,13 +5,12 @@ Builds on check_series_age.py (same series list, limits and known source gaps) a
 1. value checks on hourly series: prices outside the SDAC limits, robust outliers in volumes, unit shifts, frozen
    feeds, duplicate timestamps, timestamps off the 15-min grid (newest data only: the last 7 days); time zones
    (dq_time.py: UTC offsets, DST days, hour shifts against solar noon and a second copy, SDAC delivery days);
-   run-input timing (dq_timing.py: was each input in the repo before the 07:00 run read it; shadows as notes);
-2. safe fixes (rule decided by the user, 2 Dec 2026; see dq_rules.py): a stale series or a short hole whose collector
+   run-input timing (dq_timing.py: was each input in the repo in time);
+2. safe fixes (see dq_rules.py): a stale series or a short hole whose collector
    is known gets that collector's workflow re-run (re-fetch from the original source), at most MAX_ATTEMPTS times;
    nothing in stored history is ever changed by this job;
-3. a fix log with before / after records, a per-series status for forecast code (ok / blocked), and a report of every
-   problem that needs the user, each with options to resolve it. A daily Claude review reads the report and asks the
-   user in the project.
+3. a fix log with before / after records, a per-series status (ok / blocked), and a report of every
+   problem that needs a review, each with options to resolve it.
 
 Outputs (in the private repo, written by the workflow): quality/dq_report.json, quality/dq_status.json,
 quality/dq_state.json, quality/dq_fixlog.csv. This repository and its logs are public: the printed summary holds
@@ -137,7 +136,7 @@ def value_checks(stem, path, tcol, now):
     if off:
         out.append(("misaligned", min(off).strftime("%Y-%m-%d"),
                     f"{len(off)} timestamps off the 15-min grid since {min(off):%Y-%m-%d %H:%M} UTC"))
-    # time resolution (user rule, 4 Dec 2026): the step between stored rows must not change (15 / 30 / 60 min)
+    # time resolution (4 Dec 2026): the step between stored rows must not change (15 / 30 / 60 min)
     def step_mode(ts):
         d = [int((b - a).total_seconds() // 60) for a, b in zip(ts, ts[1:]) if b > a]
         return max(set(d), key=d.count) if d else None
@@ -207,7 +206,7 @@ def value_checks(stem, path, tcol, now):
         span = hi_ - lo
         if span > 0:
             hi = [t for t, v in rec if (v > hi_ + R.OUT_K * span or v < lo - R.OUT_K * span)
-                  and abs(v) > floor]      # small relative to the zone (user, 2 Dec)
+                  and abs(v) > floor]      # small relative to the zone (2 Dec)
             if hi:
                 out.append(("outlier", c, f"{c}: {len(hi)} values far outside the range of the {R.VALUE_BASE_D} days "
                                           f"before, first {min(hi):%Y-%m-%d %H:%M} UTC"))
@@ -236,7 +235,7 @@ def value_checks(stem, path, tcol, now):
         if longest_run(vals) >= R.FLAT_RUN and longest_run(base) < R.FLAT_RUN:
             out.append(("flat", c, f"{c}: the same value repeated {longest_run(vals)} times in a row in the last "
                                    f"{R.VALUE_RECENT_D} days (frozen feed?)"))
-    # time zones (user, 4 Dec 2026): UTC offsets, DST days, hour shifts, SDAC delivery days (checks/dq_time.py)
+    # time zones (4 Dec 2026): UTC offsets, DST days, hour shifts, SDAC delivery days (checks/dq_time.py)
     rel = Path(path).relative_to(sa.DATA).as_posix() if Path(path).is_absolute() else str(path)
     out += dq_time.time_checks(path, tcol, rel, rows, cols, sa.DATA, rec0 - timedelta(days=R.VALUE_BASE_D))
     return out
@@ -307,7 +306,7 @@ def scan(now):
                         add(f"{kind}:{fstem}", kind, label, fstem, rel, "; ".join(sums))
                 except (OSError, ValueError, EOFError) as e:
                     add(f"unreadable:{stem}", "unreadable", label, stem, rel, f"value check failed ({type(e).__name__})")
-    # input timing against the forecast runs (user, 5 Dec 2026)
+    # input arrival times (5 Dec 2026)
     try:
         tprobs, tnotes = dq_timing.timing_checks(sa.ROOT, now)
         notes += tnotes
@@ -341,7 +340,7 @@ def dispatch(wf, inputs):
 
 
 def plan(items, state, now, info):
-    """Decide per problem: auto-fix (dispatch), flag to the user, or wait. Updates `state` in place.
+    """Decide per problem: auto-fix (dispatch), flag for review, or wait. Updates `state` in place.
     Returns (dispatches {(wf, inputs_json): [ids]}, fixlog rows for problems that cleared)."""
     log = []
     # problems that cleared since the last run: log fixes with before / after
@@ -447,7 +446,7 @@ def write_outputs(out, now, items, notes, info, state, log):
               "series": {s: {"status": "blocked" if s in blocked else "ok", **v} for s, v in sorted(info.items())}}
     (out / "dq_status.json").write_text(json.dumps(status, indent=1) + "\n", encoding="utf-8")
     # e-mail (red run) only once per flag: a flag already reported in an earlier run stays in the report but turns
-    # the run red no more (user, 11 Dec 2026: repeated failure e-mails for flags waiting on the user)
+    # the run red no more (11 Dec 2026)
     new_flags = []
     for it in flagged:
         st = state.get(it["id"])

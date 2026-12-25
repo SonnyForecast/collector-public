@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""JAO Core day-ahead flow-based market coupling data (Multizone chat, 2 Dec 2026).
+"""JAO Core day-ahead flow-based market coupling data (2 Dec 2026).
 
 Source: JAO publication tool, Core region, day-ahead (https://publicationtool.jao.eu/core/api/data/<endpoint>,
 public, no token). Since 11 Mar 2026 Swissgrid takes part in the Core day-ahead capacity calculation ("DA CH
@@ -23,7 +23,7 @@ UTC) and the fetch time. Use lastModifiedOn for point-in-time rules. Measured 30
     final parameters for D    ~08:50–09:00 UTC on D−1 -> known at the 10:25 CET issue, not at 07:00
     shadow prices / net positions ~12:08 UTC on D−1  -> after the SDAC auction (lags only)
 
-Other regions (added 7 Dec 2026, Best-inputs thread; default region core = output above unchanged):
+Other regions (added 7 Dec 2026; default region core = output above unchanged):
     --region nordic   Nordic flow-based (publicationtool.jao.eu/nordic, from 29 Oct 2024): maxNetPos, maxExchanges,
                       netPos, borderFlowSDAC -> data/jao/nordic/<part>/...   (final domain ~08:16 UTC on D-1)
     --region ibwt     Italy-North borders (IBWT, NTC-based): CCR_FinalTtcNtc (final TTC/NTC IT<->AT/CH/FR/SI),

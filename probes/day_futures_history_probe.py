@@ -1,4 +1,4 @@
-"""Task 51 probe: is EEX day-future history before Oct 2026 reachable? (1) EEX public table-data for expired day
+"""Probe: is EEX day-future history before Oct 2026 reachable? (1) EEX public table-data for expired day
 contracts (shortCode FCdd / maturity yyyymm; EEX's catalogue lists only the last ~45 days); (2) Energy-Charts
 price_futures for a day product. Prints what answers; writes nothing."""
 import requests

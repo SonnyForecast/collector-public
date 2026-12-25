@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """First-seen times and as-fetched versions of the TSO day-ahead load forecasts (ENTSO-E A65 / A01) for delivery day
-D = tomorrow (Europe/Zurich), zones CH, DE_LU, FR (= RTE's forecast), AT, IT_NORTH (thread "Build CH balancing and
-fundamentals forecasts", 9 Dec 2026: when are the TSO load forecasts available, and can one feed the 10:55 run?).
+D = tomorrow (Europe/Zurich), zones CH, DE_LU, FR (= RTE's forecast), AT, IT_NORTH (9 Dec 2026: when are the TSO load
+forecasts available?).
 
 Each run fetches D's forecast and appends to data/entsoe/loadfc_seen/<yyyy-mm>.csv.gz one row per quarter-hour /
 hour value ONLY when that zone's D forecast differs from the last stored version (new or revised):
     fetched_utc, zone, target_day, version (1, 2, ...), ts_utc, mw
 so the first fetched_utc per (zone, target_day) is an upper bound of the publication time, and later versions keep
-what a forecaster could have read at each time (point-in-time scoring). GitHub cron starts late at times: the bound
+what a forecaster could have read at each time (point-in-time). GitHub cron starts late at times: the bound
 is loose by the start delay (logged). Logs print counts and times only.
     python collect_loadfc_seen.py            # D = tomorrow
     python collect_loadfc_seen.py --dry-run  # fetch, print counts, write nothing
     python collect_loadfc_seen.py --actuals [--dry-run]   # first-seen log of ENTSO-E actuals (see actuals())
-Licence: ENTSO-E load forecast is on the free re-use list (CC BY 4.0, claude/data-licences.md)."""
+Licence: ENTSO-E load forecast is on the free re-use list (CC BY 4.0)."""
 import argparse
 import gzip
 import hashlib

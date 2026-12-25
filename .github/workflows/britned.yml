@@ -1,6 +1,6 @@
 name: BritNed GB-NL daily auctions (Empire API)
 # BritNed's day-ahead explicit capacity auctions from its own platform Empire (public API, no key):
-# collect_britned.py (BritNed thread, 20 Dec 2026). BritNed left JAO on 18 Sep 2023; Empire has it from 21 Sep 2023.
+# collect_britned.py (20 Dec 2026). BritNed left JAO on 18 Sep 2023; Empire has it from 21 Sep 2023.
 # Data -> data backend data/britned/ (same format and column names as data/jao/borders_gb/). Bidding closes 09:10
 # Zurich, provisional results 09:15, final 09:45: runs 09:55 Zurich in winter and summer (08:55 / 07:55 UTC) plus a
 # 10:45 UTC catch-up. Manual dispatch with backfill = true fetches every auction not yet stored (~2,370 auctions,

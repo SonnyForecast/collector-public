@@ -1,11 +1,10 @@
 name: Telescope Energy CH benchmark (public API)
-# Added 5 Dec 2026 (thread "Switch CH runs to 09:00, 10:00 and 10:55", user approved a daily head-to-head): the
-# competitor's public CH 15-min forecast (10:55, after delivery) and its MAE per decision time (09:00 / 10:00 / 10:55)
-# per delivery day, for spot-ensemble live scoring. Public API without key; history only 14 days -> daily.
-# Since 9 Dec 2026 also Telescope's CH FCR capacity-price forecast (--product fcr-ch, benchmark for our CH FCR forecast).
+# Added 5 Dec 2026: the public CH 15-min forecast (after delivery) and its MAE per decision time per delivery day.
+# Public API without key; history only 14 days -> daily.
+# Since 9 Dec 2026 also the CH FCR capacity-price forecast (--product fcr-ch).
 # Since 20 Dec 2026 also DE-LU / AT / FR day-ahead prices (--product price) and the DE/AT fundamentals MW forecasts
-# (--product mw), for benchmarking (thread "Compare our weather forecasts with Telescope's").
-# Since 20 Dec 2026 also NL / BE / CZ / DK1 / DK2 prices (thread "Collect Telescope forecasts for more zones"); a zone
+# (--product mw).
+# Since 20 Dec 2026 also NL / BE / CZ / DK1 / DK2 prices; a zone
 # without an MAE file is backfilled from the API's performance history on its first run.
 # Data go to the private data repo; logs show counts and days only.
 on:
@@ -59,7 +58,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rc=0
           python $GITHUB_WORKSPACE/collectors/collect_telescope.py || rc=1
-          python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product fcr-ch || rc=1   # CH FCR benchmark (9 Dec 2026)
+          python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product fcr-ch || rc=1   # CH FCR (9 Dec 2026)
           for z in de-lu at fr nl be cz dk1 dk2; do                                            # 20 Dec 2026
             python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product price --zone $z || rc=1
           done
