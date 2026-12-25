@@ -1,11 +1,7 @@
-name: Telescope Energy CH benchmark (public API)
-# Added 5 Dec 2026: the public CH 15-min forecast (after delivery) and its MAE per decision time per delivery day.
-# Public API without key; history only 14 days -> daily.
-# Since 9 Dec 2026 also the CH FCR capacity-price forecast (--product fcr-ch).
-# Since 20 Dec 2026 also DE-LU / AT / FR day-ahead prices (--product price) and the DE/AT fundamentals MW forecasts
-# (--product mw).
-# Since 20 Dec 2026 also NL / BE / CZ / DK1 / DK2 prices; a zone
-# without an MAE file is backfilled from the API's performance history on its first run.
+name: Reference day-ahead curves (public API)
+# Daily: the API keeps 14 days of history. CH, eight more zones, CH FCR and DE/AT wind / solar / load (MW).
+# A zone without an MAE file is backfilled from the API's performance history on its first run.
+# The API address and output file prefix are read from tools/price_ref.json in the private data repo.
 # Data go to the private data repo; logs show counts and days only.
 on:
   schedule:
@@ -23,7 +19,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: telescope
+  group: price_ref
   cancel-in-progress: false
 jobs:
   collect:
@@ -57,15 +53,15 @@ jobs:
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_telescope.py || rc=1
-          python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product fcr-ch || rc=1   # CH FCR (9 Dec 2026)
+          python $GITHUB_WORKSPACE/collectors/collect_price_ref.py || rc=1
+          python $GITHUB_WORKSPACE/collectors/collect_price_ref.py --product fcr-ch || rc=1   # CH FCR (9 Dec 2026)
           for z in de-lu at fr nl be cz dk1 dk2; do                                            # 20 Dec 2026
-            python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product price --zone $z || rc=1
+            python $GITHUB_WORKSPACE/collectors/collect_price_ref.py --product price --zone $z || rc=1
           done
-          python $GITHUB_WORKSPACE/collectors/collect_telescope.py --product mw || rc=1
+          python $GITHUB_WORKSPACE/collectors/collect_price_ref.py --product mw || rc=1
           git add data/competitor 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
-          git commit -q -m "telescope $(date -u +%Y-%m-%d) (collector-public)"
+          git commit -q -m "price_ref $(date -u +%Y-%m-%d) (collector-public)"
           for i in 1 2 3 4 5; do
             if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
             sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
