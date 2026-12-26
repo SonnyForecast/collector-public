@@ -53,7 +53,30 @@ def fetch(token, eic, process, start, end):
 
 
 def parse(xml_bytes) -> pd.Series:
-    return entsoe_api.parse_series(xml_bytes)
+    # complete_hours: the newest hour of a fetch can hold only some of its quarters (IT_NORTH, Dec 2026: stored at
+    # 0.5-0.66 x the final value until the next run); such an hour is left out and taken from a later fetch.
+    return entsoe_api.parse_series(xml_bytes, complete_hours=True)
+
+
+# Provisional actual load: hours newer than PROVISIONAL_HOURS whose actual is below MIN_RATIO x the day-ahead forecast
+# are not stored yet (the stored value, if any, is kept; a later run stores the published final value). IT_NORTH
+# publishes the last hour of the local day at about half its final value for several hours (23-26 Dec 2026).
+# Zones not listed are stored as published.
+PROVISIONAL_HOURS = 36
+PROVISIONAL_MIN_RATIO = {"IT_NORTH": 0.7}
+
+
+def drop_provisional(df, zone):
+    lim = PROVISIONAL_MIN_RATIO.get(zone)
+    if lim is None or df.empty or "actual_mw" not in df or "forecast_mw" not in df:
+        return df
+    recent = df.index >= pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=PROVISIONAL_HOURS)
+    low = recent & (df["actual_mw"] < lim * df["forecast_mw"]).to_numpy()
+    if low.any():
+        df = df.copy()
+        df.loc[low, "actual_mw"] = float("nan")
+        print(f"  {zone}: {int(low.sum())} recent actual hours below {lim} x forecast not stored yet")
+    return df
 
 
 # ENTSOE_LOAD_DAYS=N: fetch only the last N days (merged into the stored year files, older values kept). Unset = full
@@ -134,7 +157,7 @@ def main(years, zones=None):
             f = OUT / f"load_{zone}_{y}.csv"
             if f.exists() and y < this - 1:
                 continue
-            df = year(token, zone, eic, y)
+            df = drop_provisional(year(token, zone, eic, y), zone)
             if f.exists():                     # never lose values a failed request did not return
                 prev = pd.read_csv(f, index_col="ts_utc", parse_dates=["ts_utc"])
                 df = df.reindex(columns=list(PROCESS)).combine_first(prev) if len(df) else prev
