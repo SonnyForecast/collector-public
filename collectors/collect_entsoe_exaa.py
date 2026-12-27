@@ -10,6 +10,8 @@ completely are skipped (a month with more than one day missing is fetched again)
     python collect_entsoe_exaa.py 2025-10          # from that month
     python collect_entsoe_exaa.py --sdac 2026-10   # SDAC prices (sequence 1) CH, DE_LU, FR, IT_NORTH, AT ->
                                                    # data/entsoe/sdac_<zone>.csv, backup for Energy-Charts gaps
+27 Dec 2026: SDAC also for NL, BE, CZ, DK_1, DK_2, PL (the other Energy-Charts price zones). A zone without a stored
+file starts at SDAC_NEW_FROM (2019-01), so the first run fills its history; stored zones keep the default start.
 """
 import os
 import sys
@@ -24,7 +26,8 @@ from entsoe_api import EIC, children, find
 DATA_HOME = Path(os.environ.get("DATA_ROOT", Path(__file__).resolve().parent))
 OUT = DATA_HOME / "data" / "entsoe"
 ZONES = ["AT", "DE_LU"]
-SDAC_ZONES = ["CH", "DE_LU", "FR", "IT_NORTH", "AT"]
+SDAC_ZONES = ["CH", "DE_LU", "FR", "IT_NORTH", "AT", "NL", "BE", "CZ", "DK_1", "DK_2", "PL"]
+SDAC_NEW_FROM = pd.Timestamp("2019-01-01")
 SDAC = "--sdac" in sys.argv
 if SDAC:
     sys.argv.remove("--sdac")
@@ -73,13 +76,14 @@ def main():
     for zone in (SDAC_ZONES if SDAC else ZONES):
         f = OUT / f"{'sdac' if SDAC else 'exaa'}_{zone}.csv"
         old = pd.read_csv(f, parse_dates=["ts_utc"]) if f.exists() else pd.DataFrame(columns=["ts_utc", "resolution_min", "price_eur_mwh"])
+        start = SDAC_NEW_FROM if (SDAC and not f.exists() and len(sys.argv) <= 1) else first
         have = set()                                      # months stored complete (a partial month is fetched again)
         if len(old):
             t = pd.to_datetime(old.ts_utc)
             nd = t.dt.normalize().groupby(t.dt.strftime("%Y-%m")).nunique()
             have = {m for m, n in nd.items() if n >= pd.Period(m).days_in_month - 1}
         new = []
-        for m0 in pd.date_range(first, today + pd.Timedelta(days=1), freq="MS"):
+        for m0 in pd.date_range(start, today + pd.Timedelta(days=1), freq="MS"):
             recent = m0 >= (today - pd.Timedelta(days=45)).replace(day=1)
             if m0.strftime("%Y-%m") in have and not recent:
                 continue
