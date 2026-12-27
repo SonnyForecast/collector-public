@@ -87,9 +87,13 @@ jobs:
           commit "energy-charts" || rc=1
           python $C/collect_fuels.py || rc=1
           commit "fuels" || rc=1
-          python $C/collect_entsoe_load.py || rc=1
-          python $C/collect_entsoe_load.py --ring || rc=1
-          commit "entsoe load" || rc=1
           python $C/collect_fundamentals.py --out $RUNNER_TEMP/fundamentals --csv-dir data/energy_charts/fundamentals || rc=1
           commit "energy-charts fundamentals" || rc=1
+          # 27 Dec 2026: the full two-year ENTSO-E load refresh took ~77 min and hit the 90-min job timeout before the
+          # fundamentals step (24-27 Dec). Dispatched runs refresh the last 60 days (ENTSO-E revises load for ~47 days);
+          # the Saturday schedule keeps the full refresh. Fundamentals now run before the load step.
+          LD=60; [ "${{ github.event_name }}" = "schedule" ] && LD=0
+          ENTSOE_LOAD_DAYS=$LD python $C/collect_entsoe_load.py || rc=1
+          ENTSOE_LOAD_DAYS=$LD python $C/collect_entsoe_load.py --ring || rc=1
+          commit "entsoe load" || rc=1
           exit $rc
