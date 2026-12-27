@@ -18,7 +18,9 @@ import requests
 
 API = "https://web-api.tp.entsoe.eu/api"
 EIC = {"CH": "10YCH-SWISSGRIDZ", "DE_LU": "10Y1001A1001A82H", "FR": "10YFR-RTE------C",
-       "IT_NORTH": "10Y1001A1001A73I", "AT": "10YAT-APG------L", "IT": "10YIT-GRTN-----B"}
+       "IT_NORTH": "10Y1001A1001A73I", "AT": "10YAT-APG------L", "IT": "10YIT-GRTN-----B",
+       "NL": "10YNL----------L", "BE": "10YBE----------2", "CZ": "10YCZ-CEPS-----N", "DK_1": "10YDK-1--------W",
+       "DK_2": "10YDK-2--------M", "PL": "10YPL-AREA-----S"}
 
 
 def _scrub(msg):
