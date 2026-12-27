@@ -114,6 +114,10 @@ KNOWN = [
     ("sdac_DE_LU", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (independent ENTSO-E copy checked 20 Dec; collector re-fetch 20 Dec same)"),
     ("NL", "2026-12-18", "2026-12-19", "19 Dec delivery day empty at the source (Energy-Charts; ENTSO-E has the same hole)"),
     ("load_NL", "2026-12-18", "2026-12-19", "actual load 18 Dec 12 UTC - 19 Dec 13 UTC empty at the source (independent ENTSO-E copy checked 20 Dec)"),
+    ("gen_DE_AMPRION", "2026-12-21", None, "one-off control-area file from a single run on 21 Dec 2026 (not scheduled); kept, not refreshed"),
+    ("gen_DE_TENNET", "2026-12-21", None, "one-off control-area file from a single run on 21 Dec 2026 (not scheduled); kept, not refreshed"),
+    ("gen_DE_50HZ", "2026-12-21", None, "one-off control-area file from a single run on 21 Dec 2026 (not scheduled); kept, not refreshed"),
+    ("gen_DE_TRANSNETBW", "2026-12-21", None, "one-off control-area file from a single run on 21 Dec 2026 (not scheduled); kept, not refreshed"),
 ]
 
 
