@@ -11,6 +11,7 @@ what a forecaster could have read at each time (point-in-time). GitHub cron star
 is loose by the start delay (logged). Logs print counts and times only.
     python collect_loadfc_seen.py            # D = tomorrow
     python collect_loadfc_seen.py --dry-run  # fetch, print counts, write nothing
+    python collect_loadfc_seen.py --more-zones  # also PL, CZ, DK_1, DK_2
     python collect_loadfc_seen.py --actuals [--dry-run]   # first-seen log of ENTSO-E actuals (see actuals())
 Licence: ENTSO-E load forecast is on the free re-use list (CC BY 4.0)."""
 import argparse
@@ -34,6 +35,8 @@ DATA_HOME = Path(os.environ.get("DATA_ROOT", Path(__file__).resolve().parent))
 OUT = DATA_HOME / "data" / "entsoe" / "loadfc_seen"
 ZONES = {"CH": "10YCH-SWISSGRIDZ", "DE_LU": "10Y1001A1001A82H", "FR": "10YFR-RTE------C",
          "AT": "10YAT-APG------L", "IT_NORTH": "10Y1001A1001A73I"}
+# --more-zones (27 Dec 2026): also these zones; without it the output is unchanged
+ZONES_MORE = {"PL": "10YPL-AREA-----S", "CZ": "10YCZ-CEPS-----N", "DK_1": "10YDK-1--------W", "DK_2": "10YDK-2--------M"}
 
 
 def native(xml):
@@ -51,7 +54,9 @@ def native(xml):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--more-zones", action="store_true", help="also log PL, CZ, DK_1, DK_2")
     args = ap.parse_args()
+    zones = dict(ZONES, **ZONES_MORE) if args.more_zones else ZONES
     token = os.environ.get("ENTSOE_TOKEN")
     if not token:
         print("SKIPPED: set the ENTSOE_TOKEN secret"); return 0
@@ -63,7 +68,7 @@ def main():
     prev = pd.read_csv(f, dtype={"zone": str, "target_day": str}) if f.exists() else pd.DataFrame(
         columns=["fetched_utc", "zone", "target_day", "version", "ts_utc", "mw"])
     rows, failed = [], 0
-    for zone, eic in ZONES.items():
+    for zone, eic in zones.items():
         try:
             raw = E.fetch(token, {"documentType": "A65", "processType": "A01", "outBiddingZone_Domain": eic,
                                   "periodStart": t0.strftime("%Y%m%d%H%M"), "periodEnd": t1.strftime("%Y%m%d%H%M")})
@@ -92,7 +97,7 @@ def main():
         with gzip.open(f, "wt") as fh:
             out.to_csv(fh, index=False)
         print(f"stored {len(rows)} rows; file {len(out)} rows")
-    return 1 if failed == len(ZONES) else 0
+    return 1 if failed == len(zones) else 0
 
 
 # ---- actuals mode (added 22 Dec 2026) -------------------------------------------------------------------------------
