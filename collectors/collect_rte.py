@@ -21,6 +21,9 @@ Writes to DATA_ROOT/data/rte/:
                          (PP1/PP2 with RTE's own timestamps), tempo_like_calendars, consumption short_term D-2 / D-1
                          (forecast history), flattened raw.
 
+Generation by type and first-published real-time values (ODRE eco2mix datasets): collect_rte_eco2mix.py, own
+workflow rte_eco2mix.yml, files data/rte/eco2mix_tr_<year>.csv.gz / eco2mix_def_<year>.csv.gz.
+
     python collect_rte.py snapshot            # signal log only (seconds)
     python collect_rte.py history             # everything above (a few minutes)
     python collect_rte.py history --api-start 2017-01-01

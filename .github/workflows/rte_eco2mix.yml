@@ -1,0 +1,68 @@
+name: RTE eCO2mix France (generation, consumption, load forecasts, 15-min)
+# ODRE open data (Licence Ouverte / Etalab), no token. Real-time values -> data/rte/eco2mix_tr_<year>.csv.gz (first
+# value kept, first_seen_utc and actual_first_seen_utc per quarter-hour); consolidated / definitive values from 2012
+# -> data/rte/eco2mix_def_<year>.csv.gz. Backup / research source next to ENTSO-E France; changes no other file.
+# Own workflow, so a dead host cannot hold up other collectors. Manual run with def_from (year) loads the history.
+# Logs: counts and date ranges only.
+on:
+  schedule:
+    - cron: "37 4 * * *"
+    - cron: "37 5 * * *"
+    - cron: "37 6 * * *"
+    - cron: "37 8 * * *"
+    - cron: "37 11 * * *"
+    - cron: "37 14 * * *"
+    - cron: "37 17 * * *"
+    - cron: "37 21 * * *"
+  workflow_dispatch:
+    inputs:
+      def_from:
+        description: "Consolidated history from this year (e.g. 2012); empty = last 62 days"
+        required: false
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: rte_eco2mix
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATA_ROOT: ${{ github.workspace }}/data-repo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: data-repo
+          fetch-depth: 1
+      - name: Data backend (Hugging Face after the cut-over; HPFC-data DATA_BACKEND + tools/hf_data.sh)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_LFS_INCLUDE: data/rte/eco2mix_*
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [ -f data-repo/tools/hf_data.sh ]; then bash data-repo/tools/hf_data.sh data-repo; else echo "data backend - github"; fi
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - name: Collect and push
+        working-directory: data-repo
+        env:
+          RTE_DEF_FROM: ${{ github.event.inputs.def_from || '' }}
+        run: |
+          git config user.name "collector-public"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rc=0
+          timeout 1200 python $GITHUB_WORKSPACE/collectors/collect_rte_eco2mix.py || rc=1
+          git add data/rte/eco2mix_* 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
+          git commit -q -m "rte eco2mix $(date -u +%Y-%m-%dT%H:%MZ) (collector-public)"
+          for i in 1 2 3 4 5; do
+            if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
+            sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
+          done
+          echo "::error::could not push"; exit 1
