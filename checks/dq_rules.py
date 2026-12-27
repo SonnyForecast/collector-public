@@ -114,6 +114,9 @@ ACCEPTED = [
      "the source; readers treat a lone nuclear zero as missing (rule for 7 Jan 2027), stored value kept", "2026-12-23, user"),
     ("flat:entsoe/europe/gen_IT_NORTH.csv", "IT_NORTH oil: small whole-MW series that often repeats one value for days, "
      "same in the independent ENTSO-E copy (Dec 2026); values kept", "2026-12-25, daily review"),
+    ("unit_shift:entsoe/europe/gen_DE_AMPRION.csv", "one-off control-area file, not refreshed after 21 Dec 2026 10:00 UTC; "
+     "its last 7 days hold only five night hours of pumping consumption (0-1 MW), earlier weeks normal; values kept",
+     "2026-12-27, daily review"),
 ]
 
 # Options for each kind of problem: (option, consequence). The first option marked "*" is the
