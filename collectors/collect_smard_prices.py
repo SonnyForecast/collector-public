@@ -48,13 +48,15 @@ def get(url):
     return None
 
 
-def fetch_zone(zone, fid, start):
+def fetch_zone(zone, fid, start, end=None):
     rows = []
     ix = get(f"{BASE}/{fid}/DE/index_quarterhour.json")
     if not ix:
         return None
     ts = ix.get("timestamps", [])
     ts = ts[-2:] if start is None else [t for t in ts if pd.Timestamp(t, unit="ms", tz="UTC") >= start - pd.Timedelta(days=7)]
+    if end is not None:                         # --to: weekly files that start before the end only
+        ts = [t for t in ts if pd.Timestamp(t, unit="ms", tz="UTC") < end]
     for t in ts:
         j = get(f"{BASE}/{fid}/DE/{fid}_DE_quarterhour_{t}.json")
         if j is None:
@@ -67,6 +69,8 @@ def fetch_zone(zone, fid, start):
     d["ts_utc"] = pd.to_datetime(d.ms, unit="ms", utc=True)
     if start is not None:
         d = d[d.ts_utc >= start]
+    if end is not None:
+        d = d[d.ts_utc < end]
     return d.drop_duplicates("ts_utc", keep="last")[["ts_utc", "price_eur_mwh"]]
 
 
@@ -122,11 +126,14 @@ def first_complete(zone, new):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="start", default=os.environ.get("SMARD_FROM") or None)
+    ap.add_argument("--to", dest="end", default=os.environ.get("SMARD_TO") or None,
+                    help="with --from: stop before this day (YYYY-MM-DD), to backfill in chunks")
     a = ap.parse_args()
     start = pd.Timestamp(a.start, tz="UTC") if a.start else None
+    end = pd.Timestamp(a.end, tz="UTC") if (a.end and start is not None) else None
     failed = []
     for zone, fid in ZONES.items():
-        d = fetch_zone(zone, fid, start)
+        d = fetch_zone(zone, fid, start, end)
         if d is None:
             print(f"{zone}: not served, skipped"); failed.append(zone); continue
         if d.empty:
