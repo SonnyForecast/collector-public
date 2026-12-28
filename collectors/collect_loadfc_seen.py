@@ -12,7 +12,7 @@ is loose by the start delay (logged). Logs print counts and times only.
     python collect_loadfc_seen.py            # D = tomorrow
     python collect_loadfc_seen.py --dry-run  # fetch, print counts, write nothing
     python collect_loadfc_seen.py --more-zones  # also PL, CZ, DK_1, DK_2
-    python collect_loadfc_seen.py --actuals [--dry-run]   # first-seen log of ENTSO-E actuals (see actuals())
+    python collect_loadfc_seen.py --actuals [--more-types] [--dry-run]   # first-seen log of ENTSO-E actuals (see actuals())
 Licence: ENTSO-E load forecast is on the free re-use list (CC BY 4.0)."""
 import argparse
 import gzip
@@ -104,7 +104,8 @@ def main():
 # When are ENTSO-E ACTUALS first readable? Every snapshot run (--actuals) asks for the realised load (A65/A16) and the
 # solar / wind generation (A75/A16, B16 / B18 / B19) of each zone from 00:00 Zurich of the previous day to now and
 # appends the time stamps not seen before to data/entsoe/actuals_seen/<yyyy-mm>.csv.gz:
-#     fetched_utc, zone, series (load / solar / wind_on / wind_off), ts_utc
+#     fetched_utc, zone, series (load / solar / wind_on / wind_off; with --more-types also nuclear / hydro_ror /
+#     hydro_res), ts_utc
 # so the first fetched_utc per (zone, series, ts_utc) bounds the publication time. TIME STAMPS ONLY, no MW values:
 # the day's log sits in this public repository's Actions cache between runs, and ENTSO-E actuals are not on the free
 # re-use list. Without --actuals the script does exactly what it did before. Logs print counts and times only.
@@ -114,6 +115,11 @@ ZONES_ACT = dict(ZONES, NL="10YNL----------L", BE="10YBE----------2", PL="10YPL-
                  IT_SUD="10Y1001A1001A788", IT_CALA="10Y1001C--00096J", IT_SICI="10Y1001A1001A75E",
                  IT_SARD="10Y1001A1001A74G")
 PSR = {"B16": "solar", "B19": "wind_on", "B18": "wind_off"}
+# --more-types (28 Dec 2026): also log nuclear (B14), run-of-river (B11) and reservoir hydro (B12) time stamps.
+# Without the flag the output is unchanged.
+PSR_MORE = {"B14": "nuclear", "B11": "hydro_ror", "B12": "hydro_res"}
+if "--more-types" in sys.argv:
+    PSR = dict(PSR, **PSR_MORE)
 
 
 def gen_by_type(xml):

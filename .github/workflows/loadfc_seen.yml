@@ -36,7 +36,7 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -q requests pandas
       - run: python collectors/collect_loadfc_seen.py --more-zones --dry-run
-      - run: python collectors/collect_loadfc_seen.py --actuals --dry-run
+      - run: python collectors/collect_loadfc_seen.py --actuals --more-types --dry-run
   snapshot:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule != '23 13 * * *')
     runs-on: ubuntu-latest
@@ -66,7 +66,7 @@ jobs:
       - name: Actuals first-seen snapshot
         timeout-minutes: 12
         continue-on-error: true
-        run: python collectors/collect_loadfc_seen.py --actuals || echo "actuals snapshot failed (load forecast log unaffected)"
+        run: python collectors/collect_loadfc_seen.py --actuals --more-types || echo "actuals snapshot failed (load forecast log unaffected)"
       - name: Save buffer with actuals
         if: always()
         uses: actions/cache/save@v4
