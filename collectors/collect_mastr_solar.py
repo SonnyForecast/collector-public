@@ -25,6 +25,11 @@ The raw export (several GB) stays on the runner; only the aggregate is written:
 
 Before 2019 (the MaStR started 31 Jan 2019) mw_known is near zero: units were registered later. Use mw (by
 commissioning date) for years before 2019; units decommissioned before registration are missing there.
+
+Basis: mw is the sum of Nettonennleistung (net rating, usually limited by the inverter, AC; Bruttoleistung only where
+Nettonennleistung is empty). Official totals (Bundesnetzagentur, Energy-Charts "Solar DC") sum module power
+(Bruttoleistung) and are about 10-12 % higher; Energy-Charts "Solar AC" is the comparable figure. The size classes use
+the same net kW, while EEG thresholds (e.g. 100 kW) refer to installed module power.
 """
 import json
 import os
