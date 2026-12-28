@@ -56,7 +56,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if [ "$MODE" = "inspect" ]; then python $GITHUB_WORKSPACE/collectors/collect_capacity_grid.py inspect; exit $?; fi
           rc=0
-          python $GITHUB_WORKSPACE/collectors/collect_capacity_grid.py build || rc=$?
+          python $GITHUB_WORKSPACE/collectors/collect_capacity_grid.py build --by-registration --archive || rc=$?
           [ -e "$DIRS" ] && git add $DIRS
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
           git commit -q -m "capacity grid $(date -u +%Y-%m-%d) (collector-public)"
