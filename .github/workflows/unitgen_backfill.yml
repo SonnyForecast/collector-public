@@ -12,6 +12,7 @@ on:
     inputs:
       zones: {description: "JSON list of zones", required: false, default: '["CH","AT","FR","DE_LU","BE"]'}
       years: {description: "JSON list of years (\"cur\" / \"prev\" = current / previous year)", required: false, default: '["cur"]'}
+      recent_days: {description: "Current year: only the last N days (empty = whole year; scheduled DE_LU runs use 60)", required: false, default: ""}
 permissions:
   contents: read
 jobs:
@@ -61,7 +62,12 @@ jobs:
           fi
           f=data/entsoe/europe/unitgen_${Z}_${Y}.csv
           if [ -f "$f" ] && [ "$Y" -lt "$(( $(date -u +%Y) - 1 ))" ]; then echo "already stored $Z $Y"; exit 0; fi
-          python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set all --zones $Z --years $Y --parts unitgen || true
+          # DE_LU (4 control areas, one request per day each) no longer fits a whole year in the job limit late in the
+          # year: scheduled runs re-collect only its last 60 days; stored older days are kept.
+          RD="${{ github.event.inputs.recent_days }}"
+          if [ -z "$RD" ] && [ "${{ github.event_name }}" = "schedule" ] && [ "$Z" = "DE_LU" ]; then RD=60; fi
+          EXTRA=""; if [ -n "$RD" ] && [ "$Y" = "$CY" ]; then EXTRA="--recent-days $RD"; fi
+          python $GITHUB_WORKSPACE/collectors/collect_europe_fundamentals.py --zone-set all --zones $Z --years $Y --parts unitgen $EXTRA || true
           git add data/entsoe/europe/unitgen_${Z}_* data/entsoe/europe/unitgen_names_${Z}_* 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git commit -q -m "unitgen $Z $Y $(date -u +%Y-%m-%d) (collector-public)"

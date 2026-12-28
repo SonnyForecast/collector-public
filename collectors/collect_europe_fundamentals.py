@@ -233,6 +233,9 @@ def days(y):
     """One-day windows of year y (UTC midnights) up to now; A73 is served for at most one day per request."""
     d = datetime(y, 1, 1, tzinfo=timezone.utc)
     end = min(datetime(y + 1, 1, 1, tzinfo=timezone.utc), datetime.now(timezone.utc))
+    if RECENT_DAYS:                      # --recent-days N: only the last N days (stored older days are kept)
+        d = max(d, datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+                - timedelta(days=RECENT_DAYS))
     while d < end:
         yield d, min(d + timedelta(days=1), end)
         d += timedelta(days=1)
