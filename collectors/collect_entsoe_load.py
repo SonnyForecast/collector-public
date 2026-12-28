@@ -13,6 +13,7 @@ check confirms it; actual load of D−2 and earlier hours of D−1 is published 
     python collect_entsoe_load.py                 # 2023 .. current year
     python collect_entsoe_load.py 2024 2025       # given years
     python collect_entsoe_load.py --ring [years]  # ring zones NL BE DK_1 DK_2 PL CZ, default 2021 .. current year
+    python collect_entsoe_load.py --at [years]    # Austria, default 2021 .. current year
     python collect_entsoe_load.py --de-pre-split 2015 2016 2017 2018
         DE_LU before the bidding-zone split (delivery before 1 Oct 2018 00:00 CET): Germany + Luxembourg (country
         areas, summed; Luxembourg gaps interpolated up to a day) into load_DE_LU_<year>.csv. Hours from the split on
@@ -43,6 +44,8 @@ PROCESS = {"forecast_mw": "A01", "actual_mw": "A16"}
 RING_ZONES = {"NL": "10YNL----------L", "BE": "10YBE----------2", "DK_1": "10YDK-1--------W",
               "DK_2": "10YDK-2--------M", "PL": "10YPL-AREA-----S", "CZ": "10YCZ-CEPS-----N"}
 RING_FIRST_YEAR = 2021
+# --at (28 Dec 2026): Austria, same file format, from 2021 (day-ahead load forecast + actual). Opt-in; default unchanged.
+AT_ZONES = {"AT": "10YAT-APG------L"}
 PRE_SPLIT = ["10Y1001A1001A83F", "10YLU-CEGEDEL-NQ"]        # Germany, Luxembourg (country areas)
 SPLIT = pd.Timestamp("2018-10-01 00:00", tz="Europe/Berlin").tz_convert("UTC")
 
@@ -175,4 +178,12 @@ if __name__ == "__main__":
         sys.exit(de_pre_split(tok, args or [2015, 2016, 2017, 2018]) if tok else print("SKIPPED: no ENTSOE_TOKEN"))
     if "--ring" in sys.argv:
         sys.exit(main(args or list(range(RING_FIRST_YEAR, date.today().year + 1)), RING_ZONES))
+    if "--at" in sys.argv:
+        yrs = args or list(range(RING_FIRST_YEAR, date.today().year + 1))
+        missing = [y for y in yrs if not (OUT / f"load_AT_{y}.csv").exists()]
+        if missing and RECENT_DAYS:          # first run: fetch the years not stored yet in full, once
+            keep, RECENT_DAYS = RECENT_DAYS, 0
+            main(missing, AT_ZONES)
+            RECENT_DAYS = keep
+        sys.exit(main(yrs, AT_ZONES))
     sys.exit(main(args or list(range(FIRST_YEAR, date.today().year + 1))))
