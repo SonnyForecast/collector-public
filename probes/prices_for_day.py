@@ -1,17 +1,36 @@
 """Print the CH day-ahead prices of one delivery day from ENTSO-E (A44). Usage: python probes/prices_for_day.py
-2026-11-26 [ZONE]   (default CH; quarter-hours averaged to hours)"""
+2026-11-26 [ZONE] [1|2] [--count]   (default CH; quarter-hours averaged to hours; --count: only the number of intervals
+received and expected for the 23 / 24 / 25 h day, no prices)"""
 import os, re, sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 sys.path.insert(0, "collectors")
 import entsoe_api
 from entsoe_api import EIC
 
+COUNT = "--count" in sys.argv
+if COUNT:
+    sys.argv.remove("--count")
 D = date.fromisoformat(sys.argv[1]); zone = sys.argv[2] if len(sys.argv) > 2 else "CH"
-# delivery day in CET: 23:00 UTC of D−1 to 23:00 UTC of D (winter)
+# delivery day = Zurich / Brussels calendar day (23 or 25 hours on clock-change days)
+t0, t1 = (datetime(d.year, d.month, d.day, tzinfo=ZoneInfo("Europe/Zurich")).astimezone(timezone.utc)
+          for d in (D, D + timedelta(days=1)))
 # sequence 1 = the coupled day-ahead auction (SDAC); DE/AT also carry EXAA as sequence 2 (pass "2" as 3rd argument)
 seq = sys.argv[3] if len(sys.argv) > 3 else "1"
 p = {"documentType": "A44", "in_Domain": EIC[zone], "out_Domain": EIC[zone],
-     "periodStart": (D - timedelta(days=1)).strftime("%Y%m%d") + "2300", "periodEnd": D.strftime("%Y%m%d") + "2300"}
+     "periodStart": t0.strftime("%Y%m%d%H%M"), "periodEnd": t1.strftime("%Y%m%d%H%M")}
+if COUNT:
+    import collect_entsoe_exaa as c
+    p["contract_MarketAgreement.type"] = "A01"
+    if zone in ("DE_LU", "AT"):
+        p["classificationSequence_AttributeInstanceComponent.position"] = seq
+    rows = c.parse_prices(entsoe_api.fetch(os.environ["ENTSOE_TOKEN"], p, tries=2))
+    day = {(t, r) for t, r, _ in rows if t0 <= t < t1}
+    res = min((r for _, r in day), default=0)
+    got = sum(r == res for _, r in day)
+    want = int((t1 - t0).total_seconds() / 60 / res) if res else None
+    print(f"COUNT {zone} seq {seq} {D}: {got} of {want} intervals, {res} min, {len(rows)} rows in the answer")
+    sys.exit(0 if res and got == want else 1)
 x = entsoe_api.fetch(os.environ["ENTSOE_TOKEN"], p, tries=2)
 txt = x.decode() if isinstance(x, bytes) else str(x or "")
 # split by TimeSeries: a series with classificationSequence position 2 is EXAA (DE/AT); without it or with 1, SDAC

@@ -191,8 +191,10 @@ def tso():
     if not token:
         print("::error::ENTSOE_TOKEN not set"); sys.exit(1)
     tag = _tag()
-    day = pd.Timestamp(NOW).tz_convert(TZ).normalize() + pd.Timedelta(days=1)
-    s, e = day.tz_convert("UTC"), (day + pd.Timedelta(days=1)).tz_convert("UTC")
+    # local midnights by calendar day: adding 24 h to a local midnight is one hour off on clock-change days
+    day = (pd.Timestamp(NOW).tz_convert(TZ).tz_localize(None).normalize() + pd.Timedelta(days=1)).tz_localize(TZ)
+    s = day.tz_convert("UTC")
+    e = (day.tz_localize(None) + pd.Timedelta(days=1)).tz_localize(TZ).tz_convert("UTC")
     zones = {"DE_LU": "10Y1001A1001A82H", "FR": "10YFR-RTE------C", "AT": "10YAT-APG------L",
              "IT_NORTH": "10Y1001A1001A73I", "CH": "10YCH-SWISSGRIDZ"}
     rows = []
