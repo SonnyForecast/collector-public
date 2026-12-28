@@ -23,6 +23,13 @@ Output (HPFC-data, private): data/weather_fc/capacity_grid/
 
   python collect_capacity_grid.py inspect   # reachability, columns and row counts only (logs are public)
   python collect_capacity_grid.py build
+  python collect_capacity_grid.py build --by-registration   # (28 Dec 2026) DE units count from the later of
+        commissioning and MaStR registration (Registrierungsdatum), so a unit registered late enters the year it
+        was registered; units commissioned before the MaStR start (31 Jan 2019) keep their commissioning date (they
+        were in the earlier registers). Without the option the output is unchanged.
+  python collect_capacity_grid.py build --archive   # also keep this build as capacity_grid/archive/<yyyy-mm>.csv.gz
+        (~0.14 MB a month): FR and CH registers carry no registration date, so the monthly builds are the only
+        record of what was known when
 Raw downloads stay on the runner. Logs print counts and shares only, never values per location.
 """
 import argparse
@@ -43,6 +50,9 @@ WORK = Path(os.environ.get("CAP_WORK", "/tmp/capgrid"))
 UA = {"User-Agent": "collector-public capacity grid (research)"}
 YEARS = list(range(2020, pd.Timestamp.utcnow().year + 2))
 RES = 0.25
+BY_REG = False                      # --by-registration
+ARCHIVE = False                     # --archive
+MASTR_START = pd.Timestamp("2019-01-31")
 
 GEONAMES_DE = "https://download.geonames.org/export/zip/DE.zip"
 ODRE = ("https://odre.opendatasoft.com/api/explore/v2.1/catalog/datasets/"
@@ -116,7 +126,7 @@ def mastr_units(tech):
     table = f"{data}_extended"
     cols = pd.read_sql(f"SELECT * FROM {table} LIMIT 1", db.engine).columns.tolist()
     want = ["Nettonennleistung", "Inbetriebnahmedatum", "DatumEndgueltigeStilllegung", "EinheitBetriebsstatus",
-            "Laengengrad", "Breitengrad", "Postleitzahl", "Land", "Lage"]
+            "Laengengrad", "Breitengrad", "Postleitzahl", "Land", "Lage", "Registrierungsdatum"]
     use = [c for c in want if c in cols]
     print(f"MaStR {table}: columns used {use}; missing {[c for c in want if c not in cols]}", flush=True)
     return pd.read_sql(f"SELECT {', '.join(use)} FROM {table}", db.engine)
@@ -137,8 +147,15 @@ def de(tech, plz):
     if tech == "wind" and "Lage" in u:                               # offshore units without coordinates: no PLZ
         off = u.Lage.astype(str).str.contains("See") & lat.isna()
         print(f"DE wind offshore units without coordinates: {int(off.sum())}", flush=True)
+    start = pd.to_datetime(u.Inbetriebnahmedatum, errors="coerce")
+    if BY_REG and "Registrierungsdatum" in u:
+        reg = pd.to_datetime(u.Registrierungsdatum, errors="coerce")
+        late = (start >= MASTR_START) & (reg > start)
+        print(f"DE {tech}: {int(late.sum())} units counted from their registration date "
+              f"({round(float(pd.to_numeric(u.Nettonennleistung, errors='coerce')[late].sum() / 1000), 1)} MW)", flush=True)
+        start = start.where(~late, reg)
     df = pd.DataFrame({"lat": lat, "lon": lon, "mw": pd.to_numeric(u.Nettonennleistung, errors="coerce") / 1000,
-                       "start": pd.to_datetime(u.Inbetriebnahmedatum, errors="coerce"),
+                       "start": start,
                        "end": pd.to_datetime(u.get("DatumEndgueltigeStilllegung"), errors="coerce")})
     stats = dict(units=int(n0), units_used=int(len(u)), mw_total=round(float(df.mw.sum()), 1),
                  located_coord_share=round(float(ok.mean()), 3),
@@ -252,7 +269,8 @@ def build():
                                    "FR": "ODRÉ registre national des installations (agrégé), Licence Ouverte 2.0; "
                                          "commune centres geo.api.gouv.fr (Etalab 2.0)",
                                    "CH": "BFE Elektrizitätsproduktionsanlagen (opendata.swiss / geo.admin.ch)"},
-                       "stats": {}}
+                       "stats": {}, "de_start": "max(commissioning, registration) for units commissioned from "
+                                                  "31 Jan 2019" if BY_REG else "commissioning"}
     jobs = []
     try:
         plz = plz_centroids()
@@ -287,6 +305,10 @@ def build():
     OUT.mkdir(parents=True, exist_ok=True)
     out.to_csv(OUT / "capacity_grid.csv.gz", index=False, compression={"method": "gzip", "mtime": 0})
     (OUT / "meta.json").write_text(json.dumps(meta, indent=1))
+    if ARCHIVE:
+        (OUT / "archive").mkdir(exist_ok=True)
+        out.to_csv(OUT / "archive" / f"{pd.Timestamp.utcnow():%Y-%m}.csv.gz", index=False,
+                   compression={"method": "gzip", "mtime": 0})
     print("written:", {k: (v["cells"], v["mw_by_year"].get(max(YEARS) - 1)) for k, v in meta["stats"].items()})
     sys.exit(fail)
 
@@ -294,5 +316,8 @@ def build():
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["inspect", "build"])
+    ap.add_argument("--by-registration", action="store_true")
+    ap.add_argument("--archive", action="store_true")
     a = ap.parse_args()
+    BY_REG, ARCHIVE = a.by_registration, a.archive
     inspect() if a.mode == "inspect" else build()
