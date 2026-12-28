@@ -36,7 +36,8 @@ OUT = DATA_HOME / "data" / "entsoe" / "loadfc_seen"
 ZONES = {"CH": "10YCH-SWISSGRIDZ", "DE_LU": "10Y1001A1001A82H", "FR": "10YFR-RTE------C",
          "AT": "10YAT-APG------L", "IT_NORTH": "10Y1001A1001A73I"}
 # --more-zones (27 Dec 2026): also these zones; without it the output is unchanged
-ZONES_MORE = {"PL": "10YPL-AREA-----S", "CZ": "10YCZ-CEPS-----N", "DK_1": "10YDK-1--------W", "DK_2": "10YDK-2--------M"}
+ZONES_MORE = {"PL": "10YPL-AREA-----S", "CZ": "10YCZ-CEPS-----N", "DK_1": "10YDK-1--------W", "DK_2": "10YDK-2--------M",
+              "BE": "10YBE----------2", "NL": "10YNL----------L"}   # BE, NL added 28 Dec 2026
 
 
 def native(xml):
