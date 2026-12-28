@@ -53,11 +53,11 @@ def parse_prices(xml_bytes):
     return rows
 
 
-def fetch_month(token, zone, m0):
-    m1 = m0 + pd.offsets.MonthBegin(1)
+def fetch_month(token, zone, m0, m1=None):
+    m1 = m1 if m1 is not None else m0 + pd.offsets.MonthBegin(1)
     p = {"documentType": "A44", "in_Domain": EIC[zone], "out_Domain": EIC[zone],
          "contract_MarketAgreement.type": "A01", "classificationSequence_AttributeInstanceComponent.position": "2",
-         "periodStart": m0.strftime("%Y%m%d0000"), "periodEnd": m1.strftime("%Y%m%d0000")}
+         "periodStart": m0.strftime("%Y%m%d%H%M"), "periodEnd": m1.strftime("%Y%m%d%H%M")}
     if SDAC:                                  # SDAC = sequence 1 where several auctions exist (DE_LU, AT), else the only one
         if zone in ("DE_LU", "AT"):
             p["classificationSequence_AttributeInstanceComponent.position"] = "1"
@@ -91,7 +91,19 @@ def main():
                 r = fetch_month(token, zone, m0)
             except Exception as e:                         # entsoe_api scrubs the token from messages
                 print(f"{zone} {m0:%Y-%m}: failed ({str(e)[:120]})"); continue
-            print(f"{zone} {m0:%Y-%m}: {len(r)} prices")
+            # a month answer can lack single delivery days (seen for NL, BE, CZ, PL on 20 Nov 2026 while the day
+            # exists at the source): ask for each missing past day on its own
+            got = {pd.Timestamp(t).tz_convert("Europe/Brussels").date() for t, _, _ in r}
+            m1 = min(m0 + pd.offsets.MonthBegin(1), today)
+            miss = [d for d in pd.date_range(m0, m1 - pd.Timedelta(days=1), freq="D") if d.date() not in got] \
+                if (SDAC and r) else []
+            for d in miss:
+                d0 = pd.Timestamp(d.date()).tz_localize("Europe/Brussels").tz_convert("UTC").tz_localize(None)
+                try:
+                    r += fetch_month(token, zone, d0, d0 + pd.Timedelta(days=1))
+                except Exception as e:
+                    print(f"{zone} {d:%Y-%m-%d}: day re-fetch failed ({str(e)[:120]})")
+            print(f"{zone} {m0:%Y-%m}: {len(r)} prices" + (f" ({len(miss)} day(s) asked again)" if miss else ""))
             new += r
         if new:
             n = pd.DataFrame(new, columns=["ts_utc", "resolution_min", "price_eur_mwh"])
