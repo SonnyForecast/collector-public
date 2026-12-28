@@ -98,9 +98,10 @@ def main():
             miss = [d for d in pd.date_range(m0, m1 - pd.Timedelta(days=1), freq="D") if d.date() not in got] \
                 if (SDAC and r) else []
             for d in miss:
-                d0 = pd.Timestamp(d.date()).tz_localize("Europe/Brussels").tz_convert("UTC").tz_localize(None)
+                utc = lambda x: x.tz_localize("Europe/Brussels").tz_convert("UTC").tz_localize(None)
+                d0, d9 = utc(pd.Timestamp(d.date())), utc(pd.Timestamp(d.date()) + pd.Timedelta(days=1))   # 23-25 h
                 try:
-                    r += fetch_month(token, zone, d0, d0 + pd.Timedelta(days=1))
+                    r += fetch_month(token, zone, d0, d9)
                 except Exception as e:
                     print(f"{zone} {d:%Y-%m-%d}: day re-fetch failed ({str(e)[:120]})")
             print(f"{zone} {m0:%Y-%m}: {len(r)} prices" + (f" ({len(miss)} day(s) asked again)" if miss else ""))

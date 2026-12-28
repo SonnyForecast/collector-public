@@ -617,7 +617,8 @@ def _d1_leads(init, leads):
     """Leads whose valid hour falls on D+1 local (Europe/Zurich) of the run's day."""
     t = pd.Timestamp(init)
     t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
-    d1 = t.tz_convert(TZ).normalize() + pd.Timedelta(days=1)
+    # next local midnight by calendar day (a local midnight + 24 h is not a midnight on clock-change days)
+    d1 = (t.tz_convert(TZ).tz_localize(None).normalize() + pd.Timedelta(days=1)).tz_localize(TZ)
     return [n for n in leads if (t + pd.Timedelta(hours=n)).tz_convert(TZ).normalize() == d1]
 
 
