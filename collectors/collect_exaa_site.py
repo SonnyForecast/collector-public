@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""EXAA 10:15 auction results of FR, BE and NL from the public results page of exaa.at (21 Dec 2026).
+"""EXAA 10:15 auction results from the public results page of exaa.at (21 Dec 2026; DE and AT 28 Dec 2026).
 
 ENTSO-E carries the EXAA auction for DE-LU and AT only (collect_entsoe_exaa.py); the site is the only free source for
-the other zones and shows the latest 4 delivery days only, so a missed day cannot be fetched later.
+FR, BE and NL, and a second source for DE and AT (zone labels as on the site: DE = the DE-LU auction). Site values are
+stored apart from the ENTSO-E files and never replace them. The page shows the latest few delivery days only (4-6), so
+a missed day cannot be fetched later.
     GET https://www.exaa.at/data/trading-results                          {"days": [...], "regions": [...]}
     GET .../trading-results?delivery_day=D&market=FR&auction=grey         {"auction_day", "data": {"h"/"q"/"b": [...]}}
 auction: grey = the 10:15 auction (market_coupling = 12:00, green = Green Power; both optional).
@@ -16,7 +18,7 @@ Volumes are thin: a price with volume 0 is not a traded price.
 Exchange-owned data: research use only, a Wiener Boerse licence is needed before any commercial use.
 Logs print counts and dates only.
 
-    python collect_exaa_site.py [--zones FR,BE,NL] [--auctions grey]"""
+    python collect_exaa_site.py [--zones FR,BE,NL[,DE,AT]] [--auctions grey]"""
 import argparse
 import os
 import sys
