@@ -14,6 +14,11 @@ Sources (open data; attribution in HPFC-data `data/weather_fc/capacity_grid/meta
   CH  BFE "Elektrizitätsproduktionsanlagen" (opendata.swiss / geo.admin.ch, open use with source), PV + wind,
       LV95 coordinates
 IT and AT keep the uniform masks for now (no open unit-level register with locations found).
+Basis of the totals (checked 28 Dec 2026): DE sums MaStR Nettonennleistung (net, inverter-limited AC), so DE PV is about
+10-12 % below official totals, which count module power (Energy-Charts "Solar AC" is the comparable figure). CH holds only
+the plants in the BFE list (registered with Pronovo); its PV total has been about 10 % below the official statistics
+(Swissolar / SFOE, module power) since 2023, most likely small unregistered plants. Use the grid as weights; do not read
+its totals as national capacity.
 
 Output (HPFC-data, private): data/weather_fc/capacity_grid/
   capacity_grid.csv.gz   country, tech (wind | pv), year, lat, lon, mw — capacity in operation on 1 Jan of `year`
