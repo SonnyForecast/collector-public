@@ -14,7 +14,13 @@ Probes (Zurich local times; D = tomorrow):
     actuals      ENTSO-E A65/A16 actual load, CH and DE_LU, per hour (lag)         every 15 min 05:00-10:10
     ens_dyn      dynamical.org ECMWF IFS ENS, newest init (00Z of today)           every 2 min  08:00-10:45
     exaa_entsoe  ENTSO-E A44 sequence 2 (EXAA 10:15 auction) for D, AT DE_LU       every 2 min  10:15-15:00
-    exaa_site    EXAA website trading results for D, FR BE NL (as collect_exaa_site) every 2 min 10:15-15:00
+    exaa_site    EXAA website trading results for D, FR BE NL DE AT (as collect_exaa_site) every 2 min 10:15-15:00
+    ecmwf_od     ECMWF open data ENS 00Z of today (data.ecmwf.int enfo index files), steps 0 48 144 360,
+                 file present or not (HEAD only)                                    every 2 min  07:20-10:45
+    ec_price     Energy-Charts day-ahead price for D, CH and DE-LU                   every 2 min  11:00-13:45
+    smard_price  SMARD chart_data day-ahead price for D, CH and DE-LU                every 2 min  11:00-13:45
+    ec_fc        Energy-Charts public_power_forecast (day-ahead) for D, DE and CH
+                 load / solar / wind_onshore / wind_offshore (DE)                    every 15 min 05:00-19:00
     prices       ENTSO-E A44 day-ahead prices for D (CH auction, SDAC), 5 zones    every 2 min  11:00-13:45
     wsfc         ENTSO-E A69/A01 wind+solar forecast for D, 5 zones                every 15 min 06:00-19:00
 Every key of every due probe is checked at once (one thread each; ENTSO-E answers take 10-60 s, a serial round would
@@ -178,7 +184,74 @@ def p_prices(token, d):
 
 def p_exaa_site(token, d):
     import collect_exaa_site as S
-    return par(["FR", "BE", "NL"], lambda z: S.fetch(d.isoformat(), z, "grey", ""))
+    return par(["FR", "BE", "NL", "DE", "AT"], lambda z: S.fetch(d.isoformat(), z, "grey", ""))
+
+
+def _get(url, head=False):
+    """One GET/HEAD (30 s; Energy-Charts 60 s, its API is slow). Returns the response; a network error raises (the
+    check counts as unknown, never as 'not seen')."""
+    import requests
+    return (requests.head if head else requests.get)(url, timeout=60 if "energy-charts" in url else 30,
+                                                     headers={"User-Agent": "collector (public data)"})
+
+
+ECMWF_OD = "https://data.ecmwf.int/forecasts/{t:%Y%m%d}/00z/ifs/0p25/enfo/{t:%Y%m%d}000000-{s}h-enfo-ef.index"
+
+
+def p_ecmwf_od(token, d):
+    """ECMWF open data ENS 00Z of today: is the index file of the step there (HEAD; 404 = not yet)? The directory
+    listing's times are the schedule, not the arrival, so presence is probed."""
+    t = datetime.now(UTC)
+
+    def one(k):
+        r = _get(ECMWF_OD.format(t=t, s=int(k[4:])), head=True)
+        if r.status_code in (200, 404):
+            return r.status_code == 200
+        raise RuntimeError(f"HTTP {r.status_code}")
+    return par([f"step{s}" for s in (0, 48, 144, 360)], one)
+
+
+def _ec_series(j, key):
+    if not isinstance(j, dict) or key not in j:
+        raise RuntimeError("unexpected answer")
+    idx = pd.to_datetime(j.get("unix_seconds") or [], unit="s", utc=True)
+    s = pd.Series(pd.to_numeric(pd.Series(j[key] or [], dtype=object), errors="coerce").values, index=idx[:len(j[key] or [])])
+    return s.resample("1h").mean() if len(s) else s
+
+
+def p_ec_price(token, d):
+    a, b = d.isoformat(), (d + timedelta(days=1)).isoformat()
+    return par(["CH", "DE-LU"], lambda z: full_day(_ec_series(
+        _get(f"https://api.energy-charts.info/price?bzn={z}&start={a}&end={b}").json(), "price"), d))
+
+
+SMARD_ID = {"CH": 259, "DE-LU": 4169}     # filter ids as in collect_smard_prices.py
+
+
+def p_smard_price(token, d):
+    base = "https://www.smard.de/app/chart_data"
+
+    def one(z):
+        f = SMARD_ID[z]
+        ts = _get(f"{base}/{f}/DE/index_quarterhour.json").json()["timestamps"][-1]
+        ser = _get(f"{base}/{f}/DE/{f}_DE_quarterhour_{ts}.json").json().get("series") or []
+        s = pd.Series({pd.Timestamp(t, unit="ms", tz="UTC"): v for t, v in ser if v is not None}, dtype=float)
+        return full_day(s.sort_index().resample("1h").mean() if len(s) else s, d)
+    return par(list(SMARD_ID), one)
+
+
+EC_FC = ["de load", "de solar", "de wind_onshore", "de wind_offshore", "ch load", "ch solar"]
+
+
+def p_ec_fc(token, d):
+    a, b = d.isoformat(), (d + timedelta(days=1)).isoformat()
+
+    def one(k):
+        c, typ = k.split()
+        j = _get(f"https://api.energy-charts.info/public_power_forecast?country={c}&production_type={typ}"
+                 f"&forecast_type=day-ahead&start={a}&end={b}").json()
+        return full_day(_ec_series(j, "forecast_values"), d, need=6 if typ == "solar" else 23)   # solar: night may be empty
+    return par(EC_FC, one)
 
 
 def p_ens_dyn(token, d):
@@ -198,6 +271,10 @@ PROBES = {
     "exaa_entsoe": (2, "10:15", "15:00", p_exaa_entsoe, True),
     "exaa_site": (2, "10:15", "15:00", p_exaa_site, False),
     "prices": (2, "11:00", "13:45", p_prices, True),
+    "ecmwf_od": (2, "07:20", "10:45", p_ecmwf_od, False),
+    "ec_price": (2, "11:00", "13:45", p_ec_price, False),
+    "smard_price": (2, "11:00", "13:45", p_smard_price, False),
+    "ec_fc": (15, "05:00", "19:00", p_ec_fc, False),
     "wsfc": (15, "06:00", "19:00", p_wsfc, True),
 }
 
@@ -275,7 +352,9 @@ def main():
         with ThreadPoolExecutor(max(1, len(due))) as ex:
             results = list(ex.map(run, due))
         for name, res in results:
-            target = "hour" if name == "actuals" else ("today" if name == "ens_dyn" else d.isoformat())
+            # ens_dyn: the init day (UTC) of the run looked for, so every day gets its own row
+            target = "hour" if name == "actuals" else (
+                f"{datetime.now(UTC):%Y-%m-%d}" if name in ("ens_dyn", "ecmwf_od") else d.isoformat())
             for key, (ok, t) in res.items():
                 k = f"{name}|{key}|{target}"
                 if k in seen or ok is None:

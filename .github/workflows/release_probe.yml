@@ -20,12 +20,12 @@ on:
         description: "morning | midday | evening | auto"
         default: "auto"
   push:
-    branches: [claude/release-probe]
+    branches: [claude/release-probe, claude/release-probe-ens-window]
     paths: [collectors/release_probe.py, .github/workflows/release_probe.yml]
 permissions:
   contents: read
 concurrency:
-  group: release_probe
+  group: release_probe${{ github.event_name == 'push' && '-test' || '' }}   # a test push never waits for a probe window
   cancel-in-progress: false
 jobs:
   test:
@@ -79,12 +79,15 @@ jobs:
         run: |
           today=$(TZ=Europe/Zurich date +%Y-%m-%d); now=$(TZ=Europe/Zurich date +%H%M)
           case "$SCHED" in "30 3 * * *") w=morning;; "5 9 * * *") w=midday;; "0 14 * * *") w=evening;; *) w=${WINDOW:-auto};; esac
+          end_of() { case $1 in morning) echo 1010;; midday) echo 1530;; evening) echo 1920;; *) echo 0;; esac; }
+          # a late cron fire (GitHub delays them by hours) takes the window that is open now instead of skipping
+          if [ -n "$SCHED" ] && [ "$now" -ge "$(end_of $w)" ]; then w=auto; fi
           if [ "$w" = auto ]; then
             if [ "$now" -lt 1010 ] && [ "$now" -ge 0345 ]; then w=morning
             elif [ "$now" -ge 1010 ] && [ "$now" -lt 1530 ]; then w=midday
             elif [ "$now" -ge 1530 ] && [ "$now" -lt 1920 ]; then w=evening; else w=none; fi
           fi
-          ends=$(case $w in morning) echo 1010;; midday) echo 1530;; evening) echo 1920;; *) echo 0;; esac)
+          ends=$(end_of $w)
           if [[ "$today" > "2027-01-10" ]] || [ "$w" = none ] || [ "$now" -ge "$ends" ]; then
             echo "nothing to do (day $today, $now Zurich, window $w)"; echo "go=0" >> $GITHUB_OUTPUT; exit 0; fi
           echo "window $w, started $now Zurich"; echo "window=$w" >> $GITHUB_OUTPUT; echo "go=1" >> $GITHUB_OUTPUT
