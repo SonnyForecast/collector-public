@@ -188,9 +188,11 @@ def p_exaa_site(token, d):
 
 
 def _get(url, head=False):
-    """One GET/HEAD (30 s). Returns the response; a network error raises (the check counts as unknown)."""
+    """One GET/HEAD (30 s; Energy-Charts 60 s, its API is slow). Returns the response; a network error raises (the
+    check counts as unknown, never as 'not seen')."""
     import requests
-    return (requests.head if head else requests.get)(url, timeout=30, headers={"User-Agent": "collector (public data)"})
+    return (requests.head if head else requests.get)(url, timeout=60 if "energy-charts" in url else 30,
+                                                     headers={"User-Agent": "collector (public data)"})
 
 
 ECMWF_OD = "https://data.ecmwf.int/forecasts/{t:%Y%m%d}/00z/ifs/0p25/enfo/{t:%Y%m%d}000000-{s}h-enfo-ef.index"
