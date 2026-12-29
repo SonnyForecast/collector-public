@@ -381,7 +381,9 @@ def eex_settlements(D: date, schema, learn, learned, written, refetch=False):
         # schema: columns, and the areas / products present on the wanted trade date vs the trade date before
         with f.open(newline="", encoding="utf-8") as fh:
             rows = list(csv.DictReader(fh))
-        dates = sorted({r["trade_date"] for r in rows if r["trade_date"] < want})
+        # compare with the last earlier trade date that has CH settlements: on 24 and 31 Dec EEX settles gas only, so
+        # that day is not a full trading day (seen 28 Dec 2026)
+        dates = sorted({r["trade_date"] for r in rows if r["trade_date"] < want and r["area"] == "CH"})
         prev = dates[-1] if dates else None
         got = {"columns": csv_header(f),
                "area_product": sorted({f"{r['area']}/{r['product']}/{r['maturity_type']}" for r in rows
@@ -391,7 +393,12 @@ def eex_settlements(D: date, schema, learn, learned, written, refetch=False):
         if prev:
             before = {f"{r['area']}/{r['product']}/{r['maturity_type']}" for r in rows if r["trade_date"] == prev
                       and r["area"] in ("CH", "THE", "EU") and r["maturity_type"] in ("Month", "Week", "Spot")}
-            gone, new = sorted(before - set(got["area_product"])), sorted(set(got["area_product"]) - before)
+            # THE day-ahead (Spot) is left out of the comparison: a day-ahead traded before a holiday covers the days up
+            # to the next trading day, so the first trade date after it has none (28 Dec 2026); the runs read the THE
+            # month only
+            spot = {x for x in before | set(got["area_product"]) if x.endswith("/Spot")}
+            gone = sorted(before - set(got["area_product"]) - spot)
+            new = sorted(set(got["area_product"]) - before - spot)
             if gone:
                 d.append(f"eex_settlements: products missing on {want} that {prev} had: {gone}")
             if new:
