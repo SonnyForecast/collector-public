@@ -20,12 +20,12 @@ on:
         description: "morning | midday | evening | auto"
         default: "auto"
   push:
-    branches: [claude/release-probe]
+    branches: [claude/release-probe, claude/release-probe-ens-window]
     paths: [collectors/release_probe.py, .github/workflows/release_probe.yml]
 permissions:
   contents: read
 concurrency:
-  group: release_probe
+  group: release_probe${{ github.event_name == 'push' && '-test' || '' }}   # a test push never waits for a probe window
   cancel-in-progress: false
 jobs:
   test:
