@@ -275,7 +275,9 @@ def main():
         with ThreadPoolExecutor(max(1, len(due))) as ex:
             results = list(ex.map(run, due))
         for name, res in results:
-            target = "hour" if name == "actuals" else ("today" if name == "ens_dyn" else d.isoformat())
+            # ens_dyn: the init day (UTC) of the run looked for, so every day gets its own row
+            target = "hour" if name == "actuals" else (
+                f"{datetime.now(UTC):%Y-%m-%d}" if name == "ens_dyn" else d.isoformat())
             for key, (ok, t) in res.items():
                 k = f"{name}|{key}|{target}"
                 if k in seen or ok is None:
