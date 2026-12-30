@@ -34,6 +34,7 @@ Past years are fetched once; the current year (outages: last 120 days and the ye
     python collect_entsoe_market.py outages --zone FR --backfill-from 2015   # history before the archive
     python collect_entsoe_market.py outages --by-year --zone DE_LU --backfill-from 2015 [--to-year 2026] [--max-min 330]
     python collect_entsoe_market.py outages --zone FR   # one zone
+    python collect_entsoe_market.py flows ntc --border-hub ES --first-year 2021   # ES-FR and ES-PT borders
     python collect_entsoe_market.py outages --zone DE_LU,IT_NORTH,AT --since-update 3   # daily archive, big zones
     python collect_entsoe_market.py outages --by-year --zone AT --backfill-from 2019 --split-pages   # complete windows
 """
@@ -58,6 +59,8 @@ FIRST_YEAR = 2023
 OUTAGE_ZONES = ["CH", "FR"]               # DE_LU, IT_NORTH: too many documents for this approach (later, filtered)
 OUTAGE_DOCS = {"A80": "generation_unit", "A77": "production_unit"}
 BORDERS = ["DE_LU", "FR", "IT_NORTH", "AT"]
+# --border-hub ZONE (30 Dec 2026): flows / ntc of another zone's borders -> <kind>_<zone>_<year>.csv; default CH unchanged
+BORDER_HUBS = {"CH": BORDERS, "ES": ["FR", "PT"]}
 PAGE = 200                     # documents per answer; the API accepts offsets up to 4800
 # Opt-in (--split-pages, 2 Dec 2026): split a window whose first answer is a full page instead of paging with offset.
 # Multi-page answers lose and repeat documents (paging order not stable): supply-margin probes 5 / 6, IT_NORTH A80
@@ -423,18 +426,18 @@ def border_series(token, kind, a, b, y0, y1):
     return s[~s.index.duplicated(keep="last")]
 
 
-def borders(token, kind, first_year, force=False):
+def borders(token, kind, first_year, force=False, hub="CH"):
     this = date.today().year
     for y in range(first_year, this + 1):
-        f = OUT / f"{kind}_ch_{y}.csv"
+        f = OUT / f"{kind}_{hub.lower()}_{y}.csv"
         if f.exists() and y < this and not force:   # past years once (minutes are limited); --force repairs gaps
             continue
         y0 = datetime(y, 1, 1, tzinfo=UTC)
         y1 = min(datetime(y + 1, 1, 1, tzinfo=UTC), datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
                  + timedelta(days=2))
         cols = {}
-        for nb in BORDERS:
-            for a, b in (("CH", nb), (nb, "CH")):
+        for nb in BORDER_HUBS[hub]:
+            for a, b in ((hub, nb), (nb, hub)):
                 cols[f"{a}>{b}"] = border_series(token, kind, a, b, y0, y1)
         df = pd.DataFrame(cols)
         if f.exists():
@@ -481,7 +484,8 @@ def main(argv):
         elif p == "revisions":
             revisions(token, zones)
         else:
-            borders(token, p, first, "--force" in argv)
+            borders(token, p, first, "--force" in argv,
+                    argv[argv.index("--border-hub") + 1] if "--border-hub" in argv else "CH")
         print(f"{p}: {time.time() - t:.0f} s", flush=True)
     if FAILED_WINDOWS:
         print(f"::error::{len(FAILED_WINDOWS)} border windows failed: {', '.join(FAILED_WINDOWS[:20])}")

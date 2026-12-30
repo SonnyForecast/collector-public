@@ -13,14 +13,21 @@ Writes into DATA_ROOT (the HPFC-data checkout):
                                 p_m1gw, p_p1gw   supply-curve price 1 GW below / above the clearing volume
   data/omie/es_forecasts.csv    ts_utc, load_fc, wind_fc, solar_fc (MW, ENTSO-E day-ahead; NB the wind/solar
                                 forecasts are published ~18:00 on D-1, after the 12:00 gate: use for relative tests)
+  data/omie/prices.csv.gz       day, period (native MTU: 24 h until Sep 2025, 96 quarters since), price_es, price_pt,
+                                fetched_utc (first read)
+  data/omie/curve_issues.csv    day, issued (time in the curve file's header, Madrid), fetched_utc: OMIE re-issues some
+                                files later, so the first issue read is kept
+Daily use: --start <a few days ago> --end <tomorrow> --no-forecasts (without it es_forecasts.csv is rewritten for the
+requested range).
 Resumable: days already in the file are skipped; stops cleanly after --max-min minutes so the workflow can push.
 OMIE data: public, attribution "OMIE"; ENTSO-E: token from the ENTSOE_TOKEN secret, never printed."""
 import argparse
 import io
 import os
+import re
 import sys
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -88,6 +95,29 @@ def prices(txt):
     return p.groupby("hour").es.mean()
 
 
+def native_prices(txt, day, now):
+    rows = [l.split(";") for l in txt.splitlines()[1:] if l[:2].isdigit()]
+    return pd.DataFrame([dict(day=day, period=int(r[3]), price_es=float(r[5]), price_pt=float(r[4]), fetched_utc=now)
+                         for r in rows])
+
+
+def issued(txt):
+    m = re.search(r"Emisi\S*?n:\s*(\d\d)/(\d\d)/(\d{4})\s*-\s*(\d\d:\d\d)", txt[:300])
+    return f"{m[3]}-{m[2]}-{m[1]} {m[4]}" if m else ""
+
+
+def store_first(fn, new, key):
+    """Append rows whose key is not stored yet (the first version read is kept)."""
+    if not len(new):
+        return 0
+    old = pd.read_csv(fn, dtype={"day": str}) if fn.exists() else None
+    n = len(old) if old is not None else 0
+    allr = pd.concat([old, new], ignore_index=True) if n else new
+    allr = allr.drop_duplicates(key, keep="first").sort_values(key)
+    allr.to_csv(fn, index=False)
+    return len(allr) - n
+
+
 def forecasts(start, end, out):
     tok = os.environ.get("ENTSOE_TOKEN")
     if not tok:
@@ -117,22 +147,43 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--start", default="2023-01-01"); ap.add_argument("--end", default="2026-10-31")
     ap.add_argument("--max-min", type=float, default=300)
+    ap.add_argument("--no-forecasts", action="store_true")
+    ap.add_argument("--prices-only", action="store_true", help="fill prices.csv.gz only (no curve files)")
     a = ap.parse_args()
     t0 = time.time()
     root = Path(os.environ.get("DATA_ROOT", ".")) / "data" / "omie"; root.mkdir(parents=True, exist_ok=True)
     fn = root / "curve_features.csv"
     old = pd.read_csv(fn) if fn.exists() else pd.DataFrame(columns=COLS)
     have = set(old.day.astype(str))
+    pf, jf = root / "prices.csv.gz", root / "curve_issues.csv"
+    hp = set(pd.read_csv(pf, dtype={"day": str}).day) if pf.exists() else set()
+    px, iss = [], []
     d0, d1 = date.fromisoformat(a.start), date.fromisoformat(a.end)
     s = requests.Session(); s.headers.update({"User-Agent": "research (SonnyForecast collector-public)"})
     new, n_ok, n_miss, d = [], 0, 0, d0
     while d <= d1 and (time.time() - t0) / 60 < a.max_min:
-        if str(d) not in have:
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if a.prices_only:
+            if str(d) not in hp:
+                p = get("marginalpdbc", d, s)
+                if p and p.startswith("MARGINALPDBC"):
+                    px.append(native_prices(p, str(d), now)); n_ok += 1
+                else:
+                    n_miss += 1
+                time.sleep(0.2)
+        elif str(d) not in have:
             c, p = get("curva_pbc", d, s), get("marginalpdbc", d, s)
+            if c and not c.startswith("OMIE"):      # an unpublished day answers with an HTML page
+                c = None
+            if p and p.startswith("MARGINALPDBC"):
+                px.append(native_prices(p, str(d), now))
+            else:
+                p = None
             if c and p:
                 try:
                     f = curve_features(c); f["price_es"] = prices(p); f["day"] = str(d)
                     new.append(f.reset_index()); n_ok += 1
+                    iss.append(dict(day=str(d), issued=issued(c), fetched_utc=now))
                 except Exception as e:                      # one bad file must not stop the backfill
                     print(d, "parse failed:", type(e).__name__, str(e)[:120]); n_miss += 1
             else:
@@ -141,11 +192,15 @@ def main():
                 print(d, n_ok, "days", round((time.time() - t0) / 60, 1), "min", flush=True)
             time.sleep(0.3)
         d += timedelta(days=1)
+    print("prices:", store_first(pf, pd.concat(px) if px else [], ["day", "period"]), "new rows;",
+          "curve issue times:", store_first(jf, pd.DataFrame(iss), ["day"]), "new")
+    if a.prices_only:
+        print(f"prices only: {n_ok} new days, {n_miss} missing; stopped at {d}"); return
     allf = pd.concat([old] + new, ignore_index=True)[COLS] if new else old
     allf = allf.drop_duplicates(["day", "hour"], keep="last").sort_values(["day", "hour"])
     allf.round(3).to_csv(fn, index=False)
     print(f"curves: {n_ok} new days, {n_miss} missing/failed, {allf.day.nunique()} days in {fn}; stopped at {d}")
-    if d > d1:                                               # backfill complete -> forecasts once
+    if d > d1 and not a.no_forecasts:                                               # backfill complete -> forecasts once
         forecasts(d0, d1, root / "es_forecasts.csv")
 
 
