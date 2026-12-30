@@ -1,0 +1,106 @@
+name: ES / PT market data
+
+# Added 30 Dec 2026. Reads and writes only the few files it needs through the Hub API (collectors/hub_files.py).
+#   seen     first-seen versions of the day-ahead load, wind, solar forecasts and transfer capacities (ENTSO-E)
+#   omie     OMIE day-ahead prices (native MTU) and hourly curve features for the days not stored yet
+#   market   ES-FR / ES-PT flows and transfer capacities, reservoir storage, outage revisions of the last 3 days
+#   history  dispatch only: flows, ntc, reservoirs from first_year, OMIE prices from <first_year>-01-01,
+#            ES view of the curve features from 2023
+# Outage history: outages_history.yml (zones ["ES","PT"]). Logs: counts, dates and status only.
+on:
+  schedule:
+    - cron: "11 5,7,8,9,10,16,18,20 * * *"    # seen
+    - cron: "41 12 * * *"                     # seen + omie (results from ~12:20 UTC in winter)
+    - cron: "41 21 * * *"                     # seen + omie (late retry) + market
+  workflow_dispatch:
+    inputs:
+      parts: {description: "seen omie market history (empty = by the hour)", required: false, default: ""}
+      first_year: {description: "history: first year", required: false, default: "2021"}
+  pull_request:
+    paths:
+      - .github/workflows/iberia.yml
+      - collectors/collect_first_seen.py
+      - collectors/collect_omie_curves.py
+      - collectors/hub_files.py
+permissions:
+  contents: read
+concurrency:
+  group: iberia-${{ github.event_name == 'pull_request' && github.ref || 'data' }}
+  cancel-in-progress: false
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      DATA_ROOT: ${{ github.workspace }}/d
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas numpy huggingface_hub
+      - run: mkdir -p d/data/entsoe d/data/omie
+      - run: python collectors/collect_first_seen.py --today
+      - run: python collectors/collect_first_seen.py --today    # second call: everything unchanged
+      - run: python collectors/collect_omie_curves.py --start "$(date -u -d '2 days ago' +%F)" --end "$(date -u +%F)" --no-forecasts
+      - run: python collectors/collect_entsoe_reservoirs.py --zones ES PT
+      - run: python collectors/collect_entsoe_market.py flows ntc --border-hub ES --first-year "$(date -u +%Y)"
+      - run: python collectors/collect_entsoe_market.py outages --zone ES,PT --since-update 1
+      - run: find d -type f -printf '%P %s\n'
+  collect:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      DATA_ROOT: ${{ github.workspace }}/d
+      ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      PARTS: ${{ github.event.inputs.parts }}
+      Y0: ${{ github.event.inputs.first_year || '2021' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: cfg
+          fetch-depth: 1
+          sparse-checkout: DATA_BACKEND
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas numpy huggingface_hub
+      - name: Collect and push
+        run: |
+          [ "$(tr -d '[:space:]' < cfg/DATA_BACKEND)" = "hf" ] || { echo "::error::data backend is not hf"; exit 1; }
+          H=$(date -u +%-H); mkdir -p d/data/entsoe d/data/omie; C=collectors; rc=0
+          if [ -z "$PARTS" ]; then
+            PARTS="seen"
+            [ "$H" -ge 12 ] && PARTS="$PARTS omie"
+            [ "$H" -ge 21 ] && PARTS="$PARTS market"
+          fi
+          echo "parts: $PARTS"
+          want() { echo " $PARTS " | grep -q " $1 "; }
+          part() {                          # part <message> <files to pull> -- <commands>: each part pushed on its own
+            msg=$1; shift; files=(); while [ "$1" != "--" ]; do files+=("$1"); shift; done; shift
+            rm -rf d/data d/.hub_state.json d/.cache; mkdir -p d/data/entsoe d/data/omie
+            python $C/hub_files.py pull "${files[@]}" || return 1
+            ok=0; bash -ec "$1" || ok=1
+            python $C/hub_files.py push "$msg $(date -u +%F) (collector-public)" || return 1
+            return $ok
+          }
+          M=$(date -u +%Y-%m); Y=$(date -u +%Y)
+          want seen && { part "first seen" "data/entsoe/first_seen/$M.csv.gz" -- \
+            "python $C/collect_first_seen.py --today" || rc=1; }
+          want omie && { part "omie" "data/omie/*" -- \
+            "python $C/collect_omie_curves.py --start 2026-11-01 --end $(TZ=Europe/Madrid date -d tomorrow +%F) --no-forecasts" || rc=1; }
+          want market && { part "es pt market" "data/entsoe/*_es_$Y.csv" "data/entsoe/reservoirs_*.csv" "data/entsoe/outages_live_*.csv.gz" -- \
+            "r=0; python $C/collect_entsoe_reservoirs.py --zones ES PT || r=1; python $C/collect_entsoe_market.py flows ntc --border-hub ES --first-year $Y || r=1; python $C/collect_entsoe_market.py outages --zone ES,PT --since-update 3 || r=1; exit \$r" || rc=1; }
+          want history && { part "es pt history" "data/entsoe/*_es_*.csv" "data/entsoe/reservoirs_*.csv" -- \
+            "r=0; python $C/collect_entsoe_reservoirs.py --zones ES PT || r=1; python $C/collect_entsoe_market.py flows ntc --border-hub ES --first-year $Y0 --force || r=1; exit \$r" || rc=1
+            part "omie prices history" "data/omie/*" -- \
+            "python $C/collect_omie_curves.py --prices-only --start $Y0-01-01 --end $(date -u +%F)" || rc=1
+            part "omie curve view history" "data/omie/*" -- \
+            "python $C/collect_omie_curves.py --es-view-only --max-min 240 --start 2023-01-01 --end 2026-10-31" || rc=1; }
+          exit $rc

@@ -7,7 +7,9 @@ week_start + 10 days (conservative). The CH series changes definition around the
 BFE data for CH. Full history once, then the last 120 days every run. Logs show counts and dates only.
 
     python collect_entsoe_reservoirs.py
+    python collect_entsoe_reservoirs.py --zones ES PT     # other zones (30 Dec 2026); default zones unchanged
 """
+import argparse
 import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -37,12 +39,15 @@ def parse(xml_bytes):
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--zones", nargs="*", default=ZONES)
+    zones = ap.parse_args().zones
     token = os.environ.get("ENTSOE_TOKEN", "").strip()
     if not token:
         print("ENTSOE_TOKEN missing: skipped"); return
     OUT.mkdir(parents=True, exist_ok=True)
     today = pd.Timestamp.utcnow().tz_localize(None).normalize()
-    for zone in ZONES:
+    for zone in zones:
         f = OUT / f"reservoirs_{zone}.csv"
         old = pd.read_csv(f, parse_dates=["week_start_utc"]) if f.exists() else None
         start = (today - pd.Timedelta(days=120)) if old is not None and len(old) else FIRST

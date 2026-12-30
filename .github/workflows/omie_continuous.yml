@@ -1,0 +1,72 @@
+name: OMIE continuous intraday
+# Price per trading round of the running day (OMIE, ES and PT), read every half hour in the morning (UTC), so that the
+# state at any time can be rebuilt from fetched_utc; one read in the evening. Dispatch with history = first month
+# (e.g. 2018-06) fills the 15-minute sums of the public trade archives. Logs: counts and dates only.
+on:
+  schedule:
+    - cron: "17,47 5-10 * * *"
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+    inputs:
+      history: {description: "first month of the trade archives, e.g. 2018-06 (empty = snapshot)", required: false, default: ""}
+  pull_request:
+    paths:
+      - .github/workflows/omie_continuous.yml
+      - collectors/collect_omie_continuous.py
+permissions:
+  contents: read
+concurrency:
+  group: omie-continuous-${{ github.event_name == 'pull_request' && github.ref || 'data' }}
+  cancel-in-progress: false
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: {DATA_ROOT: "${{ github.workspace }}/d"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - run: python collectors/collect_omie_continuous.py snap
+      - run: python collectors/collect_omie_continuous.py snap        # second call: nothing new
+      - run: python collectors/collect_omie_continuous.py history --first "$(date -u -d '5 months ago' +%Y-%m)"
+      - run: find d -type f -printf '%P %s\n'
+  collect:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      DATA_ROOT: ${{ github.workspace }}/d
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      FIRST: ${{ inputs.history }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: cfg
+          fetch-depth: 1
+          sparse-checkout: DATA_BACKEND
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas huggingface_hub
+      - name: Collect and push
+        run: |
+          set -euo pipefail
+          [ "$(tr -d '[:space:]' < cfg/DATA_BACKEND)" = "hf" ] || { echo "::error::data backend is not hf"; exit 1; }
+          C=collectors; mkdir -p d
+          if [ -n "$FIRST" ]; then
+            [[ "$FIRST" =~ ^20[0-9]{2}-[01][0-9]$ ]] || { echo "history must be yyyy-mm"; exit 1; }
+            python $C/hub_files.py pull "data/omie/continuous_trades/*"
+            rc=0; python $C/collect_omie_continuous.py history --first "$FIRST" || rc=1
+          else
+            python $C/hub_files.py pull "data/omie/continuous_rounds/$(TZ=Europe/Madrid date +%Y-%m).csv.gz" \
+              "data/omie/continuous_rounds/$(TZ=Europe/Madrid date -d yesterday +%Y-%m).csv.gz"
+            rc=0; python $C/collect_omie_continuous.py snap || rc=1
+          fi
+          python $C/hub_files.py push "omie continuous $(date -u +%F) (collector-public)"
+          exit $rc
