@@ -7,7 +7,7 @@ Series:  load            A65 / A01 total load forecast
          ntc:A>B         A61 / A01 day-ahead transfer capacity, both directions of ES-FR and ES-PT
 Appends to data/entsoe/first_seen/<yyyy-mm>.csv.gz one row per value ONLY when a series' D values differ from its last
 stored version (new or revised):   fetched_utc, zone, series, target_day, version, ts_utc, mw
-so the first fetched_utc bounds the publication time and every version is kept as it was readable then.
+fetched_utc is the time each answer was read, so the first fetched_utc bounds the publication time and every version is kept as it was readable then.
 --today also asks for D = today (last version before / after delivery starts). Logs print counts and times only.
     python collect_first_seen.py [--today] [--dry-run]
 Licence: ENTSO-E A65 / A69 / A61 day-ahead forecasts are on the free re-use list (CC BY 4.0, cite ENTSO-E)."""
@@ -16,6 +16,7 @@ import gzip
 import os
 import sys
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -42,12 +43,25 @@ def jobs():
                                      "in_Domain": E.EIC[b], "out_Domain": E.EIC[a]}
 
 
-def native(xml, full):
+def native(xml):
+    """{time: MW} at the published resolution. These documents are published for the whole day at once, so in an A03
+    curve the last value holds to the period end (e.g. solar 0 in the evening)."""
     vals = {}
     for ts in E.children(ET.fromstring(xml), "TimeSeries"):
         for per in E.children(ts, "Period"):
-            vals.update(E.period_points(ts, per, full_period=full))
+            vals.update(E.period_points(ts, per, full_period=True))
     return vals
+
+
+def read(token, series, q):
+    """(time the answer was read, values) or (time, exception)."""
+    try:
+        raw = E.fetch(token, q, tries=3)
+        t = datetime.now(UTC)
+        E.check_units(raw, E.POWER, series)
+        return t, native(raw) if raw else {}
+    except Exception as ex:
+        return datetime.now(UTC), ex
 
 
 def main():
@@ -67,14 +81,13 @@ def main():
         t0 = datetime.combine(d, datetime.min.time(), CET).astimezone(UTC)
         t1 = datetime.combine(d + timedelta(days=1), datetime.min.time(), CET).astimezone(UTC)
         per = dict(periodStart=t0.strftime("%Y%m%d%H%M"), periodEnd=t1.strftime("%Y%m%d%H%M"))
-        for zone, series, q in jobs():
+        todo = list(jobs())
+        with ThreadPoolExecutor(4) as pool:
+            answers = list(pool.map(lambda j: read(token, j[1], dict(j[2], **per)), todo))
+        for (zone, series, _), (seen, got) in zip(todo, answers):
             asked += 1
-            try:
-                raw = E.fetch(token, dict(q, **per), tries=3)
-                E.check_units(raw, E.POWER, series)
-                got = native(raw, series.startswith("ntc")) if raw else {}
-            except Exception as ex:
-                print(f"FAILED {zone} {series} {d}: {E._scrub(ex)[:120]}"); failed += 1; continue
+            if isinstance(got, Exception):
+                print(f"FAILED {zone} {series} {d}: {E._scrub(got)[:120]}"); failed += 1; continue
             # a request can return the whole document: keep the market day only
             got = {t.strftime("%Y-%m-%dT%H:%M:%SZ"): round(v, 1) for t, v in sorted(got.items()) if t0 <= t < t1}
             if not got:
@@ -86,7 +99,7 @@ def main():
                 if dict(zip(last.ts_utc, last.mw.round(1))) == got:
                     print(f"{zone} {series} {d}: unchanged (version {ver}, {len(got)} points)"); continue
             print(f"{zone} {series} {d}: version {ver + 1}, {len(got)} points")
-            rows += [(now.strftime("%Y-%m-%dT%H:%M:%SZ"), zone, series, str(d), ver + 1, t, v) for t, v in got.items()]
+            rows += [(seen.strftime("%Y-%m-%dT%H:%M:%SZ"), zone, series, str(d), ver + 1, t, v) for t, v in got.items()]
     if rows and not a.dry_run:
         OUT.mkdir(parents=True, exist_ok=True)
         new = pd.DataFrame(rows, columns=COLS)
