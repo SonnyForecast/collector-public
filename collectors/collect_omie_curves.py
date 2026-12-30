@@ -11,6 +11,9 @@ Writes into DATA_ROOT (the HPFC-data checkout):
                                 d_inel    buy volume at >= 180 EUR/MWh (price-insensitive demand); d_tot all buy
                                 margin0   v_le0 - d_inel (> 0: zero-priced supply alone covers inelastic demand)
                                 p_m1gw, p_p1gw   supply-curve price 1 GW below / above the clearing volume
+  data/omie/curve_features_es.csv  same columns + split (share of the hour's periods with ES and PT separated): only the
+                                rows of the Spanish curve, i.e. MI when coupled and ES when split (curve_features.csv
+                                adds ES and PT in split periods, whose sum does not cross at the Spanish price)
   data/omie/es_forecasts.csv    ts_utc, load_fc, wind_fc, solar_fc (MW, ENTSO-E day-ahead; NB the wind/solar
                                 forecasts are published ~18:00 on D-1, after the 12:00 gate: use for relative tests)
   data/omie/prices.csv.gz       day, period (native MTU: 24 h until Sep 2025, 96 quarters since), price_es, price_pt,
@@ -57,9 +60,13 @@ def get(p, d, s):
     return None
 
 
-def curve_features(txt):
+def curve_features(txt, es_view=False):
     df = pd.read_csv(io.StringIO(txt), sep=";", skiprows=2, header=None, dtype=str, usecols=range(8))
     df = df[df[4].isin(["C", "V"])]
+    zone = df[2].str.strip()
+    split = zone.isin(["ES", "PT"]).groupby(df[0]).any()
+    if es_view:
+        df = df[zone != "PT"]
     per = df[0].astype(str)
     if per.str.startswith("H").any():                         # 15-min: H{hour}Q{quarter}
         hour = per.str.extract(r"H(\d+)Q")[0].astype(int)
@@ -83,6 +90,8 @@ def curve_features(txt):
         if len(cum):
             f["p_m1gw"] = float(sp[np.searchsorted(cum, max(qc - 1000, 0), side="left").clip(0, len(sp) - 1)])
             f["p_p1gw"] = float(sp[np.searchsorted(cum, qc + 1000, side="left").clip(0, len(sp) - 1)])
+        if es_view:
+            f["split"] = float(split[pr])
         out.append(f)
     return pd.DataFrame(out).groupby("hour").mean(numeric_only=True)
 
@@ -149,18 +158,22 @@ def main():
     ap.add_argument("--max-min", type=float, default=300)
     ap.add_argument("--no-forecasts", action="store_true")
     ap.add_argument("--prices-only", action="store_true", help="fill prices.csv.gz only (no curve files)")
+    ap.add_argument("--es-view-only", action="store_true", help="fill curve_features_es.csv only")
     a = ap.parse_args()
     t0 = time.time()
     root = Path(os.environ.get("DATA_ROOT", ".")) / "data" / "omie"; root.mkdir(parents=True, exist_ok=True)
     fn = root / "curve_features.csv"
     old = pd.read_csv(fn) if fn.exists() else pd.DataFrame(columns=COLS)
     have = set(old.day.astype(str))
+    ef = root / "curve_features_es.csv"
+    if a.es_view_only:
+        have = set(pd.read_csv(ef, usecols=["day"], dtype={"day": str}).day) if ef.exists() else set()
     pf, jf = root / "prices.csv.gz", root / "curve_issues.csv"
     hp = set(pd.read_csv(pf, dtype={"day": str}).day) if pf.exists() else set()
     px, iss = [], []
     d0, d1 = date.fromisoformat(a.start), date.fromisoformat(a.end)
     s = requests.Session(); s.headers.update({"User-Agent": "research (SonnyForecast collector-public)"})
-    new, n_ok, n_miss, d = [], 0, 0, d0
+    new, es, n_ok, n_miss, d = [], [], 0, 0, d0
     while d <= d1 and (time.time() - t0) / 60 < a.max_min:
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         if a.prices_only:
@@ -181,8 +194,12 @@ def main():
                 p = None
             if c and p:
                 try:
-                    f = curve_features(c); f["price_es"] = prices(p); f["day"] = str(d)
-                    new.append(f.reset_index()); n_ok += 1
+                    pe = prices(p)
+                    v = curve_features(c, True); v["price_es"] = pe; v["day"] = str(d)
+                    if not a.es_view_only:
+                        f = curve_features(c); f["price_es"] = pe; f["day"] = str(d)
+                        new.append(f.reset_index())
+                    es.append(v.reset_index()); n_ok += 1
                     iss.append(dict(day=str(d), issued=issued(c), fetched_utc=now))
                 except Exception as e:                      # one bad file must not stop the backfill
                     print(d, "parse failed:", type(e).__name__, str(e)[:120]); n_miss += 1
@@ -194,6 +211,11 @@ def main():
         d += timedelta(days=1)
     print("prices:", store_first(pf, pd.concat(px) if px else [], ["day", "period"]), "new rows;",
           "curve issue times:", store_first(jf, pd.DataFrame(iss), ["day"]), "new")
+    if es:
+        ev = pd.concat(es, ignore_index=True)[COLS + ["split"]].round(3)
+        print("ES view:", store_first(ef, ev, ["day", "hour"]), "new rows;", int((ev.split > 0).sum()), "split hours")
+    if a.es_view_only:
+        print(f"ES view only: {n_ok} new days, {n_miss} missing/failed; stopped at {d}"); return
     if a.prices_only:
         print(f"prices only: {n_ok} new days, {n_miss} missing; stopped at {d}"); return
     allf = pd.concat([old] + new, ignore_index=True)[COLS] if new else old
