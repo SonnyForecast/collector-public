@@ -1,0 +1,67 @@
+name: THE gas prices (Germany)
+# Daily average price at the German virtual trading point and imbalance prices from Trading Hub Europe's open XML export
+# (collectors/collect_the_gas.py). A gas day ends at 06:00 German time; the first job waits for its final value, so that
+# fetched_utc of the first version shows when it was out. Dispatch with start (2021-10-01) fills the history.
+# Logs: counts and dates only.
+on:
+  schedule:
+    - cron: "12 5 * * *"
+    - cron: "15 7 * * *"
+    - cron: "45 16 * * *"     # provisional index of the next gas day
+  workflow_dispatch:
+    inputs:
+      start: {description: "first gas day, e.g. 2021-10-01 (empty = last 14 days)", required: false, default: ""}
+  pull_request:
+    paths:
+      - .github/workflows/the_gas.yml
+      - collectors/collect_the_gas.py
+permissions:
+  contents: read
+concurrency:
+  group: the-gas-${{ github.event_name == 'pull_request' && github.ref || 'data' }}
+  cancel-in-progress: false
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env: {DATA_ROOT: "${{ github.workspace }}/d"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas
+      - run: python collectors/collect_the_gas.py --start 2021-10-01
+      - run: python collectors/collect_the_gas.py        # second call: nothing new
+  collect:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      DATA_ROOT: ${{ github.workspace }}/d
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      START: ${{ inputs.start }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SonnyForecast/HPFC-data
+          token: ${{ secrets.HPFC_DATA_TOKEN }}
+          path: cfg
+          fetch-depth: 1
+          sparse-checkout: DATA_BACKEND
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q requests pandas huggingface_hub
+      - name: Collect and push
+        run: |
+          set -euo pipefail
+          [ "$(tr -d '[:space:]' < cfg/DATA_BACKEND)" = "hf" ] || { echo "::error::data backend is not hf"; exit 1; }
+          C=collectors; mkdir -p d/data/gas
+          python $C/hub_files.py pull "data/gas/the_vtp*.csv.gz"
+          args=(--wait 60); if [ -n "$START" ]; then
+            [[ "$START" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}$ ]] || { echo "start must be yyyy-mm-dd"; exit 1; }; args=(--start "$START"); fi
+          rc=0; python $C/collect_the_gas.py "${args[@]}" || rc=1
+          python $C/hub_files.py push "the gas $(date -u +%F) (collector-public)"
+          exit $rc
