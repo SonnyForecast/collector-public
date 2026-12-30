@@ -5,7 +5,7 @@ name: ES / PT market data
 #   omie     OMIE day-ahead prices (native MTU) and hourly curve features for the days not stored yet
 #   market   ES-FR / ES-PT flows and transfer capacities, reservoir storage, outage revisions of the last 3 days
 #   history  dispatch only: flows, ntc, reservoirs from first_year, OMIE prices from <first_year>-01-01,
-#            ES view of the curve features from 2023
+#            missing days and ES view of the curve features from 2023
 # Outage history: outages_history.yml (zones ["ES","PT"]). Logs: counts, dates and status only.
 on:
   schedule:
@@ -101,6 +101,8 @@ jobs:
             "r=0; python $C/collect_entsoe_reservoirs.py --zones ES PT || r=1; python $C/collect_entsoe_market.py flows ntc --border-hub ES --first-year $Y0 --force || r=1; exit \$r" || rc=1
             part "omie prices history" "data/omie/*" -- \
             "python $C/collect_omie_curves.py --prices-only --start $Y0-01-01 --end $(date -u +%F)" || rc=1
+            part "omie curve gaps" "data/omie/*" -- \
+            "python $C/collect_omie_curves.py --start 2023-01-01 --end $(date -u +%F) --no-forecasts" || rc=1
             part "omie curve view history" "data/omie/*" -- \
-            "python $C/collect_omie_curves.py --es-view-only --max-min 240 --start 2023-01-01 --end 2026-10-31" || rc=1; }
+            "python $C/collect_omie_curves.py --es-view-only --max-min 240 --start 2023-01-01 --end $(date -u +%F)" || rc=1; }
           exit $rc

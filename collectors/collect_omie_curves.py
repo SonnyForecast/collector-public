@@ -40,16 +40,16 @@ import requests
 sys.path.insert(0, os.path.dirname(__file__))
 import entsoe_api  # noqa: E402
 
-U = "https://www.omie.es/es/file-download?parents%5B0%5D={p}&filename={p}_{d}.1"
+U = "https://www.omie.es/es/file-download?parents%5B0%5D={p}&filename={p}_{d}.{v}"
 ES = "10YES-REE------0"
 COLS = ["day", "hour", "price_es", "q_clear", "v_le0", "v_0_5", "v_5_30", "v_30_60", "v_60_120", "d_inel", "d_tot",
         "margin0", "p_m1gw", "p_p1gw"]
 
 
-def get(p, d, s):
+def get(p, d, s, v=1):
     for i in range(4):
         try:
-            r = s.get(U.format(p=p, d=d.strftime("%Y%m%d")), timeout=180)
+            r = s.get(U.format(p=p, d=d.strftime("%Y%m%d"), v=v), timeout=180)
             if r.status_code == 200 and len(r.content) > 200:
                 return r.content.decode("latin-1")
             if r.status_code == 404:
@@ -57,6 +57,15 @@ def get(p, d, s):
         except requests.RequestException:
             pass
         time.sleep(5 * (i + 1))
+    return None
+
+
+def get_prices(d, s):
+    """Price file of a day. On a few days (results published again) only version 2 or 3 is online."""
+    for v in (1, 2, 3, 4):
+        t = get("marginalpdbc", d, s, v)
+        if t and t.startswith("MARGINALPDBC"):
+            return t
     return None
 
 
@@ -111,8 +120,23 @@ def native_prices(txt, day, now):
 
 
 def issued(txt):
-    m = re.search(r"Emisi\S*?n:\s*(\d\d)/(\d\d)/(\d{4})\s*-\s*(\d\d:\d\d)", txt[:300])
+    m = re.search(r"Emisi\S*?n\s*:\s*(\d\d)/(\d\d)/(\d{4})\s*-\s*(\d\d:\d\d)", txt[:300])
     return f"{m[3]}-{m[2]}-{m[1]} {m[4]}" if m else ""
+
+
+def fill_issued(jf, s):
+    """Issue times that are empty in curve_issues.csv, read from the first bytes of the files."""
+    if not jf.exists():
+        return
+    j = pd.read_csv(jf, dtype=str, keep_default_na=False)
+    for k in j.index[j.issued == ""]:
+        try:
+            with s.get(U.format(p="curva_pbc", d=j.day[k].replace("-", ""), v=1), timeout=60, stream=True) as q:
+                j.loc[k, "issued"] = issued(next(q.iter_content(400)).decode("latin-1"))
+        except (requests.RequestException, StopIteration):
+            continue
+    j.to_csv(jf, index=False)
+    print("issue times still empty:", int((j.issued == "").sum()))
 
 
 def store_first(fn, new, key):
@@ -178,20 +202,18 @@ def main():
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         if a.prices_only:
             if str(d) not in hp:
-                p = get("marginalpdbc", d, s)
-                if p and p.startswith("MARGINALPDBC"):
+                p = get_prices(d, s)
+                if p:
                     px.append(native_prices(p, str(d), now)); n_ok += 1
                 else:
                     n_miss += 1
                 time.sleep(0.2)
         elif str(d) not in have:
-            c, p = get("curva_pbc", d, s), get("marginalpdbc", d, s)
+            c, p = get("curva_pbc", d, s), get_prices(d, s)
             if c and not c.startswith("OMIE"):      # an unpublished day answers with an HTML page
                 c = None
-            if p and p.startswith("MARGINALPDBC"):
+            if p:
                 px.append(native_prices(p, str(d), now))
-            else:
-                p = None
             if c and p:
                 try:
                     pe = prices(p)
@@ -216,6 +238,7 @@ def main():
         print("ES view:", store_first(ef, ev, ["day", "hour"]), "new rows;", int((ev.split > 0).sum()), "split hours")
     if a.es_view_only:
         print(f"ES view only: {n_ok} new days, {n_miss} missing/failed; stopped at {d}"); return
+    fill_issued(jf, s)
     if a.prices_only:
         print(f"prices only: {n_ok} new days, {n_miss} missing; stopped at {d}"); return
     allf = pd.concat([old] + new, ignore_index=True)[COLS] if new else old
