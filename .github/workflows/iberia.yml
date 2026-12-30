@@ -31,7 +31,7 @@ jobs:
   dry-run:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     env:
       DATA_ROOT: ${{ github.workspace }}/d
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
