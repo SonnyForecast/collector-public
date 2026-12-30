@@ -42,6 +42,8 @@ INPUTS = {
     ("rte.yml", "17 5-20 * * *"): {"mode": "snapshot"},   # the dispatch default is history
     ("rte.yml", "41 4 * * 6"): {"mode": "history"},
     ("entsoe_market.yml", "30 12 * * *"): {"parts": "sdac"},   # afternoon fire = SDAC prices only
+    ("iberia.yml", "41 12 * * *"): {"parts": "seen omie"},
+    ("iberia.yml", "41 21 * * *"): {"parts": "seen omie market"},   # else a start after midnight skips the market part
 }
 
 

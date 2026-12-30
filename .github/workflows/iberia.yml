@@ -56,7 +56,8 @@ jobs:
       DATA_ROOT: ${{ github.workspace }}/d
       ENTSOE_TOKEN: ${{ secrets.ENTSOE_TOKEN }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
-      PARTS: ${{ github.event.inputs.parts }}
+      # by the cron that fired, not by the clock: a late start must still do its own parts
+      PARTS: ${{ github.event.schedule == '41 21 * * *' && 'seen omie market' || github.event.schedule == '41 12 * * *' && 'seen omie' || github.event.schedule && 'seen' || github.event.inputs.parts }}
       Y0: ${{ github.event.inputs.first_year || '2021' }}
     steps:
       - uses: actions/checkout@v4
@@ -90,13 +91,14 @@ jobs:
             python $C/hub_files.py push "$msg $(date -u +%F) (collector-public)" || return 1
             return $ok
           }
-          M=$(date -u +%Y-%m); Y=$(date -u +%Y)
+          M=$(date -u +%Y-%m); Y=$(date -u +%Y); YP=$(date -u -d "7 days ago" +%Y)   # YP: first week of January closes the old year
+          FORCE=""; [ "$YP" = "$Y" ] || FORCE="--force"
           want seen && { part "first seen" "data/entsoe/first_seen/$M.csv.gz" -- \
             "python $C/collect_first_seen.py --today" || rc=1; }
           want omie && { part "omie" "data/omie/*" -- \
             "python $C/collect_omie_curves.py --start 2026-11-01 --end $(TZ=Europe/Madrid date -d tomorrow +%F) --no-forecasts" || rc=1; }
-          want market && { part "es pt market" "data/entsoe/*_es_$Y.csv" "data/entsoe/reservoirs_*.csv" "data/entsoe/outages_live_*.csv.gz" -- \
-            "r=0; python $C/collect_entsoe_reservoirs.py --zones ES PT || r=1; python $C/collect_entsoe_market.py flows ntc --border-hub ES --first-year $Y || r=1; python $C/collect_entsoe_market.py outages --zone ES,PT --since-update 3 || r=1; exit \$r" || rc=1; }
+          want market && { part "es pt market" "data/entsoe/*_es_$Y.csv" "data/entsoe/*_es_$YP.csv" "data/entsoe/reservoirs_*.csv" "data/entsoe/outages_live_*.csv.gz" -- \
+            "r=0; python $C/collect_entsoe_reservoirs.py --zones ES PT || r=1; python $C/collect_entsoe_market.py flows ntc --border-hub ES --first-year $YP $FORCE || r=1; python $C/collect_entsoe_market.py outages --zone ES,PT --since-update 3 || r=1; exit \$r" || rc=1; }
           want history && { part "es pt history" "data/entsoe/*_es_*.csv" "data/entsoe/reservoirs_*.csv" -- \
             "r=0; python $C/collect_entsoe_reservoirs.py --zones ES PT || r=1; python $C/collect_entsoe_market.py flows ntc --border-hub ES --first-year $Y0 --force || r=1; exit \$r" || rc=1
             part "omie prices history" "data/omie/*" -- \
