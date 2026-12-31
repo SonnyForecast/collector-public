@@ -84,6 +84,17 @@ SERIES = [
     ("Tempo colours (Jour Tempo)", "rte/tempo_jourtempo.csv", "date", None, 8 * 24 + 36, None, 0),
     ("GloFAS discharge", "rivers/glofas_discharge_daily.csv", "date", None, 84, None, 0),
     ("Rhine gauges (Pegelonline)", "rivers/pegelonline_w_daily.csv", "date", None, 108, None, 0),
+    # Spain / Portugal (31 Dec 2026). OMIE day-ahead is fetched once a day after ~12:20 UTC for the next day, so the
+    # newest delivery day is today or tomorrow. The continuous rounds file is pushed only when OMIE's own file
+    # changes (it can stand still for hours), so it is checked on fetch time with a two-day limit.
+    ("OMIE day-ahead prices ES / PT", "omie/prices.csv.gz", "day", "price_es", 36, None, 0),
+    ("OMIE curve features", "omie/curve_features*.csv", "day", None, 36, None, 0),
+    ("OMIE continuous rounds (fetch time)", "omie/continuous_rounds/*.csv.gz", "fetched_utc", None, 48, None, 0),
+    ("first-published TSO forecasts (ENTSO-E)", "entsoe/first_seen/*.csv.gz", "fetched_utc", None, 36, None, 0),
+    # gas: THE stores the gas day that ended at 06:00 UTC by ~06:00, MIBGAS yesterday's trade date by ~05:00 UTC,
+    # weekends too; newest day is ~34 h old at the morning check, limit = one missed day + late cron
+    ("THE VTP gas day", "gas/the_vtp.csv.gz", "gas_day", None, 60, None, 0),
+    ("MIBGAS PVB trade date", "gas/mibgas_pvb.csv.gz", "trade_date", None, 60, None, 0),
 ]
 # known source gaps (checked against an independent ENTSO-E copy, 1 Dec 2026): (series name, from, to, reason).
 # A stale series or a hole inside [from, to] is reported as a note, not a problem. Remove an entry when it is resolved.
@@ -181,7 +192,9 @@ EXCLUDE = {"entsoe/load_*.csv": re.compile(r"load_weekahead_"),
            # since 1 Dec 2026 DE_LU / IT_NORTH / AT outages arrive daily in outages_live_<zone> (checked as its own
            # series), CH / FR daily in outages_<zone>.csv.gz; the per-year files of every zone (CH / FR too since
            # 10 Dec 2026) are only rebuilt by outages_history.yml, so their age says nothing
-           "entsoe/outages_*.csv.gz": re.compile(r"outages_[A-Z][A-Z0-9_]*_(19|20)\d\d\.")}
+           # outages_live_PT holds only a few messages, so the age of its newest message says nothing either
+           # (31 Dec 2026); outages_live_ES stays in
+           "entsoe/outages_*.csv.gz": re.compile(r"outages_[A-Z][A-Z0-9_]*_(19|20)\d\d\.|outages_live_PT\.")}
 
 
 def parse_ts(s):
