@@ -45,6 +45,10 @@ run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_
              after 144 h), so lead 0 has none, as in dynamical. ECMWF keeps about 4 days online, so only those inits
              are read. Writes to <set folder>_ecmwf unless --out is given (the dynamical files stay untouched).
              dynamical stores values with reduced precision, so the two sources differ slightly (~0.01-0.05 K).
+             --base-url / ECMWF_BASE_URL: another copy with the same layout, e.g. the AWS mirror
+             https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com; --workers / ECMWF_WORKERS: parallel requests
+             (default 16); 5xx (S3 SlowDown), 429, connection errors and short replies are retried with backoff
+             (ECMWF_TRIES, 10). Adjacent fields are fetched with one range request.
 One file per init month, so the daily update rewrites only the current month (keeps the data repo's history small).
 Resumable by month (months stored for every point and region are skipped); stops after ENS_MAX_MIN minutes.
 """
@@ -182,7 +186,11 @@ def grid_history(box, inits, t0):
 
 
 SOURCE = "dynamical"                               # --source ecmwf: EcmwfBox below
-ECMWF_URL = "https://data.ecmwf.int/forecasts"
+# base URL (env ECMWF_BASE_URL or --base-url; e.g. the AWS mirror https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com)
+# and the number of parallel range requests (env ECMWF_WORKERS or --workers; the AWS mirror answered 503 to 16)
+ECMWF_URL = os.environ.get("ECMWF_BASE_URL", "https://data.ecmwf.int/forecasts").rstrip("/")
+ECMWF_WORKERS = int(os.environ.get("ECMWF_WORKERS", 16))
+ECMWF_TRIES = int(os.environ.get("ECMWF_TRIES", 10))
 ECMWF_PARAMS = {"100u": "u", "100v": "v", "ssrd": "ghi", "2t": "temp", "tp": "pr"}
 
 
@@ -195,6 +203,8 @@ class EcmwfBox:
     def __init__(self, leads, start, end):
         import requests
         self.S = requests.Session()
+        self.S.mount("https://", requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=max(ECMWF_WORKERS, 4)))
+        self.retries = 0
         self.leads = [int(x / pd.Timedelta(hours=1)) for x in leads]
         # steps to read: every lead and the step before it (needed to de-accumulate ghi / precipitation)
         prev = {h: (h - 3 if h <= 144 else h - 6) for h in self.leads}
@@ -214,27 +224,47 @@ class EcmwfBox:
         stream, typ = ("enfo", "ef") if kind == "pf" else ("oper", "fc")
         return f"{ECMWF_URL}/{d}/00z/ifs/0p25/{stream}/{d}000000-{step}h-{stream}-{typ}"
 
-    def _get(self, url, headers=None, tries=4):
+    def _get(self, url, headers=None, tries=None, want=None):
+        """GET with retries: 5xx / 429, connection errors and short or empty replies (want = expected bytes) are
+        retried with exponential backoff and jitter (2, 4, 8, ... s, at most 60 s)."""
+        import random
         last = ""
-        for i in range(tries):
+        for i in range(tries or ECMWF_TRIES):
             try:
                 r = self.S.get(url, headers=headers or {}, timeout=180)
                 if r.status_code in (200, 206):
-                    return r
-                last = f"HTTP {r.status_code}"
-                if r.status_code == 404:
-                    break
+                    if want is not None and len(r.content) != want:
+                        last = f"short reply ({len(r.content)} of {want} bytes)"
+                    elif want is None and not r.content:
+                        last = "empty reply"
+                    else:
+                        return r
+                else:
+                    last = f"HTTP {r.status_code}"
+                    if r.status_code in (403, 404):
+                        break
             except Exception as ex:
                 last = type(ex).__name__
-            time.sleep(5 * (i + 1))
+            self.retries += 1
+            time.sleep(min(60.0, 2.0 ** (i + 1)) * (0.5 + random.random()))
         raise RuntimeError(f"ECMWF open data: {last}")
 
     def _have(self, d):
-        try:
-            return all(self.S.head(self._base(d, max(self.steps), k) + ".index", timeout=60).status_code == 200
-                       for k in ("pf", "cf"))
-        except Exception:
-            return False
+        last = ""
+        for i in range(5):
+            try:
+                codes = [self.S.head(self._base(d, max(self.steps), k) + ".index", timeout=120).status_code
+                         for k in ("pf", "cf")]
+                if all(c == 200 for c in codes):
+                    return True
+                if all(c in (403, 404) for c in codes):
+                    return False
+                last = f"HTTP {codes}"
+            except Exception as ex:
+                last = type(ex).__name__
+            time.sleep(min(60.0, 2.0 ** (i + 2)))
+        print(f"{d:%Y-%m-%d}: availability check failed ({last}); run skipped", flush=True)
+        return False
 
     def _fields(self, init, step, kind):
         import json
@@ -245,18 +275,22 @@ class EcmwfBox:
                 x["number"] = 0
         return want
 
-    def _read(self, url, x):
+    def _read_block(self, url, xs):
+        """One range request for adjacent fields xs -> list of cropped arrays."""
         import eccodes
-        b = self._get(url, {"Range": f"bytes={x['_offset']}-{x['_offset'] + x['_length'] - 1}"}).content
-        h = eccodes.codes_new_from_message(b)
-        try:
-            ni, nj = eccodes.codes_get(h, "Ni"), eccodes.codes_get(h, "Nj")
-            v = eccodes.codes_get_values(h).reshape(nj, ni)
-            if self.latitude is None:
-                self._set_grid(h, ni, nj)
-        finally:
-            eccodes.codes_release(h)
-        return v[np.ix_(self._ii, self._jj)].astype("float32")
+        a0, a1 = xs[0]["_offset"], xs[-1]["_offset"] + xs[-1]["_length"]
+        b = self._get(url, {"Range": f"bytes={a0}-{a1 - 1}"}, want=a1 - a0).content
+        out = []
+        for x in xs:
+            o = x["_offset"] - a0
+            h = eccodes.codes_new_from_message(b[o:o + x["_length"]])
+            try:
+                ni, nj = eccodes.codes_get(h, "Ni"), eccodes.codes_get(h, "Nj")
+                v = eccodes.codes_get_values(h).reshape(nj, ni)
+            finally:
+                eccodes.codes_release(h)
+            out.append(v[np.ix_(self._ii, self._jj)].astype("float32"))
+        return out
 
     def _set_grid(self, h, ni, nj):
         import eccodes
@@ -279,7 +313,7 @@ class EcmwfBox:
         import eccodes
         x = self._fields(init, self.steps[0], "cf")[0]
         b = self._get(self._base(init, self.steps[0], "cf") + ".grib2",
-                      {"Range": f"bytes={x['_offset']}-{x['_offset'] + x['_length'] - 1}"}).content
+                      {"Range": f"bytes={x['_offset']}-{x['_offset'] + x['_length'] - 1}"}, want=x["_length"]).content
         h = eccodes.codes_new_from_message(b)
         try:
             self._set_grid(h, eccodes.codes_get(h, "Ni"), eccodes.codes_get(h, "Nj"))
@@ -300,16 +334,22 @@ class _EcmwfRun:
         b = self.box
         nlat, nlon = len(b._ii), len(b._jj)
         raw = {}                                               # (step, var) -> (member, lat, lon)
+        t_start = time.time()
         for step in b.steps:
-            jobs = []
+            jobs = []                                          # adjacent fields merged into one range request
             for kind in ("cf", "pf"):
                 url = b._base(self.init, step, kind) + ".grib2"
-                jobs += [(url, x) for x in b._fields(self.init, step, kind)]
-            with ThreadPoolExecutor(16) as ex:
-                arrs = list(ex.map(lambda j: b._read(*j), jobs))
-            for (url, x), a in zip(jobs, arrs):
-                v = ECMWF_PARAMS[x["param"]]
-                raw.setdefault((step, v), np.full((51, nlat, nlon), np.nan, dtype="float32"))[int(x["number"])] = a
+                for x in sorted(b._fields(self.init, step, kind), key=lambda x: x["_offset"]):
+                    if jobs and jobs[-1][0] == url and jobs[-1][1][-1]["_offset"] + jobs[-1][1][-1]["_length"] == x["_offset"]:
+                        jobs[-1][1].append(x)
+                    else:
+                        jobs.append((url, [x]))
+            with ThreadPoolExecutor(ECMWF_WORKERS) as ex:
+                got = list(ex.map(lambda j: b._read_block(*j), jobs))
+            for (url, xs), arrs in zip(jobs, got):
+                for x, a in zip(xs, arrs):
+                    v = ECMWF_PARAMS[x["param"]]
+                    raw.setdefault((step, v), np.full((51, nlat, nlon), np.nan, dtype="float32"))[int(x["number"])] = a
         out = {}
         for v in ECMWF_PARAMS.values():
             stack = []
@@ -325,6 +365,8 @@ class _EcmwfRun:
                 else:
                     stack.append(raw[(h, v)])
             out[v] = (("lead_time", "ensemble_member", "latitude", "longitude"), np.stack(stack))
+        print(f"{self.init:%Y-%m-%d}: {len(b.steps)} steps read in {time.time() - t_start:.0f}s, "
+              f"{b.retries} retried requests so far", flush=True)
         n_missing = int(np.isnan(out["temp"][1]).all(axis=(2, 3)).sum())
         if n_missing:
             print(f"{self.init:%Y-%m-%d}: {n_missing} lead x member fields missing", flush=True)
@@ -638,11 +680,18 @@ if __name__ == "__main__":
     ap.add_argument("--set", default="core", choices=sorted(SETS), help="point / region set (default core)")
     ap.add_argument("--source", default="dynamical", choices=["dynamical", "ecmwf"],
                     help="dynamical.org (default) or ECMWF open data (inits still online, ~4 days)")
+    ap.add_argument("--base-url", default=None, help="ECMWF open data base URL (default data.ecmwf.int/forecasts, "
+                                                     "or env ECMWF_BASE_URL)")
+    ap.add_argument("--workers", type=int, default=None, help="parallel range requests (default 16 or env ECMWF_WORKERS)")
     ap.add_argument("--out", default=None, help="output folder under data/weather_fc/ (default: the set's folder; "
                                                 "with --source ecmwf: the set's folder + _ecmwf)")
     a = ap.parse_args()
     use_set(a.set)
     SOURCE = a.source
+    if a.base_url:
+        ECMWF_URL = a.base_url.rstrip("/")
+    if a.workers:
+        ECMWF_WORKERS = a.workers
     if a.source == "ecmwf":
         if GUST:
             raise SystemExit("--source ecmwf: the gust set is not supported")

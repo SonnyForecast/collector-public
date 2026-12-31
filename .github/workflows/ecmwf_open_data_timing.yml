@@ -1,0 +1,64 @@
+name: ECMWF open data fetch timing (test, writes nothing)
+# Times collect_ecmwf_ens_history.py --source ecmwf --set core for the current day's 00 UTC run right after ECMWF's
+# release (~07:40 UTC), from data.ecmwf.int or the AWS mirror. Output goes to a temporary folder and is NOT pushed;
+# the log prints durations, step counts and retry counts only. Scheduled on 2 and 3 Jan 2027 only (31 Dec 2026).
+on:
+  schedule:
+    - cron: "40 7 2,3 1 *"
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: "base URL (empty = data.ecmwf.int; AWS mirror: https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com)"
+        required: false
+        default: ""
+      workers:
+        description: "parallel range requests"
+        required: false
+        default: "8"
+permissions:
+  contents: read
+concurrency:
+  group: ecmwf-open-data-timing
+  cancel-in-progress: false
+jobs:
+  timing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        source: [aws, ecmwf]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q eccodes requests xarray pandas numpy regionmask geopandas pooch
+      - name: Point list (from the data store; not printed)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/root/data/weather_fc"
+          curl -sfL -H "Authorization: Bearer $HF_TOKEN" -o "$RUNNER_TEMP/root/data/weather_fc/points.csv" \
+            https://huggingface.co/datasets/SonnyCrockettWeather/hpfc-data/resolve/main/data/weather_fc/points.csv
+          echo "points: $(($(wc -l < "$RUNNER_TEMP/root/data/weather_fc/points.csv") - 1))"
+      - name: Timed fetch
+        env:
+          DATA_ROOT: ${{ runner.temp }}/root
+          ECMWF_WORKERS: ${{ github.event.inputs.workers || '8' }}
+          INPUT_URL: ${{ github.event.inputs.base_url }}
+          SRC: ${{ matrix.source }}
+        run: |
+          url="$INPUT_URL"
+          if [ -z "$url" ]; then
+            [ "$SRC" = "aws" ] && url=https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com || url=https://data.ecmwf.int/forecasts
+          elif [ "$SRC" = "ecmwf" ]; then echo "base URL given: one run only"; exit 0; fi
+          d=$(date -u +%F)
+          echo "start $(date -u +%H:%M:%S) UTC, source $SRC, workers $ECMWF_WORKERS"
+          t0=$(date +%s)
+          python collectors/collect_ecmwf_ens_history.py history --source ecmwf --set core --base-url "$url" \
+            --start "$d" --end "$d" --out timing_test 2>&1 | grep -v -i warning || true
+          echo "duration $(( $(date +%s) - t0 )) s, end $(date -u +%H:%M:%S) UTC"
+          n=$(ls "$DATA_ROOT"/data/weather_fc/timing_test/regions 2>/dev/null | wc -l)
+          echo "regions written: $n"
