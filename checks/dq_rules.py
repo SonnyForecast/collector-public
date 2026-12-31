@@ -117,6 +117,8 @@ ACCEPTED = [
     ("unit_shift:entsoe/europe/gen_DE_AMPRION.csv", "one-off control-area file, not refreshed after 21 Dec 2026 10:00 UTC; "
      "its last 7 days hold only five night hours of pumping consumption (0-1 MW), earlier weeks normal; values kept",
      "2026-12-27, daily review"),
+    ("unit_shift:entsoe/europe/gen_LV.csv", "LV gas ~0-0.6 MW from 24 Dec 2026 (300-480 MW the week before), same in the "
+     "independent ENTSO-E copy; plants off over the holidays, not a unit change; values kept", "2026-12-31, daily review"),
 ]
 
 # Options for each kind of problem: (option, consequence). The first option marked "*" is the
