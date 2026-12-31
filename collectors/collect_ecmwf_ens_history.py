@@ -37,6 +37,14 @@ run, leads 0-96 h (3-hourly), stored in HPFC-data under data/weather_fc/history_
              AND this repo's points/extra_points.csv (all of Europe, nearest cell, no box), leads 0-96 h ->
              data/weather_fc/history_ens_gust/points/<point>/<yyyy-mm>.csv.gz, columns init_utc, lead_h, valid_utc,
              gust10_ms_ctl, gust10_ms_mean, gust10_ms_sd, gust10_ms_p90 (over the 51 members). Point reads only.
+  --source ecmwf (31 Dec 2026): read the 00 UTC runs from ECMWF open data (data.ecmwf.int) instead of dynamical.org,
+             for the sets core, ring, cap, members, members_cap, grid and long (not gust). Only the needed fields are
+             downloaded (byte ranges from the .index files): members 1-50 from enfo-ef, member 0 (control) from
+             oper-fc (the ENS control is the HRES run; checked 30 Dec 2026 against dynamical's member 0). Same
+             columns, leads and statistics; ghi and precipitation are de-accumulated over the step before (3 h, 6 h
+             after 144 h), so lead 0 has none, as in dynamical. ECMWF keeps about 4 days online, so only those inits
+             are read. Writes to <set folder>_ecmwf unless --out is given (the dynamical files stay untouched).
+             dynamical stores values with reduced precision, so the two sources differ slightly (~0.01-0.05 K).
 One file per init month, so the daily update rewrites only the current month (keeps the data repo's history small).
 Resumable by month (months stored for every point and region are skipped); stops after ENS_MAX_MIN minutes.
 """
@@ -173,6 +181,158 @@ def grid_history(box, inits, t0):
               flush=True)
 
 
+SOURCE = "dynamical"                               # --source ecmwf: EcmwfBox below
+ECMWF_URL = "https://data.ecmwf.int/forecasts"
+ECMWF_PARAMS = {"100u": "u", "100v": "v", "ssrd": "ghi", "2t": "temp", "tp": "pr"}
+
+
+class EcmwfBox:
+    """The dynamical box (lead_time, ensemble_member, latitude, longitude) for 00 UTC runs read from ECMWF open data.
+    .latitude/.longitude/.inits like the dynamical box; .sel(init_time=t).load() returns an xarray Dataset with the
+    variables u, v (m/s), ghi (W m-2, mean over the step before), temp (degC), pr (kg m-2 s-1, mean over the step
+    before)."""
+
+    def __init__(self, leads, start, end):
+        import requests
+        self.S = requests.Session()
+        self.leads = [int(x / pd.Timedelta(hours=1)) for x in leads]
+        # steps to read: every lead and the step before it (needed to de-accumulate ghi / precipitation)
+        prev = {h: (h - 3 if h <= 144 else h - 6) for h in self.leads}
+        self.prev = prev
+        self.steps = sorted(set(self.leads) | {p for p in prev.values() if p >= 0})
+        days = pd.date_range(pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize(), freq="D")
+        days = days[days >= pd.Timestamp.now("UTC").tz_localize(None).normalize() - pd.Timedelta(days=6)]
+        self.inits = pd.DatetimeIndex([d for d in days if self._have(d)])
+        print(f"ECMWF open data: {len(self.inits)} 00 UTC runs online in the range, {len(self.steps)} steps each",
+              flush=True)
+        self.latitude = self.longitude = None
+        if len(self.inits):
+            self._grid(self.inits[-1])
+
+    def _base(self, init, step, kind):
+        d = init.strftime("%Y%m%d")
+        stream, typ = ("enfo", "ef") if kind == "pf" else ("oper", "fc")
+        return f"{ECMWF_URL}/{d}/00z/ifs/0p25/{stream}/{d}000000-{step}h-{stream}-{typ}"
+
+    def _get(self, url, headers=None, tries=4):
+        last = ""
+        for i in range(tries):
+            try:
+                r = self.S.get(url, headers=headers or {}, timeout=180)
+                if r.status_code in (200, 206):
+                    return r
+                last = f"HTTP {r.status_code}"
+                if r.status_code == 404:
+                    break
+            except Exception as ex:
+                last = type(ex).__name__
+            time.sleep(5 * (i + 1))
+        raise RuntimeError(f"ECMWF open data: {last}")
+
+    def _have(self, d):
+        try:
+            return all(self.S.head(self._base(d, max(self.steps), k) + ".index", timeout=60).status_code == 200
+                       for k in ("pf", "cf"))
+        except Exception:
+            return False
+
+    def _fields(self, init, step, kind):
+        import json
+        idx = [json.loads(x) for x in self._get(self._base(init, step, kind) + ".index").text.splitlines() if x]
+        want = [x for x in idx if x["param"] in ECMWF_PARAMS and x.get("levtype", "sfc") == "sfc"]
+        if kind == "cf":
+            for x in want:
+                x["number"] = 0
+        return want
+
+    def _read(self, url, x):
+        import eccodes
+        b = self._get(url, {"Range": f"bytes={x['_offset']}-{x['_offset'] + x['_length'] - 1}"}).content
+        h = eccodes.codes_new_from_message(b)
+        try:
+            ni, nj = eccodes.codes_get(h, "Ni"), eccodes.codes_get(h, "Nj")
+            v = eccodes.codes_get_values(h).reshape(nj, ni)
+            if self.latitude is None:
+                self._set_grid(h, ni, nj)
+        finally:
+            eccodes.codes_release(h)
+        return v[np.ix_(self._ii, self._jj)].astype("float32")
+
+    def _set_grid(self, h, ni, nj):
+        import eccodes
+        la1 = eccodes.codes_get(h, "latitudeOfFirstGridPointInDegrees")
+        lo1 = eccodes.codes_get(h, "longitudeOfFirstGridPointInDegrees")
+        dla = eccodes.codes_get(h, "jDirectionIncrementInDegrees")
+        dlo = eccodes.codes_get(h, "iDirectionIncrementInDegrees")
+        lat = la1 - np.arange(nj) * dla
+        lon = (lo1 + np.arange(ni) * dlo + 180.0) % 360.0 - 180.0
+        (la0, la_1), (lo0, lo_1) = sorted(BOX["lat"]), BOX["lon"]
+        ii = np.where((lat >= la0 - 1e-6) & (lat <= la_1 + 1e-6))[0]           # north to south, as dynamical
+        jj = np.where((lon >= lo0 - 1e-6) & (lon <= lo_1 + 1e-6))[0]
+        jj = jj[np.argsort(lon[jj])]
+        self._ii, self._jj = ii, jj
+        from types import SimpleNamespace
+        self.latitude = SimpleNamespace(values=np.round(lat[ii], 4))
+        self.longitude = SimpleNamespace(values=np.round(lon[jj], 4))
+
+    def _grid(self, init):
+        import eccodes
+        x = self._fields(init, self.steps[0], "cf")[0]
+        b = self._get(self._base(init, self.steps[0], "cf") + ".grib2",
+                      {"Range": f"bytes={x['_offset']}-{x['_offset'] + x['_length'] - 1}"}).content
+        h = eccodes.codes_new_from_message(b)
+        try:
+            self._set_grid(h, eccodes.codes_get(h, "Ni"), eccodes.codes_get(h, "Nj"))
+        finally:
+            eccodes.codes_release(h)
+
+    def sel(self, init_time):
+        return _EcmwfRun(self, pd.Timestamp(init_time))
+
+
+class _EcmwfRun:
+    def __init__(self, box, init):
+        self.box, self.init = box, init
+
+    def load(self):
+        import xarray as xr
+        from concurrent.futures import ThreadPoolExecutor
+        b = self.box
+        nlat, nlon = len(b._ii), len(b._jj)
+        raw = {}                                               # (step, var) -> (member, lat, lon)
+        for step in b.steps:
+            jobs = []
+            for kind in ("cf", "pf"):
+                url = b._base(self.init, step, kind) + ".grib2"
+                jobs += [(url, x) for x in b._fields(self.init, step, kind)]
+            with ThreadPoolExecutor(16) as ex:
+                arrs = list(ex.map(lambda j: b._read(*j), jobs))
+            for (url, x), a in zip(jobs, arrs):
+                v = ECMWF_PARAMS[x["param"]]
+                raw.setdefault((step, v), np.full((51, nlat, nlon), np.nan, dtype="float32"))[int(x["number"])] = a
+        out = {}
+        for v in ECMWF_PARAMS.values():
+            stack = []
+            for h in b.leads:
+                if v in ("ghi", "pr"):                         # accumulated since the start -> mean over the step before
+                    p = b.prev[h]
+                    if p < 0:
+                        stack.append(np.full((51, nlat, nlon), np.nan, dtype="float32")); continue
+                    x = (raw[(h, v)] - raw[(p, v)]) / ((h - p) * 3600.0)
+                    stack.append(x * 1000.0 if v == "pr" else x)   # tp in m -> kg m-2
+                elif v == "temp":
+                    stack.append(raw[(h, v)] - 273.15)
+                else:
+                    stack.append(raw[(h, v)])
+            out[v] = (("lead_time", "ensemble_member", "latitude", "longitude"), np.stack(stack))
+        n_missing = int(np.isnan(out["temp"][1]).all(axis=(2, 3)).sum())
+        if n_missing:
+            print(f"{self.init:%Y-%m-%d}: {n_missing} lead x member fields missing", flush=True)
+        return xr.Dataset(out, coords={"lead_time": pd.to_timedelta(b.leads, unit="h"),
+                                       "ensemble_member": np.arange(51),
+                                       "latitude": b.latitude.values, "longitude": b.longitude.values})
+
+
 def open_ds(parallel=False):
     import dynamical_catalog as dc
     return dc.open(DATASET, chunks={} if parallel else None)
@@ -297,14 +457,21 @@ def append(path, new):
 
 
 def history(start, end):
-    import dask
-    dask.config.set(scheduler="threads", num_workers=16)
+    if SOURCE != "ecmwf":
+        import dask
+        dask.config.set(scheduler="threads", num_workers=16)
     t0 = time.time()
-    ds = open_ds(parallel=True)
-    lat = ds.latitude.values
-    lats = slice(*BOX["lat"]) if lat[0] > lat[-1] else slice(*BOX["lat"][::-1])
-    box = ds[list(VARS)].rename(VARS).sel(latitude=lats, longitude=slice(*BOX["lon"]), lead_time=LEADS)
-    inits = pd.DatetimeIndex(ds.init_time.values)
+    if SOURCE == "ecmwf":
+        box = EcmwfBox(LEADS, start, end)
+        inits = box.inits
+        if not len(inits):
+            print("ECMWF open data: no run online in the range", flush=True); return
+    else:
+        ds = open_ds(parallel=True)
+        lat = ds.latitude.values
+        lats = slice(*BOX["lat"]) if lat[0] > lat[-1] else slice(*BOX["lat"][::-1])
+        box = ds[list(VARS)].rename(VARS).sel(latitude=lats, longitude=slice(*BOX["lon"]), lead_time=LEADS)
+        inits = pd.DatetimeIndex(ds.init_time.values)
     inits = inits[(inits >= pd.Timestamp(start)) & (inits <= pd.Timestamp(end))]
     if GRID:
         return grid_history(box, inits, t0)
@@ -314,8 +481,6 @@ def history(start, end):
     pts = pd.read_csv(POINTS) if POINTS is not None else pd.DataFrame(columns=["point", "lat", "lon"])
     pts_idx = {p.point: (int(np.abs(blat - p.lat).argmin()), int(np.abs(blon - p.lon).argmin()))
                for p in pts.itertuples()}
-    inits = pd.DatetimeIndex(ds.init_time.values)
-    inits = inits[(inits >= pd.Timestamp(start)) & (inits <= pd.Timestamp(end))]
     dirs = [OUT / "points" / p for p in pts_idx] + [OUT / "regions" / r for r in W]
     done = None
     for d in dirs:
@@ -471,8 +636,20 @@ if __name__ == "__main__":
     ap.add_argument("--start", default="2020-10-15")
     ap.add_argument("--end", default=pd.Timestamp.utcnow().strftime("%Y-%m-%d"))
     ap.add_argument("--set", default="core", choices=sorted(SETS), help="point / region set (default core)")
+    ap.add_argument("--source", default="dynamical", choices=["dynamical", "ecmwf"],
+                    help="dynamical.org (default) or ECMWF open data (inits still online, ~4 days)")
+    ap.add_argument("--out", default=None, help="output folder under data/weather_fc/ (default: the set's folder; "
+                                                "with --source ecmwf: the set's folder + _ecmwf)")
     a = ap.parse_args()
     use_set(a.set)
+    SOURCE = a.source
+    if a.source == "ecmwf":
+        if GUST:
+            raise SystemExit("--source ecmwf: the gust set is not supported")
+        if a.mode == "inspect":
+            raise SystemExit("--source ecmwf: use mode history")
+    if a.out or a.source == "ecmwf":
+        OUT = DATA_HOME / "data" / "weather_fc" / (a.out or OUT.name + "_ecmwf")
     if a.mode == "inspect":
         inspect()
     elif GUST:
