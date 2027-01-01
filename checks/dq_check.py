@@ -256,6 +256,7 @@ def scan(now):
 
     for label, pattern, tcol, vcol, lag_h, gap_h, window_d in sa.SERIES:
         files = sa.newest_files(pattern)
+        prevs = sa.previous_files(pattern) if gap_h else {}
         if not files:
             add(f"missing:{pattern}", "unreadable", label, pattern, pattern, f"no file matches data/{pattern}")
             continue
@@ -265,7 +266,7 @@ def scan(now):
             name = "newest snapshot" if fstem in sa.SINGLE else series_name(fstem)
             auto = fix_for(rel)
             try:
-                last, recent = sa.timestamps(path, tcol, vcol, now - timedelta(days=window_d or 0))
+                last, recent = sa.recent_across(path, prevs.get(fstem), tcol, vcol, now - timedelta(days=window_d or 0))
             except (OSError, KeyError, ValueError, EOFError) as e:
                 add(f"unreadable:{stem}", "unreadable", label, stem, rel, f"file not readable ({type(e).__name__})")
                 continue

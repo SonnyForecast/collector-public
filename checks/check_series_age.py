@@ -232,6 +232,38 @@ def newest_files(pattern):
     return out
 
 
+def previous_files(pattern):
+    """{series stem: second-newest file} for a glob under data/: the file before the newest of a stem split by year or
+    month (e.g. CH_2026.json before CH_2027.json). The hole check reads it too, so a hole at the turn of the file
+    (1 Jan 2027: the 2026 file ended 28 Dec, the 2027 file started 1 Jan) is seen."""
+    seen, out = {}, {}
+    excl = EXCLUDE.get(pattern)
+    if pattern in SINGLE:
+        return out
+    for p in sorted(glob.glob(str(DATA / pattern))):
+        rel = Path(p).relative_to(DATA).as_posix()
+        if excl and excl.search(rel):
+            continue
+        st = stem_of(rel)
+        if st in seen:
+            out[st] = seen[st]
+        seen[st] = p
+    return out
+
+
+def recent_across(path, prev, tcol, vcol, since):
+    """timestamps() of the newest file, with the recent timestamps of the file before it added (hole check only)."""
+    last, recent = timestamps(path, tcol, vcol, since)
+    if prev:
+        try:
+            _, r0 = timestamps(prev, tcol, vcol, since)
+        except (OSError, KeyError, ValueError, EOFError):
+            r0 = []
+        if r0:
+            recent = sorted(set(r0) | set(recent))
+    return last, recent
+
+
 def timestamps(path, tcol, vcol, since):
     """Latest timestamp with a value, and all timestamps with a value after `since` (sorted)."""
     if path.endswith(".json"):
@@ -289,6 +321,7 @@ def check_series(now, table=False):
         if not files:
             problems.append(f"{label}: no file matches data/{pattern}")
             continue
+        prevs = previous_files(pattern) if gap_h else {}
         stale, holes, worst = [], [], None
         for stem, path in files.items():
             name = stem.split("/")[-1].replace(".csv.gz", "").replace(".csv", "").replace(".json", "").strip("_") or stem
@@ -297,7 +330,7 @@ def check_series(now, table=False):
             elif "/points/" in stem or "/regions/" in stem:
                 name = "/".join(stem.split("/")[-3:-1]) if stem.count("/") >= 3 else name
             try:
-                last, recent = timestamps(path, tcol, vcol, now - timedelta(days=window_d or 0))
+                last, recent = recent_across(path, prevs.get(stem), tcol, vcol, now - timedelta(days=window_d or 0))
             except (OSError, KeyError, ValueError, EOFError) as e:
                 problems.append(f"{label}: {stem} not readable ({type(e).__name__}: {str(e)[:80]})")
                 continue
