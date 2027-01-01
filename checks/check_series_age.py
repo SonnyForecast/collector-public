@@ -95,6 +95,8 @@ SERIES = [
     # weekends too; newest day is ~34 h old at the morning check, limit = one missed day + late cron
     ("THE VTP gas day", "gas/the_vtp.csv.gz", "gas_day", None, 60, None, 0),
     ("MIBGAS PVB trade date", "gas/mibgas_pvb.csv.gz", "trade_date", None, 60, None, 0),
+    # backup of the ENTSO-E DE_LU load forecast (1 Jan 2027); newest value = end of tomorrow once published
+    ("DE load forecast (SMARD, backup)", "smard/load_forecast/DE_*.csv.gz", "ts_utc", "forecast_mw", 36, None, 0),
 ]
 # known source gaps (checked against an independent ENTSO-E copy, 1 Dec 2026): (series name, from, to, reason).
 # A stale series or a hole inside [from, to] is reported as a note, not a problem. Remove an entry when it is resolved.

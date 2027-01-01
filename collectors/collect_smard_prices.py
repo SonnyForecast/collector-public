@@ -12,6 +12,15 @@ Output (DATA_ROOT = data checkout):
   data/smard/prices/first_seen.csv         zone, delivery_day (Europe/Berlin), first_complete_utc
       first fetch in which all quarter-hours of that delivery day were present (only days after today, Berlin).
 
+--series load_forecast (backup for the ENTSO-E day-ahead load forecast, 1 Jan 2027): SMARD filter 411 "Prognostizierter
+Verbrauch: Gesamt", Germany only (without Luxembourg: ~1.2 % below ENTSO-E DE_LU on Dec 2026 days), served as MWh per
+quarter-hour and stored as MW (x 4):
+  data/smard/load_forecast/DE_<year>.csv.gz   ts_utc, forecast_mw, first_seen_utc
+      as the prices, except that a value served later with a different number is counted but NOT stored: the first-
+      published forecast is kept
+  data/smard/load_forecast/first_seen.csv     zone, delivery_day, first_complete_utc
+The default (--series prices) is unchanged.
+
 Default: the last 2 weekly files per zone. --from YYYY-MM-DD backfills from that date. A zone or host that does not answer is
 skipped after 2 short tries; the others go on. Logs: counts and date ranges only.
 """
@@ -34,6 +43,10 @@ ZONES = {"CH": 259, "DE-LU": 4169, "AT": 4170, "FR": 254, "IT-North": 255, "BE":
          "PL": 257, "CZ": 261, "DK1": 252, "DK2": 253}
 NOW = pd.Timestamp(datetime.now(timezone.utc).replace(microsecond=0))
 UA = {"User-Agent": "collector (public data)"}
+# --series: (output folder, {zone: filter id}, value column, factor from the served unit)
+SERIES = {"prices": (OUT, ZONES, "price_eur_mwh", 1.0),
+          "load_forecast": (ROOT / "data" / "smard" / "load_forecast", {"DE": 411}, "forecast_mw", 4.0)}
+VAL, FACTOR, KEEP_FIRST = "price_eur_mwh", 1.0, False
 
 
 def get(url):
@@ -64,14 +77,15 @@ def fetch_zone(zone, fid, start, end=None):
         rows += [(a, b) for a, b in j.get("series", []) if b is not None]
         time.sleep(0.3)
     if not rows:
-        return pd.DataFrame(columns=["ts_utc", "price_eur_mwh"])
-    d = pd.DataFrame(rows, columns=["ms", "price_eur_mwh"])
+        return pd.DataFrame(columns=["ts_utc", VAL])
+    d = pd.DataFrame(rows, columns=["ms", VAL])
+    d[VAL] = d[VAL] * FACTOR
     d["ts_utc"] = pd.to_datetime(d.ms, unit="ms", utc=True)
     if start is not None:
         d = d[d.ts_utc >= start]
     if end is not None:
         d = d[d.ts_utc < end]
-    return d.drop_duplicates("ts_utc", keep="last")[["ts_utc", "price_eur_mwh"]]
+    return d.drop_duplicates("ts_utc", keep="last")[["ts_utc", VAL]]
 
 
 def store(zone, new):
@@ -82,13 +96,15 @@ def store(zone, new):
         part = part.assign(ts_utc=part.ts_utc.dt.strftime("%Y-%m-%dT%H:%M"))
         if f.exists():
             old = pd.read_csv(f, dtype={"ts_utc": str, "first_seen_utc": str})
-            m = part.merge(old[["ts_utc", "price_eur_mwh", "first_seen_utc"]], on="ts_utc", how="left",
+            m = part.merge(old[["ts_utc", VAL, "first_seen_utc"]], on="ts_utc", how="left",
                            suffixes=("", "_old"))
-            added += int(m.price_eur_mwh_old.isna().sum())
-            changed += int(((m.price_eur_mwh - m.price_eur_mwh_old).abs() > 1e-9).sum())
+            added += int(m[VAL + "_old"].isna().sum())
+            changed += int(((m[VAL] - m[VAL + "_old"]).abs() > 1e-9).sum())
             m["first_seen_utc"] = m.first_seen_utc.fillna(fs)
+            if KEEP_FIRST:                      # forecasts: the first-published value stays, later ones are only counted
+                m[VAL] = m[VAL + "_old"].fillna(m[VAL])
             keep = old[~old.ts_utc.isin(m.ts_utc)]
-            out = pd.concat([keep, m[["ts_utc", "price_eur_mwh", "first_seen_utc"]]])
+            out = pd.concat([keep, m[["ts_utc", VAL, "first_seen_utc"]]])
         else:
             added += len(part)
             out = part.assign(first_seen_utc=fs)
@@ -128,11 +144,15 @@ def main():
     ap.add_argument("--from", dest="start", default=os.environ.get("SMARD_FROM") or None)
     ap.add_argument("--to", dest="end", default=os.environ.get("SMARD_TO") or None,
                     help="with --from: stop before this day (YYYY-MM-DD), to backfill in chunks")
+    ap.add_argument("--series", choices=sorted(SERIES), default="prices")
     a = ap.parse_args()
+    global OUT, VAL, FACTOR, KEEP_FIRST
+    OUT, zones, VAL, FACTOR = SERIES[a.series]
+    KEEP_FIRST = a.series == "load_forecast"
     start = pd.Timestamp(a.start, tz="UTC") if a.start else None
     end = pd.Timestamp(a.end, tz="UTC") if (a.end and start is not None) else None
     failed = []
-    for zone, fid in ZONES.items():
+    for zone, fid in zones.items():
         d = fetch_zone(zone, fid, start, end)
         if d is None:
             print(f"{zone}: not served, skipped"); failed.append(zone); continue
