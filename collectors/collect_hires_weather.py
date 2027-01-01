@@ -1307,7 +1307,9 @@ def aemet_towns():
     pts = pts[pts.area == "ES"]
     towns = _aemet_json(sess, "/maestro/municipios")
     if not towns:
-        print("aemet: town list not served"); return 1
+        # side source (research input): a dead AEMET no longer turns the whole weather run red (user card 1 Jan 2027);
+        # the series-age / data-quality checks watch the age of history_aemet instead
+        print("::warning::aemet: town list not served (side source, run stays green)"); return 0
     tw = pd.DataFrame(towns)
     lat_c = next(c for c in tw.columns if c.startswith("latitud_dec"))
     lon_c = next(c for c in tw.columns if c.startswith("longitud_dec"))
@@ -1320,7 +1322,7 @@ def aemet_towns():
         code = str(tw.loc[d2.idxmin(), "id"]).replace("id", "")
         js = _aemet_json(sess, f"/prediccion/especifica/municipio/horaria/{code}")
         if not js:
-            print(f"aemet {p.point}: no forecast"); rc = 1; continue
+            print(f"::warning::aemet {p.point}: no forecast"); continue
         x = js[0]
         issued = pd.Timestamp(x["elaborado"]).tz_localize("Europe/Madrid").tz_convert("UTC").tz_localize(None)
         rows = {}
@@ -1342,7 +1344,7 @@ def aemet_towns():
             put("gust10_ms", [w for w in dia.get("vientoAndRachaMax", []) if not w.get("velocidad")],   # racha max
                 lambda v: float(v["value"]) / 3.6)
         if not rows:
-            print(f"aemet {p.point}: empty forecast"); rc = 1; continue
+            print(f"::warning::aemet {p.point}: empty forecast"); continue
         d = pd.DataFrame.from_dict(rows, orient="index").sort_index()
         d.insert(0, "valid_utc", d.index.strftime("%Y-%m-%d %H:%M"))
         d.insert(0, "issued_utc", issued.strftime("%Y-%m-%d %H:%M"))
