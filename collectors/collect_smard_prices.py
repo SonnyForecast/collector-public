@@ -13,9 +13,9 @@ Output (DATA_ROOT = data checkout):
       first fetch in which all quarter-hours of that delivery day were present (only days after today, Berlin).
 
 --series load_forecast (backup for the ENTSO-E day-ahead load forecast, 1 Jan 2027): SMARD filter 411 "Prognostizierter
-Verbrauch: Gesamt", Germany only (without Luxembourg: ~1.2 % below ENTSO-E DE_LU on Dec 2026 days), served as MWh per
-quarter-hour and stored as MW (x 4):
-  data/smard/load_forecast/DE_<year>.csv.gz   ts_utc, forecast_mw, first_seen_utc
+Verbrauch: Gesamt", SMARD regions DE-LU (from Oct 2018; within ~0.5 % of ENTSO-E DE_LU on Dec 2026 days), DE (without
+Luxembourg, ~1.2 % below) and LU; DE-LU = DE + LU to the MW. Served as MWh per quarter-hour and stored as MW (x 4):
+  data/smard/load_forecast/<DE-LU|DE|LU>_<year>.csv.gz   ts_utc, forecast_mw, first_seen_utc
       as the prices, except that a value served later with a different number is counted but NOT stored: the first-
       published forecast is kept
   data/smard/load_forecast/first_seen.csv     zone, delivery_day, first_complete_utc
@@ -45,7 +45,8 @@ NOW = pd.Timestamp(datetime.now(timezone.utc).replace(microsecond=0))
 UA = {"User-Agent": "collector (public data)"}
 # --series: (output folder, {zone: filter id}, value column, factor from the served unit)
 SERIES = {"prices": (OUT, ZONES, "price_eur_mwh", 1.0),
-          "load_forecast": (ROOT / "data" / "smard" / "load_forecast", {"DE": 411}, "forecast_mw", 4.0)}
+          "load_forecast": (ROOT / "data" / "smard" / "load_forecast", {"DE-LU": (411, "DE-LU"), "DE": 411, "LU": (411, "LU")},
+                            "forecast_mw", 4.0)}
 VAL, FACTOR, KEEP_FIRST = "price_eur_mwh", 1.0, False
 
 
@@ -63,7 +64,8 @@ def get(url):
 
 def fetch_zone(zone, fid, start, end=None):
     rows = []
-    ix = get(f"{BASE}/{fid}/DE/index_quarterhour.json")
+    fid, reg = fid if isinstance(fid, tuple) else (fid, "DE")     # (filter, SMARD region); prices: region DE
+    ix = get(f"{BASE}/{fid}/{reg}/index_quarterhour.json")
     if not ix:
         return None
     ts = ix.get("timestamps", [])
@@ -71,7 +73,7 @@ def fetch_zone(zone, fid, start, end=None):
     if end is not None:                         # --to: weekly files that start before the end only
         ts = [t for t in ts if pd.Timestamp(t, unit="ms", tz="UTC") < end]
     for t in ts:
-        j = get(f"{BASE}/{fid}/DE/{fid}_DE_quarterhour_{t}.json")
+        j = get(f"{BASE}/{fid}/{reg}/{fid}_{reg}_quarterhour_{t}.json")
         if j is None:
             return None
         rows += [(a, b) for a, b in j.get("series", []) if b is not None]
