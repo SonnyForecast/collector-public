@@ -77,6 +77,8 @@ SERIES = [
     ("ICON-EU history (dynamical.org)", "weather_fc/history_icon_eu/*/*.csv.gz", "init_utc", None, 72, None, 0),
     ("TSO wind/solar forecast snapshots (ENTSO-E)", "entsoe/wsfc_snapshots/*.csv.gz", "fetch_utc", None, 36, None, 0),
     ("live weather snapshots", "weather_fc/live/*/*.csv.gz", "fetched_utc", None, 36, None, 0),
+    # side source of hires_weather.yml, whose run no longer turns red when AEMET fails (1 Jan 2027): watched here
+    ("AEMET town forecasts (Spain)", "weather_fc/history_aemet/*/*.csv.gz", "issued_utc", None, 48, None, 0),
     # France, rivers
     # these two files are rewritten only by rte.yml history mode (Saturdays 04:41 UTC + manual runs), not by the
     # hourly snapshots: weekly cadence + 36 h (4 Dec 2026; was 72 / 84 h, red every Tue-Fri by design)
@@ -263,8 +265,25 @@ def timestamps(path, tcol, vcol, since):
     return pts[-1], [t for t in pts if t >= since]
 
 
+def reported(now):
+    """Problems the daily data-quality check (dq_check.py) already holds in quality/dq_state.json since more than
+    20 h: they are in the daily review and in dq_report.json, so they no longer turn this check red (user card
+    1 Jan 2027, "red only for new problems"). Missing or unreadable state = nothing reported."""
+    try:
+        st = json.loads((ROOT / "quality" / "dq_state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for pid, v in st.items():
+        t = parse_ts(str(v.get("first_seen", "")))
+        if t and (now - t).total_seconds() > 20 * 3600:
+            out[pid] = t
+    return out
+
+
 def check_series(now, table=False):
     problems, notes, rows = [], [], []
+    old = reported(now)
     for label, pattern, tcol, vcol, lag_h, gap_h, window_d in SERIES:
         files = newest_files(pattern)
         if not files:
@@ -283,15 +302,24 @@ def check_series(now, table=False):
                 problems.append(f"{label}: {stem} not readable ({type(e).__name__}: {str(e)[:80]})")
                 continue
             if last is None:
-                stale.append(f"{name} (no rows with a value)")
+                pid = f"stale:{stem}" + (f"#{vcol}" if vcol else "")
+                if pid in old:
+                    notes.append(f"{label}: {name} no rows with a value (in the data-quality report since "
+                                 f"{old[pid]:%Y-%m-%d})")
+                else:
+                    stale.append(f"{name} (no rows with a value)")
                 continue
             age = (now - last).total_seconds() / 3600
             worst = age if worst is None else max(worst, age)
             rows.append((label, stem, last.strftime("%Y-%m-%d %H:%M"), round(age, 1), lag_h))
             if age > lag_h:
                 why = known(name, last)
+                pid = f"stale:{stem}" + (f"#{vcol}" if vcol else "")
                 if why:
                     notes.append(f"{label}: {name} stale since {last:%Y-%m-%d} (known: {why})")
+                elif pid in old:
+                    notes.append(f"{label}: {name} stale since {last:%Y-%m-%d} (in the data-quality report since "
+                                 f"{old[pid]:%Y-%m-%d})")
                 else:
                     stale.append(f"{name} {last:%Y-%m-%d %H:%M} UTC ({age / 24:.1f} days old)")
             if gap_h and len(recent) > 1:
