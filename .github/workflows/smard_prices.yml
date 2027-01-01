@@ -3,9 +3,14 @@ name: SMARD day-ahead prices (CH and neighbours, 15-min)
 # Several runs around the auction result (~12:45 Zurich) record when each delivery day is first complete
 # (data/smard/prices/first_seen.csv). Own workflow, so a dead SMARD host cannot hold up other collectors.
 # Manual run with "from" (YYYY-MM-DD) backfills. Logs: counts and date ranges only.
+# Since 1 Jan 2027 every run also collects SMARD's German day-ahead load forecast (--series load_forecast,
+# data/smard/load_forecast/, first-published value kept) as a backup for the ENTSO-E forecast; the 09:10 / 09:40 UTC
+# runs are for it (ENTSO-E publishes DE around 09:00-09:30 UTC).
 on:
   schedule:
     - cron: "20 5 * * *"
+    - cron: "10 9 * * *"
+    - cron: "40 9 * * *"
     - cron: "48 11 * * *"
     - cron: "3 12 * * *"
     - cron: "18 12 * * *"
@@ -23,6 +28,10 @@ on:
         description: "With from: stop before this day (YYYY-MM-DD), for backfills in yearly chunks"
         required: false
         default: ""
+      series:
+        description: "For a backfill: prices, load_forecast or both"
+        required: false
+        default: "both"
 permissions:
   contents: read
 concurrency:
@@ -57,14 +66,17 @@ jobs:
         env:
           SMARD_FROM: ${{ github.event.inputs.from || '' }}
           SMARD_TO: ${{ github.event.inputs.to || '' }}
+          SMARD_SERIES: ${{ github.event.inputs.series || 'both' }}
         run: |
           git config user.name "collector-public"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rc=0
-          timeout 1200 python $GITHUB_WORKSPACE/collectors/collect_smard_prices.py || rc=1
+          S="${SMARD_SERIES:-both}"
+          if [ "$S" != "load_forecast" ]; then timeout 1200 python $GITHUB_WORKSPACE/collectors/collect_smard_prices.py || rc=1; fi
+          if [ "$S" != "prices" ]; then timeout 600 python $GITHUB_WORKSPACE/collectors/collect_smard_prices.py --series load_forecast || rc=1; fi
           git add data/smard 2>/dev/null || true
           if git diff --cached --quiet; then echo "nothing new"; exit $rc; fi
-          git commit -q -m "smard prices $(date -u +%Y-%m-%dT%H:%MZ) (collector-public)"
+          git commit -q -m "smard $(date -u +%Y-%m-%dT%H:%MZ) (collector-public)"
           for i in 1 2 3 4 5; do
             if git pull -q --rebase && git push -q; then echo "pushed"; exit $rc; fi
             sleep $((20 * i + RANDOM % 30))  # HF 429 rate limit: back off (~5 min over 5 tries)
