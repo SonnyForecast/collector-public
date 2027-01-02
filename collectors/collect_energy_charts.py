@@ -20,7 +20,7 @@ import json
 import os
 import sys
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -127,6 +127,12 @@ def _keep_dropped(new, old, label):
     return {"unix_seconds": ts, "price": [have[t] for t in ts]}
 
 
+def _year_complete(unix_seconds, y):
+    """True if a stored year file reaches 31 Dec of year y (UTC). A past year that stops earlier (e.g. the source was
+    down at the turn of the year) is fetched again instead of being reused from the cache."""
+    return bool(unix_seconds) and max(unix_seconds) >= datetime(y, 12, 31, tzinfo=timezone.utc).timestamp()
+
+
 def spot(first_year=2019):
     cache = EC / "spot_years"; cache.mkdir(parents=True, exist_ok=True)
     this = date.today().year
@@ -134,8 +140,18 @@ def spot(first_year=2019):
         ts, px = [], []
         for y in range(first_year, this + 1):
             f = cache / f"{z}_{y}.json"
-            if f.exists() and y < this:          # past years never change: reuse cache
-                j = json.loads(f.read_text(encoding="utf-8"))
+            old = json.loads(f.read_text(encoding="utf-8")) if f.exists() and y < this else None
+            if old is not None and _year_complete(old["unix_seconds"], y):   # past years never change: reuse cache
+                j = old
+            elif old is not None:                # past year cut short: try again, keep the stored file on failure
+                try:
+                    j = get(f"https://api.energy-charts.info/price?bzn={z}&start={y}-01-01&end={y + 1}-01-01").json()
+                    j = _keep_dropped({"unix_seconds": j["unix_seconds"], "price": j["price"]}, old, f"{z} {y}")
+                    f.write_text(json.dumps(j), encoding="utf-8"); time.sleep(4)
+                    print(f"spot {z} {y}: incomplete past year fetched again")
+                except Exception as e:
+                    print(f"spot {z} {y}: incomplete past year not served ({type(e).__name__}); stored file kept")
+                    j = old
             else:
                 end = f"{y + 1}-01-01" if y < this else (date.today() + timedelta(days=2)).isoformat()
                 try:
@@ -169,7 +185,7 @@ def spot_ring(first_year=None):
     for z in RING_ZONES:
         for y in range(first_year, this + 1):
             f = cache / f"{z}_{y}.json"
-            if f.exists() and y < this:
+            if f.exists() and y < this and _year_complete(json.loads(f.read_text(encoding="utf-8")).get("unix_seconds"), y):
                 continue
             end = f"{y + 1}-01-01" if y < this else (date.today() + timedelta(days=2)).isoformat()
             try:

@@ -14,7 +14,7 @@ import json
 import time
 
 import pandas as pd
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from collect_energy_charts import get
@@ -33,6 +33,19 @@ def write_csv(j, path):
     print("  ->", path, df.shape, flush=True)
 
 
+def year_complete(path, y):
+    """True if a stored year file (gen_*.csv.gz or the cached JSON) reaches 31 Dec of year y (UTC)."""
+    cut = datetime(y, 12, 31, tzinfo=timezone.utc)
+    try:
+        if str(path).endswith(".json"):
+            ts = json.loads(Path(path).read_text(encoding="utf-8")).get("unix_seconds") or []
+            return bool(ts) and max(ts) >= cut.timestamp()
+        last = pd.read_csv(path, usecols=["ts_utc"])["ts_utc"].max()
+        return pd.Timestamp(last).tz_convert("UTC") >= cut if pd.Timestamp(last).tzinfo else pd.Timestamp(last, tz="UTC") >= cut
+    except (OSError, ValueError, KeyError):
+        return True          # unreadable: keep the old behaviour (reuse)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--first-year", type=int, default=2021)
@@ -48,13 +61,21 @@ def main():
         for y in range(a.first_year, this + 1):
             f = out / f"ec_public_power_{c}_{y}.json"
             g = csv / f"gen_{c}_{y}.csv.gz" if csv else None
-            if y < this and (g.exists() if g else f.exists()):
+            stored = g if g else f
+            if y < this and stored.exists() and year_complete(stored, y):
                 continue
-            if y < this and f.exists():
+            incomplete = y < this and stored.exists()       # past year cut short (source down at the year turn)
+            if y < this and f.exists() and not incomplete:
                 j = json.loads(f.read_text(encoding="utf-8"))
             else:
                 end = f"{y}-12-31" if y < this else (date.today() + timedelta(days=1)).isoformat()
-                j = get(f"{API}/public_power?country={c}&start={y}-01-01&end={end}").json()
+                try:
+                    j = get(f"{API}/public_power?country={c}&start={y}-01-01&end={end}").json()
+                except Exception as e:
+                    if not incomplete:
+                        raise
+                    print(f"public_power {c} {y}: incomplete past year not served ({type(e).__name__}); stored file kept")
+                    continue
                 f.write_text(json.dumps({"unix_seconds": j["unix_seconds"], "production_types": j["production_types"]}),
                              encoding="utf-8")
                 print("public_power", c, y, len(j["unix_seconds"]), "points"); time.sleep(2)
