@@ -103,6 +103,15 @@ SERIES = [
 # known source gaps (checked against an independent ENTSO-E copy, 1 Dec 2026): (series name, from, to, reason).
 # A stale series or a hole inside [from, to] is reported as a note, not a problem. Remove an entry when it is resolved.
 KNOWN = [
+    ("weather_fc/history_aemet/es_andalucia/.csv.gz", "2026-12-31", "2027-01-16", "AEMET town list not served since 31 Dec 2026 (side source); re-check 16 Jan"),
+    ("weather_fc/history_aemet/es_aragon/.csv.gz", "2026-12-31", "2027-01-16", "AEMET town list not served since 31 Dec 2026 (side source); re-check 16 Jan"),
+    ("weather_fc/history_aemet/es_castilla_leon/.csv.gz", "2026-12-31", "2027-01-16", "AEMET town list not served since 31 Dec 2026 (side source); re-check 16 Jan"),
+    ("weather_fc/history_aemet/es_castilla_mancha/.csv.gz", "2026-12-31", "2027-01-16", "AEMET town list not served since 31 Dec 2026 (side source); re-check 16 Jan"),
+    ("weather_fc/history_aemet/es_cataluna/.csv.gz", "2026-12-31", "2027-01-16", "AEMET town list not served since 31 Dec 2026 (side source); re-check 16 Jan"),
+    ("weather_fc/history_aemet/es_extremadura/.csv.gz", "2026-12-31", "2027-01-16", "AEMET town list not served since 31 Dec 2026 (side source); re-check 16 Jan"),
+    ("weather_fc/history_aemet/es_galicia/.csv.gz", "2026-12-31", "2027-01-16", "AEMET town list not served since 31 Dec 2026 (side source); re-check 16 Jan"),
+    ("weather_fc/history_aemet/es_madrid/.csv.gz", "2026-12-31", "2027-01-16", "AEMET town list not served since 31 Dec 2026 (side source); re-check 16 Jan"),
+    ("weather_fc/history_aemet/es_valencia/.csv.gz", "2026-12-31", "2027-01-16", "AEMET town list not served since 31 Dec 2026 (side source); re-check 16 Jan"),
     ("gen_DK_1", "2026-11-04", None, "ENTSO-E stopped publishing DK_1 generation; backup data/energinet/prodex_DK1"),
     ("gen_DK_2", "2026-11-04", None, "ENTSO-E stopped publishing DK_2 generation (4 Nov 07:45 UTC, same as DK_1; user 4 Dec); backup data/energinet/prodex_DK2"),
     ("price_FR", "2026-11-20", "2026-11-22", "21 Nov empty at the source (Energy-Charts and ENTSO-E)"),
