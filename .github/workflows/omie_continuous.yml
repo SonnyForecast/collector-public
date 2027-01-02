@@ -64,7 +64,8 @@ jobs:
             python $C/hub_files.py pull "data/omie/continuous_trades/*"
             rc=0; python $C/collect_omie_continuous.py history --first "$FIRST" || rc=1
           else
-            python $C/hub_files.py pull "data/omie/continuous_rounds/$(TZ=Europe/Madrid date +%Y-%m).csv.gz" \
+            python $C/hub_files.py pull "data/omie/continuous_rounds/readings.csv" \
+              "data/omie/continuous_rounds/$(TZ=Europe/Madrid date +%Y-%m).csv.gz" \
               "data/omie/continuous_rounds/$(TZ=Europe/Madrid date -d yesterday +%Y-%m).csv.gz"
             rc=0; python $C/collect_omie_continuous.py snap || rc=1
           fi

@@ -5,9 +5,11 @@ snap      today's price file per round (precios_pibcic_ronda, volume-weighted pr
           round), read while the day is running. Appends the values not stored yet to
           data/omie/continuous_rounds/<yyyy-mm>.csv.gz: fetched_utc, issued (time in the file header, Madrid), file_day,
           round, day, period, price_es, price_pt. 0.00 means no trade in that zone (or a price of 0).
+          Every reading, also one with nothing new, adds a line per file day to continuous_rounds/readings.csv:
+          fetched_utc, file_day, issued, last_round (empty = no file yet).
           Rounds of file day F start at 22:00 Madrid on F-1: 24 rounds of 1 h until Sep 2026, 96 of 15 min since. A
-          round shows up in the file about 1 h after it ends, and on some days OMIE stops updating the file early, so
-          fetched_utc is the only valid time of knowledge.
+          round shows up with the next issue of the file, and OMIE issues it only a few times a day (30 Dec 2026 - 2 Jan 2027:
+          about 06:30 and 22:00 Madrid, once 14:21), so fetched_utc is the only valid time of knowledge.
 history   monthly archives of all trades (trades_<yyyymm>.zip, published about three months later, since June 2018),
           kept as sums per delivery period and 15 minutes of trading in data/omie/continuous_trades/<yyyy>.csv.gz:
           start_utc, minutes, traded_utc (start of the 15 minutes), zone, vwap, last, qty, n. qty = sum of the file's
@@ -64,10 +66,11 @@ def number(x):
 def snap(s):
     now = datetime.now(timezone.utc)
     today = now.astimezone(ZoneInfo(MAD)).date()
-    out, got = [], 0
+    out, got, reads = [], 0, []
     for d in (today - timedelta(days=1), today):
         raw = get(s, "precios_pibcic_ronda", f"precios_pibcic_ronda_{d:%Y%m%d}.1")
         if raw is None:
+            reads.append((datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(d), "", ""))
             print(d, "no file yet"); continue
         m = re.search(r"(\d\d)/(\d\d)/(\d{4}) - (\d\d:\d\d)", raw[:200].decode("latin-1"))
         t = table(raw)
@@ -78,7 +81,15 @@ def snap(s):
                           "period": t["Periodo"].astype(int),
                           "price_es": number(t["MedioES"]), "price_pt": number(t["MedioPT"])})
         got += 1; out.append(x)
+        reads.append((datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(d),
+                      x.issued.iloc[0] if len(x) else "", x["round"].max() if len(x) else ""))
         print(d, "issued", x.issued.iloc[0] if len(x) else "-", "rounds to", x["round"].max(), "rows", len(x))
+    log = ROOT / "continuous_rounds" / "readings.csv"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    new = not log.exists()
+    with open(log, "a", encoding="utf-8") as h:
+        h.write(("fetched_utc,file_day,issued,last_round\n" if new else "") +
+                "".join(",".join(map(str, v)) + "\n" for v in reads))
     if not got:
         return 1
     x = pd.concat(out, ignore_index=True)
